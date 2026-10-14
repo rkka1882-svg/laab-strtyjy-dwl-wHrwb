@@ -217,17 +217,28 @@ function wageWar(world: World, nation: Nation): void {
     const attackChance = Math.min(0.68, 0.14 + hostility * 0.25 + difficultyPressure);
     if (!chance(world, attackChance)) continue;
     const targets = frontline(world, nation, enemyId);
-    const strongAir = militaryPower(world, nation.id) > militaryPower(world, enemyId) * 3;
-    const options = targets.length ? targets : strongAir ? territoriesOf(world, enemyId).map((t) => t.id) : [];
+    const hasAirReach = Object.entries(nation.inventory).some(
+      ([unitId, count]) => count > 0 && isAirUnit(unitId as UnitId),
+    );
+    const options = targets.length
+      ? targets
+      : hasAirReach
+        ? territoriesOf(world, enemyId).map((t) => t.id)
+        : [];
     const targetId = pick(world, options);
     if (!targetId) continue;
     const force = strikeForce(world, nation, targetId);
     const hasOccupier = Object.keys(force).some((id) => isOccupyingUnit(id as UnitId));
-    if (!hasOccupier) continue;
+    const hasAirStrike = Object.keys(force).some((id) => isAirUnit(id as UnitId));
+    if (!hasOccupier && !hasAirStrike) continue;
     const plan = { strategy: chooseStrategy(world, targetId, force), target: chooseTarget(world, targetId) };
     const preview = previewBattle(world, nation.id, targetId, force, plan);
     const threshold = enemyId === world.playerId ? 0.5 : 0.6;
-    if (preview.winChance >= threshold) performAttack(world, nation.id, targetId, force, plan);
+    const airStrikeReady =
+      !hasOccupier && hasAirStrike && preview.airSuperiority >= 0.3 && preview.ratio >= 0.3;
+    if (preview.winChance >= threshold || airStrikeReady) {
+      performAttack(world, nation.id, targetId, force, plan);
+    }
   }
 }
 

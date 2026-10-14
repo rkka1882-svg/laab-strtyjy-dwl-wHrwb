@@ -40,6 +40,7 @@ import {
   isAtWar,
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
+import { aiTick } from '../ai';
 
 const countries = JSON.parse(
   readFileSync(new URL('../../data/world-map.json', import.meta.url), 'utf8'),
@@ -227,6 +228,24 @@ test('allies enter a defensive war when an allied country is attacked', () => {
   assert.ok(isAtWar(world, '840', '156'), 'the US joins Estonia in NATO');
   assert.ok(enemiesOf(world, '840').includes('156'));
   assert.ok(getRelation(world, '840', '156') < 0);
+});
+
+test('an allied AI can send an overseas air strike in support of its ally', () => {
+  const world = fresh('156');
+  for (const nation of Object.values(world.nations)) {
+    if (!['156', '233', '840'].includes(nation.id)) nation.alive = false;
+  }
+  world.nations['840'].inventory = { f35: 10_000 };
+  world.nations['156'].inventory = {};
+  declareWar(world, '156', '233');
+  for (let week = 0; week < 40 && !world.battles.some((battle) => battle.attackerId === '840'); week += 1) {
+    world.tick += 1;
+    aiTick(world);
+  }
+  assert.ok(
+    world.battles.some((battle) => battle.attackerId === '840' && battle.defenderId === '156'),
+    'the US retaliates against China after joining Estonia’s defensive war',
+  );
 });
 
 test('real-time clock advances one week per 15 minutes, capped at one day', () => {
