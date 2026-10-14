@@ -6,6 +6,7 @@ import { neighborsOf, terrainOf } from './geography';
 import { combatMultiplier } from './power';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
+import { offerRepairs } from './repairs';
 import {
   addUnits,
   adjustRelation,
@@ -25,6 +26,7 @@ import type {
   AttackPlan,
   BattleLog,
   Inventory,
+  RepairClaim,
   Strategy,
   StrikeTarget,
   Terrain,
@@ -400,6 +402,7 @@ function applyLosses(
 const MAX_BATTLE_LOG = 40;
 
 function recordBattle(world: World, battle: BattleLog): void {
+  battle.id ??= `b-${world.tick}-${battle.attackerId}-${battle.territoryId}-${world.rngState}-${world.battles.length}`;
   world.battles.unshift(battle);
   if (world.battles.length > MAX_BATTLE_LOG) world.battles.length = MAX_BATTLE_LOG;
 }
@@ -456,7 +459,7 @@ const CIVILIAN_RATE: Record<StrikeTarget, number> = {
 function applyWarDamage(
   world: World,
   battle: { attackerId: string; territoryId: string; force: Inventory; target: StrikeTarget; ratio: number; success: boolean },
-): { damage: number; civilians: number; destroyed: string | null } {
+): { damage: number; civilians: number; destroyed: string | null; assets: RepairClaim['assets'] } {
   const territory = world.territories[battle.territoryId];
   const attacker = world.nations[battle.attackerId];
   const intensity = clamp(Math.sqrt(Math.min(battle.ratio, 9)) / 3, 0.15, 1) * (battle.success ? 1 : 0.4);
@@ -466,11 +469,15 @@ function applyWarDamage(
   territory.population = Math.max(0.01, territory.population - civilians / 1e6);
 
   let destroyed: string | null = null;
+  const assets: RepairClaim['assets'] = {};
   const levels = battle.ratio > 3 ? 2 : 1;
   if (battle.success) {
     const knock = (key: 'airport' | 'port' | 'mining' | 'extraction', label: string) => {
       const lost = Math.min(territory[key], levels);
       territory[key] -= lost;
+      if (key === 'mining') assets.mining = lost;
+      else if (key === 'extraction') assets.extraction = lost;
+      else assets[key] = lost;
       destroyed = lost ? `${label}: −${lost} مستوى` : label;
     };
     if (battle.target === 'airport') knock('airport', 'المطارات');
@@ -507,12 +514,12 @@ function applyWarDamage(
       territory.ownerId,
     ]);
   }
-  return { damage, civilians, destroyed };
+  return { damage, civilians, destroyed, assets };
 }
 
 export function declareWar(world: World, attackerId: string, targetId: string): void {
   if (isAtWar(world, attackerId, targetId)) return;
-  world.wars.push({ a: attackerId, b: targetId, startTick: world.tick });
+  world.wars.push({ a: attackerId, b: targetId, startTick: world.tick, initiatorId: attackerId });
   adjustRelation(world, attackerId, targetId, -40);
   logEvent(
     world,
@@ -530,7 +537,7 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
     ) {
       continue;
     }
-    world.wars.push({ a: allyId, b: attackerId, startTick: world.tick });
+    world.wars.push({ a: allyId, b: attackerId, startTick: world.tick, initiatorId: attackerId });
     adjustRelation(world, attackerId, allyId, -40);
     joined.push(allyId);
   }
@@ -612,7 +619,9 @@ export function performAttack(
   const attackerWon = ratio > 1;
   let controlDamage = 0;
   if (attackerWon) {
-    const damage = clamp(Math.round(18 * Math.sqrt(ratio) * strategy.controlMult), 8, 70);
+    // A decisive battle still takes several assaults to occupy a territory, leaving
+    // defenders time to rally and counterattack instead of ending a front in one blow.
+    const damage = clamp(Math.round(18 * Math.sqrt(ratio) * strategy.controlMult), 8, 36);
     controlDamage = hasOccupier ? damage : Math.min(Math.round(damage / 3), territory.control - 1);
     territory.control -= controlDamage;
   }
@@ -649,7 +658,7 @@ export function performAttack(
     success: attackerWon || airSuperiority > 0.6,
   });
 
-  recordBattle(world, {
+  const battleLog: BattleLog = {
     tick: world.tick,
     territoryId,
     fromId,
@@ -663,8 +672,31 @@ export function performAttack(
     controlLeft: Math.max(0, territory.control),
     strategy: strategyKey,
     air: entries(force).some(([unitId]) => isAirUnit(unitId)),
+    attackingAircraft: entries(force).reduce(
+      (sum, [unitId, count]) => sum + (isAirUnit(unitId) ? count : 0),
+      0,
+    ),
+    defendingFighters: defending.reduce(
+      (sum, contributor) => sum + entries(contributor.force).reduce(
+        (fighters, [unitId, count]) => fighters + (UNITS[unitId].category === 'fighter' ? count : 0),
+        0,
+      ),
+      0,
+    ),
     armor: entries(force).some(([unitId]) => UNITS[unitId].category === 'armor'),
-  });
+  };
+  recordBattle(world, battleLog);
+  if (harm.damage > 0 || Object.values(harm.assets).some((levels) => (levels ?? 0) > 0)) {
+    offerRepairs(
+      world,
+      attackerId,
+      defenderId,
+      territoryId,
+      battleLog.id ?? `${world.tick}-${attackerId}-${territoryId}`,
+      harm.damage,
+      harm.assets,
+    );
+  }
 
   let eliminated = false;
   const name = territory.name;

@@ -108,6 +108,7 @@ export function createWorld(
     relations: {},
     wars: [],
     battles: [],
+    repairClaims: [],
     offers: [],
     proposals: [],
     events: [],
@@ -172,14 +173,19 @@ function generateArsenal(
 /** Fills fields added after a save was written, so older campaigns keep loading. */
 export function migrateWorld(world: World): World {
   world.battles ??= [];
-  for (const battle of world.battles) {
+  for (const [index, battle] of world.battles.entries()) {
+    battle.id ??= `saved-${battle.tick}-${battle.territoryId}-${battle.attackerId}-${index}`;
     battle.strategy ??= 'standard';
     battle.air ??= false;
+    battle.attackingAircraft ??= 0;
+    battle.defendingFighters ??= 0;
     battle.armor ??= false;
     battle.target ??= 'front';
     battle.civilians ??= 0;
     battle.damage ??= 0;
   }
+  world.repairClaims ??= [];
+  for (const war of world.wars) war.initiatorId ??= war.a;
   world.campaignId ??= `c${world.rngState}`;
   world.oilPrice ??= 62;
   for (const territory of Object.values(world.territories)) {

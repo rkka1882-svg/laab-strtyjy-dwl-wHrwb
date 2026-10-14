@@ -18,6 +18,7 @@ import {
   isAtWar,
   militaryPower,
   nationGdp,
+  peaceReparations,
   proposeAlliance,
   proposePeace,
   signIntelPact,
@@ -62,6 +63,9 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const mine = owner.id === playerId;
   const allied = !mine && areAllied(world, playerId, owner.id);
   const atWar = isAtWar(world, playerId, owner.id);
+  const peaceWar = atWar ? world.wars.find((war) => (war.a === playerId && war.b === owner.id) || (war.a === owner.id && war.b === playerId)) : undefined;
+  const peaceDue = atWar ? peaceReparations(world, playerId, owner.id) : 0;
+  const peacePayer = (peaceWar?.initiatorId ?? peaceWar?.a) === playerId;
   const relation = getRelation(world, playerId, owner.id);
   const forces = forceSummary(owner.inventory);
   const chokepoint = CHOKEPOINTS[territoryId];
@@ -138,7 +142,14 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
           ) : null}
           <View style={ui.wrap}>
             {atWar ? (
-              <Button compact tone="success" icon="leaf-outline" label="عرض سلام" onPress={() => campaign.apply(proposePeace(world, playerId, owner.id))} />
+              <Button
+                compact
+                tone="success"
+                icon="leaf-outline"
+                label={peacePayer && peaceDue > 0 ? `سلام · ${money(peaceDue)}` : 'عرض سلام'}
+                disabled={peacePayer && peaceDue > 0 && world.nations[playerId].treasury < peaceDue}
+                onPress={() => campaign.apply(proposePeace(world, playerId, owner.id))}
+              />
             ) : null}
             {!allied && !atWar ? (
               <Button compact tone="success" icon="people-outline" label="تحالف" onPress={() => campaign.apply(proposeAlliance(world, playerId, owner.id))} />

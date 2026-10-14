@@ -155,9 +155,28 @@ export type Nation = {
   lastMobilized?: number;
 };
 
-export type War = { a: string; b: string; startTick: number };
+export type War = { a: string; b: string; startTick: number; initiatorId?: string };
+
+export type RepairAssetLosses = Partial<Record<'airport' | 'port' | 'extraction' | 'mining', number>>;
+
+/** A recorded offer to compensate the defender for one strike's repairable losses. */
+export type RepairClaim = {
+  id: string;
+  payerId: string;
+  recipientId: string;
+  territoryId: string;
+  battleId: string;
+  createdTick: number;
+  /** Millions of USD, including direct GDP damage and reconstruction allowance per lost level. */
+  amount: number;
+  gdpDamage: number;
+  assets: RepairAssetLosses;
+  status: 'pending' | 'paid' | 'rejected';
+  resolvedTick?: number;
+};
 
 export type BattleLog = {
+  id?: string;
   tick: number;
   territoryId: string;
   /** Neighbouring territory the attack was launched from, when there is one. */
@@ -171,6 +190,9 @@ export type BattleLog = {
   target: StrikeTarget;
   /** Whether aircraft or drones flew in the assault, and whether armour rolled in. */
   air: boolean;
+  /** Aircraft committed to the assault and fighters scrambled by the defending coalition. */
+  attackingAircraft?: number;
+  defendingFighters?: number;
   armor: boolean;
   civilians: number;
   /** GDP destroyed in the territory, millions of USD. */
@@ -251,6 +273,7 @@ export type World = {
   relations: Record<string, number>;
   wars: War[];
   battles: BattleLog[];
+  repairClaims: RepairClaim[];
   offers: ArmsOffer[];
   proposals: Proposal[];
   events: GameEvent[];

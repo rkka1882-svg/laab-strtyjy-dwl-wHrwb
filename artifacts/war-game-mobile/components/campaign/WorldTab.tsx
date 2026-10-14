@@ -3,6 +3,7 @@ import {
   VICTORY_SHARE,
   alliancesOf,
   answerPeace,
+  answerRepairClaim,
   dateLabel,
   joinBloc,
   leaveAlliance,
@@ -13,6 +14,7 @@ import {
   nationName,
   powerStandings,
   proposePeace,
+  peaceReparations,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
@@ -31,6 +33,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
   const myWars = world.wars.filter((war) => war.a === playerId || war.b === playerId);
   const otherWars = world.wars.filter((war) => war.a !== playerId && war.b !== playerId);
   const proposals = world.proposals.filter((p) => p.toId === playerId);
+  const repairClaims = world.repairClaims.filter((claim) => claim.recipientId === playerId && claim.status === 'pending');
   const myAlliances = alliancesOf(world, playerId);
   const blocs = world.alliances.filter((a) => a.kind === 'bloc' && !a.members.includes(playerId));
 
@@ -66,12 +69,49 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
               <Text style={[ui.text, { color: colors.foreground }]}>
                 {nationName(world, proposal.fromId)} تعرض إنهاء الحرب ({dateLabel(proposal.createdTick)}).
               </Text>
+              {peaceReparations(world, proposal.fromId, proposal.toId) > 0 ? (
+                <Text style={[ui.small, { color: colors.warning }]}>
+                  يتطلب السلام دفع تعويضات قدرها {money(peaceReparations(world, proposal.fromId, proposal.toId))}.
+                </Text>
+              ) : null}
               <View style={ui.wrap}>
-                <Button compact tone="success" icon="leaf-outline" label="قبول السلام" onPress={() => campaign.apply(answerPeace(world, proposal.id, true))} />
+                <Button
+                  compact tone="success" icon="leaf-outline"
+                  label="قبول السلام ودفع التعويضات"
+                  disabled={(world.wars.find((war) => (war.a === proposal.fromId && war.b === proposal.toId) || (war.a === proposal.toId && war.b === proposal.fromId))?.initiatorId ?? proposal.fromId) === playerId
+                    && world.nations[playerId].treasury < peaceReparations(world, proposal.fromId, proposal.toId)}
+                  onPress={() => campaign.apply(answerPeace(world, proposal.id, true))}
+                />
                 <Button compact tone="danger" icon="flame-outline" label="مواصلة الحرب" onPress={() => campaign.apply(answerPeace(world, proposal.id, false))} />
               </View>
             </Card>
           ))}
+        </>
+      ) : null}
+
+      {repairClaims.length ? (
+        <>
+          <SectionTitle title="رسائل تعويض أضرار الحرب" subtitle="اقبل عرض التعويض ليُحوّل المبلغ وتُعاد بناء الأضرار التي ما زالت تحت سيطرتك." />
+          {repairClaims.slice(0, 8).map((claim) => (
+            <Card key={claim.id}>
+              <Text style={[ui.strong, { color: colors.foreground }]}>
+                {nationName(world, claim.payerId)} تعرض تعويض خسائر {world.territories[claim.territoryId]?.name ?? 'الإقليم'}.
+              </Text>
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>
+                مبلغ التعويض: {money(claim.amount)} · يشمل إصلاح {money(claim.gdpDamage)} من الضرر الاقتصادي
+                {Object.values(claim.assets).some((levels) => (levels ?? 0) > 0) ? ' وإعادة مستويات المنشآت المتضررة' : ''}.
+              </Text>
+              <View style={ui.wrap}>
+                <Button compact tone="success" icon="checkmark" label={`قبول واستلام ${money(claim.amount)}`} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
+                <Button compact tone="danger" icon="close" label="رفض العرض" onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+              </View>
+            </Card>
+          ))}
+          {repairClaims.length > 8 ? (
+            <Text style={[ui.small, { color: colors.mutedForeground }]}>
+              توجد {repairClaims.length - 8} رسائل أخرى؛ جميعها محفوظة في السجل.
+            </Text>
+          ) : null}
         </>
       ) : null}
 
@@ -94,13 +134,28 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
       {myWars.length ? (
         myWars.map((war) => {
           const enemy = war.a === playerId ? war.b : war.a;
+          const due = peaceReparations(world, playerId, enemy);
+          const initiator = war.initiatorId ?? war.a;
+          const mustPay = initiator === playerId;
+          const canAfford = world.nations[playerId].treasury >= due;
           return (
             <Card key={`${war.a}-${war.b}`}>
               <View style={[ui.row, { justifyContent: 'space-between' }]}>
                 <Text style={[ui.strong, { color: colors.destructive }]}>ضد {nationName(world, enemy)}</Text>
-                <Button compact tone="success" icon="leaf-outline" label="عرض سلام" onPress={() => campaign.apply(proposePeace(world, playerId, enemy))} />
+                <Button compact tone="success" icon="leaf-outline"
+                  label={mustPay && due > 0 ? `سلام · دفع ${money(due)}` : 'عرض سلام'}
+                  disabled={mustPay && due > 0 && !canAfford}
+                  onPress={() => campaign.apply(proposePeace(world, playerId, enemy))}
+                />
               </View>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>منذ {dateLabel(war.startTick)} · {world.tick - war.startTick} أسبوع</Text>
+              {due > 0 ? (
+                <Text style={[ui.small, { color: mustPay && !canAfford ? colors.destructive : colors.warning }]}>
+                  {mustPay
+                    ? `تعويض السلام المطلوب للطرف المتضرر: ${money(due)}${canAfford ? '' : ' · الخزينة لا تكفي بعد'}`
+                    : `${nationName(world, initiator)} تدفع ${money(due)} تعويضات عند إبرام السلام.`}
+                </Text>
+              ) : null}
             </Card>
           );
         })

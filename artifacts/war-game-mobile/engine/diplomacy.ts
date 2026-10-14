@@ -1,6 +1,7 @@
 import { UNITS } from './data/units';
 import { militaryPower } from './power';
 import { chance } from './rng';
+import { peaceReparations, settlePeaceReparations } from './repairs';
 import {
   adjustRelation,
   alliesOf,
@@ -161,15 +162,23 @@ export function requestLicense(world: World, buyerId: string, sellerId: string, 
   return { world: next, ok: true, message: `حصلت على ترخيص إنتاج ${UNITS[unitId].name}.` };
 }
 
-export function endWar(world: World, a: string, b: string): void {
+export function endWar(world: World, a: string, b: string): boolean {
+  const reparations = peaceReparations(world, a, b);
+  const war = world.wars.find(
+    (item) => (item.a === a && item.b === b) || (item.a === b && item.b === a),
+  );
+  const payerId = war?.initiatorId ?? war?.a;
+  if (reparations > 0 && payerId && (world.nations[payerId]?.treasury ?? 0) < reparations) return false;
+  settlePeaceReparations(world, a, b);
   world.wars = world.wars.filter(
     (war) => !((war.a === a && war.b === b) || (war.a === b && war.b === a)),
   );
   world.proposals = world.proposals.filter(
     (p) => !((p.fromId === a && p.toId === b) || (p.fromId === b && p.toId === a)),
   );
-  adjustRelation(world, a, b, 15);
+  adjustRelation(world, a, b, reparations > 0 ? 60 : 15);
   logEvent(world, 'diplomacy', `انتهت الحرب بين ${nationName(world, a)} و${nationName(world, b)} باتفاق سلام.`, [a, b]);
+  return true;
 }
 
 /** AI side of a ceasefire request: accepts when the war is going badly or dragging on. */
@@ -189,7 +198,14 @@ export function proposePeace(world: World, fromId: string, toId: string): Action
   if (!peaceAcceptable(next, toId, fromId)) {
     return { world: next, ok: false, message: `${nationName(world, toId)} رفضت عرض السلام وتواصل القتال.` };
   }
-  endWar(next, fromId, toId);
+  if (!endWar(next, fromId, toId)) {
+    const amount = peaceReparations(world, fromId, toId);
+    return {
+      world,
+      ok: false,
+      message: `لا يمكن توقيع السلام قبل دفع التعويضات المستحقة (${amount.toLocaleString('en-US')} مليون $).`,
+    };
+  }
   return { world: next, ok: true, message: `قبلت ${nationName(world, toId)} السلام.` };
 }
 
@@ -198,7 +214,14 @@ export function answerPeace(world: World, proposalId: string, accept: boolean): 
   if (!proposal) return { world, ok: false, message: 'العرض لم يعد قائماً.' };
   const next = cloneWorld(world);
   if (accept) {
-    endWar(next, proposal.fromId, proposal.toId);
+    if (!endWar(next, proposal.fromId, proposal.toId)) {
+      const amount = peaceReparations(world, proposal.fromId, proposal.toId);
+      return {
+        world,
+        ok: false,
+        message: `لا يمكن توقيع السلام قبل دفع التعويضات المستحقة (${amount.toLocaleString('en-US')} مليون $).`,
+      };
+    }
     return { world: next, ok: true, message: 'وُقّع اتفاق السلام.' };
   }
   next.proposals = next.proposals.filter((p) => p.id !== proposalId);

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "حرب الدول — تطبيق الجوال",
+    "name": "Apex",
     "slug": "war-game-mobile",
     "version": "1.0.0",
     "orientation": "default",
@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/images/icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0D1512"
+      "backgroundColor": "#313538"
     },
     "ios": {
       "supportsTablet": false

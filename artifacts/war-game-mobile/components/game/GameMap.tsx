@@ -1,415 +1,282 @@
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PixelRatio, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation, runOnJS, runOnUI, useAnimatedStyle, useSharedValue, withDecay, withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import Svg, { G, Path } from 'react-native-svg';
+import { CAPITALS } from '@/engine/data/cities';
+import { project } from '@/engine/projection';
 import { COUNTRIES } from '@/constants/game';
-import lowDetail from '@/data/world-map-low.json';
 import midDetail from '@/data/world-map-mid.json';
 import { BOXES, CENTERS, MAP_H, MAP_W, countryAt } from './geometry';
-
-type Detail = 'low' | 'mid' | 'full';
-const LOW = (lowDetail as { id: string; path: string }[]).map((c) => c.path);
-const MID = (midDetail as { id: string; path: string }[]).map((c) => c.path);
-
-/** Full extent of every landmass of a country, used to skip countries outside the view. */
-const EXTENTS = LOW.map((path) => {
-  const n = (path.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
-  const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (let i = 0; i + 1 < n.length; i += 2) {
-    b.minX = Math.min(b.minX, n[i]);
-    b.maxX = Math.max(b.maxX, n[i]);
-    b.minY = Math.min(b.minY, n[i + 1]);
-    b.maxY = Math.max(b.maxY, n[i + 1]);
-  }
-  return b;
-});
-
-type ViewBox = { x: number; y: number; w: number };
+import { cameraLimits, clampCamera, zoomCamera } from './mapCamera';
 
 type Props = {
   fillFor: (id: string) => string;
   selectedId: string | null;
   onSelect: (id: string) => void;
-  /** Country label for the map, or null to hide it. */
   labelFor: (id: string) => string | null;
-  /** Extra SVG drawn above the countries; `px` is map units per screen pixel. */
   overlay?: (px: number) => ReactNode;
-  /** Territories to frame when `focusKey` changes. */
   focusIds?: string[];
   focusKey?: string;
-  /** What the locate button frames: usually the player's territories. */
   homeIds?: string[];
 };
 
-const MIN_W = 60;
-const MAX_W = MAP_W;
 const SEA = '#0D2742';
 const BORDER = '#0B1218';
-/** Labels appear once a country is at least this wide on screen. */
-const LABEL_MIN_PX = 58;
-/**
- * The map is drawn this much wider than the screen on every side, so panning only moves the
- * already-rendered picture on the UI thread. A redraw happens only once the view drifts past it.
- */
-const MARGIN = 0.3;
-/** Largest texture Android GPUs reliably accept, in physical pixels; the margin shrinks to stay under it. */
-const MAX_TEXTURE_PX = 4096;
-const LABEL_W = 180;
+const PATHS = new Map((midDetail as { id: string; path: string }[]).map((c) => [c.id, c.path]));
 
-/** Margin in points on each side of a screen dimension. */
-function marginFor(dim: number): number {
-  const limit = (MAX_TEXTURE_PX / PixelRatio.get() - dim) / 2;
-  return Math.max(0, Math.min(dim * MARGIN, limit));
-}
-
-function clampBox(box: ViewBox, aspect: number): ViewBox {
-  const w = Math.max(MIN_W, Math.min(MAX_W, box.w));
-  const h = w * aspect;
-  const x = Math.max(-w * 0.3, Math.min(MAP_W - w * 0.7, box.x));
-  const y = Math.max(-h * 0.3, Math.min(MAP_H - h * 0.7, box.y));
-  return { x, y, w };
-}
-
-function sameList<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean) {
-  return a.length === b.length && a.every((item, i) => eq(item, b[i]));
-}
-
-/** Borders use non-scaling strokes, so a country only re-renders when its colour changes. */
-const Country = memo(function Country({ d, fill }: { d: string; fill: string }) {
-  return <Path d={d} fill={fill} stroke={BORDER} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />;
+const Country = memo(function Country({ id, fill }: { id: string; fill: string }) {
+  return <Path d={PATHS.get(id)} fill={fill} stroke={BORDER} strokeWidth={0.65} />;
 });
 
-const Countries = memo(function Countries({
-  fills,
-  detail,
-  visible,
-}: {
-  fills: string[];
-  detail: Detail;
-  visible: boolean[];
-}) {
+/** This entire layer stays mounted at a fixed size, independent of the camera. */
+const Land = memo(function Land({ fills, width }: { fills: string[]; width: number }) {
   return (
-    <G>
-      {COUNTRIES.map((country, index) =>
-        visible[index] ? (
-          <Country
-            key={country.id}
-            d={detail === 'low' ? LOW[index] : detail === 'mid' ? MID[index] : country.path}
-            fill={fills[index]}
-          />
-        ) : null,
-      )}
-    </G>
+    <Svg width={width} height={width * MAP_H / MAP_W} viewBox={`0 0 ${MAP_W} ${MAP_H}`}>
+      <G>{COUNTRIES.map((c, i) => <Country key={c.id} id={c.id} fill={fills[i]} />)}</G>
+    </Svg>
   );
 });
 
-type Label = { id: string; left: number; top: number; text: string };
+type Label = { id: string; text: string; x: number; y: number; city?: boolean };
+type LabelCamera = { width: number; cameraX: SharedValue<number>; cameraY: SharedValue<number>; cameraZoom: SharedValue<number> };
+const CityLabels: Label[] = Object.entries(CAPITALS).map(([id, city]) => ({ id: `city-${id}`, text: city.name, ...project(city.lon, city.lat), city: true }));
 
-/** Country names as native text views: far cheaper than SVG text, and never re-rasterised on pan. */
-const Labels = memo(function Labels({ labels }: { labels: Label[] }) {
+const PositionedLabel = memo(function PositionedLabel({ label, width, cameraX, cameraY, cameraZoom }: LabelCamera & { label: Label }) {
+  const u = width / MAP_W;
+  const position = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: cameraX.value + label.x * u * cameraZoom.value - 90 },
+      { translateY: cameraY.value + label.y * u * cameraZoom.value + (label.city ? 10 : -9) },
+    ],
+  }));
+  return (
+    <Animated.View style={[styles.labelPosition, position]}>
+      <Text numberOfLines={1} style={[styles.label, label.city && styles.cityLabel]}>{label.text}</Text>
+    </Animated.View>
+  );
+});
+
+const Labels = memo(function Labels({ labels, ...camera }: LabelCamera & { labels: Label[] }) {
   return (
     <>
       {labels.map((label) => (
-        <View key={label.id} pointerEvents="none" style={[styles.label, { left: label.left - LABEL_W / 2, top: label.top - 8 }]}>
-          <Text style={styles.labelText} numberOfLines={1}>
-            {label.text}
-          </Text>
-        </View>
+        <PositionedLabel key={label.id} label={label} {...camera} />
       ))}
     </>
   );
 });
 
 /**
- * Full-screen world map. The map is rendered larger than the screen; pan and pinch move that
- * picture on the UI thread and the SVG is only redrawn after a pinch or when the view drifts
- * past the rendered margin.
+ * Persistent full-world surface. Panning NEVER changes a viewBox, React state, paths or
+ * gesture instances. All camera motion (including inertia) is handled on the UI thread.
+ * Animated battle SVGs are separate from the cached land texture.
  */
 export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focusIds, focusKey, homeIds }: Props) {
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [box, setBox] = useState<ViewBox | null>(null);
-  const offX = useSharedValue(0);
-  const offY = useSharedValue(0);
-  const scale = useSharedValue(1);
-  const focalX = useSharedValue(0);
-  const focalY = useSharedValue(0);
-  const lastPanX = useSharedValue(0);
-  const lastPanY = useSharedValue(0);
-  const pending = useSharedValue(false);
-  const lastGesture = useRef(0);
+  // Only controls annotation density after zoom finishes, never the camera position.
+  const [annotationZoom, setAnnotationZoom] = useState(1);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const zoom = useSharedValue(1);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const startZoom = useSharedValue(1);
+  const anchorX = useSharedValue(0);
+  const anchorY = useSharedValue(0);
+  const pinching = useSharedValue(false);
   const lastFocus = useRef<string | undefined>(undefined);
-  const fillsRef = useRef<string[]>([]);
-  const labelsRef = useRef<Label[]>([]);
-  const aspect = size.width ? size.height / size.width : MAP_H / MAP_W;
+  const ready = useRef(false);
+  const width = size.width;
+  const height = size.height;
+  const canvasHeight = width * MAP_H / MAP_W;
 
+  const fillsRef = useRef<string[]>([]);
   const fills = useMemo(() => {
-    const next = COUNTRIES.map((country) => fillFor(country.id));
-    if (sameList(fillsRef.current, next, (a, b) => a === b)) return fillsRef.current;
+    const next = COUNTRIES.map((c) => fillFor(c.id));
+    if (next.length === fillsRef.current.length && next.every((c, i) => c === fillsRef.current[i])) return fillsRef.current;
     fillsRef.current = next;
     return next;
   }, [fillFor]);
 
-  function onLayout(event: LayoutChangeEvent) {
-    const { width, height } = event.nativeEvent.layout;
-    setSize({ width, height });
-    setBox((current) => current ?? clampBox({ x: 0, y: (MAP_H - MAP_W * (height / width)) / 2, w: MAP_W }, height / width));
-  }
+  // Selection callback updates must not replace the native gesture mid-drag on game ticks.
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
+  const selectAt = useCallback((mx: number, my: number) => {
+    const id = countryAt(mx, my);
+    if (id) selectRef.current(id);
+  }, []);
 
-  const frame = useCallback(
-    (ids: string[]) => {
-      const boxes = ids.map((id) => BOXES.get(id)).filter((b) => !!b);
-      if (!boxes.length || !size.width) return;
-      const minX = Math.min(...boxes.map((b) => b!.minX));
-      const maxX = Math.max(...boxes.map((b) => b!.maxX));
-      const minY = Math.min(...boxes.map((b) => b!.minY));
-      const maxY = Math.max(...boxes.map((b) => b!.maxY));
-      const w = Math.max((maxX - minX) * 2.2, ((maxY - minY) * 2.2) / aspect, 160);
-      setBox(clampBox({ x: (minX + maxX) / 2 - w / 2, y: (minY + maxY) / 2 - (w * aspect) / 2, w }, aspect));
-    },
-    [aspect, size.width],
-  );
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width: w, height: h } = event.nativeEvent.layout;
+    if (w > 0 && h > 0) setSize((old) => old.width === w && old.height === h ? old : { width: w, height: h });
+  }, []);
+
+  const frame = useCallback((ids: string[]) => {
+    const bounds = ids.flatMap((id) => { const b = BOXES.get(id); return b ? [b] : []; });
+    if (!bounds.length || !width) return;
+    const minX = Math.min(...bounds.map((b) => b.minX));
+    const minY = Math.min(...bounds.map((b) => b.minY));
+    const maxX = Math.max(...bounds.map((b) => b.maxX));
+    const maxY = Math.max(...bounds.map((b) => b.maxY));
+    const worldWidth = Math.max((maxX - minX) * 2.2, (maxY - minY) * 2.2 * width / height, 160);
+    const z = Math.max(1, Math.min(MAP_W / 60, MAP_W / worldWidth));
+    const next = clampCamera(width / 2 - (minX + maxX) / 2 * width / MAP_W * z,
+      height / 2 - (minY + maxY) / 2 * width / MAP_W * z, z, width, height);
+    runOnUI(() => {
+      'worklet';
+      cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
+      x.value = next.x; y.value = next.y; zoom.value = z;
+    })();
+    setAnnotationZoom(z);
+  }, [width, height, x, y, zoom]);
 
   useLayoutEffect(() => {
-    if (focusKey && focusKey !== lastFocus.current && focusIds?.length && size.width) {
-      lastFocus.current = focusKey;
+    if (!width) return;
+    if (!ready.current) {
+      ready.current = true;
+      y.value = (height - canvasHeight) / 2;
+    }
+    // Also reframe on screen-size changes, but never when focusIds changes on a game tick.
+    if (focusKey && focusIds?.length && lastFocus.current !== `${focusKey}:${width}:${height}`) {
+      lastFocus.current = `${focusKey}:${width}:${height}`;
       frame(focusIds);
     }
-  }, [focusKey, focusIds, frame, size.width]);
+  }, [focusKey, focusIds, frame, width, height, canvasHeight, y]);
 
-  // A new box is rendered at offset zero, so the on-screen transform starts over.
-  useLayoutEffect(() => {
-    offX.value = 0;
-    offY.value = 0;
-    scale.value = 1;
-    pending.value = false;
-  }, [box, offX, offY, scale, pending]);
-
-  const unitsPerPx = box && size.width ? box.w / size.width : 1;
-
-  /**
-   * Applies the accumulated screen offset and an optional zoom (factor around screen point px,py,
-   * both measured in the current offset frame) to the view box.
-   */
-  const commit = useCallback(
-    (ox: number, oy: number, factor: number, px: number, py: number) => {
-      lastGesture.current = Date.now();
-      setBox((current) => {
-        if (!current || !size.width) return current;
-        const u = current.w / size.width;
-        const panned = { x: current.x - ox * u, y: current.y - oy * u, w: current.w };
-        if (factor === 1) return clampBox(panned, aspect);
-        const w = Math.max(MIN_W, Math.min(MAX_W, panned.w / factor));
-        const mx = panned.x + px * u;
-        const my = panned.y + py * u;
-        return clampBox({ x: mx - px * (w / size.width), y: my - py * (w / size.width), w }, aspect);
+  const zoomBy = useCallback((factor: number) => {
+    runOnUI(() => {
+      'worklet';
+      cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
+      const next = zoomCamera(x.value, y.value, zoom.value, factor, width / 2, height / 2, width, height);
+      x.value = withTiming(next.x, { duration: 180 });
+      y.value = withTiming(next.y, { duration: 180 });
+      zoom.value = withTiming(next.zoom, { duration: 180 }, (finished) => {
+        if (finished) runOnJS(setAnnotationZoom)(next.zoom);
       });
-    },
-    [size.width, aspect],
-  );
-
-  const zoomAt = useCallback(
-    (factor: number) => commit(offX.value, offY.value, factor, size.width / 2, size.height / 2),
-    [commit, offX, offY, size.width, size.height],
-  );
-
-  const handleTap = useCallback(
-    (x: number, y: number) => {
-      if (!box || Date.now() - lastGesture.current < 250) return;
-      const id = countryAt(box.x + (x - offX.value) * unitsPerPx, box.y + (y - offY.value) * unitsPerPx);
-      if (id) onSelect(id);
-    },
-    [box, unitsPerPx, onSelect, offX, offY],
-  );
+    })();
+  }, [width, height, x, y, zoom]);
 
   const gesture = useMemo(() => {
-    const halfW = size.width / 2;
-    const halfH = size.height / 2;
-    const marginX = marginFor(size.width);
-    const marginY = marginFor(size.height);
-    // How far the picture may be dragged before the map's own edge limits take over.
-    const u = unitsPerPx;
-    const w = box?.w ?? MAP_W;
-    const h = w * aspect;
-    const bx = box?.x ?? 0;
-    const by = box?.y ?? 0;
-    const minOffX = (bx - (MAP_W - w * 0.7)) / u;
-    const maxOffX = (bx + w * 0.3) / u;
-    const minOffY = (by - (MAP_H - h * 0.7)) / u;
-    const maxOffY = (by + h * 0.3) / u;
-
-    const pan = Gesture.Pan()
-      .minDistance(4)
-      .averageTouches(true)
+    const pan = Gesture.Pan().minDistance(2).maxPointers(1)
       .onStart(() => {
-        lastPanX.value = 0;
-        lastPanY.value = 0;
+        cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
+        startX.value = x.value; startY.value = y.value;
       })
       .onUpdate((e) => {
-        const nx = offX.value + (e.translationX - lastPanX.value);
-        const ny = offY.value + (e.translationY - lastPanY.value);
-        lastPanX.value = e.translationX;
-        lastPanY.value = e.translationY;
-        offX.value = Math.max(minOffX, Math.min(maxOffX, nx));
-        offY.value = Math.max(minOffY, Math.min(maxOffY, ny));
-        // Dragged past the pre-rendered margin: redraw around the new position without waiting for release.
-        if (!pending.value && scale.value === 1 && (Math.abs(offX.value) > marginX || Math.abs(offY.value) > marginY)) {
-          pending.value = true;
-          runOnJS(commit)(offX.value, offY.value, 1, 0, 0);
-        }
+        if (pinching.value || e.numberOfPointers !== 1) return;
+        const next = clampCamera(startX.value + e.translationX, startY.value + e.translationY, zoom.value, width, height);
+        x.value = next.x; y.value = next.y;
       })
-      .onEnd(() => {
-        if (!pending.value && scale.value === 1 && (Math.abs(offX.value) > marginX * 0.6 || Math.abs(offY.value) > marginY * 0.6)) {
-          pending.value = true;
-          runOnJS(commit)(offX.value, offY.value, 1, 0, 0);
-        }
+      .onEnd((e) => {
+        if (pinching.value) return;
+        const limits = cameraLimits(zoom.value, width, height);
+        x.value = withDecay({ velocity: e.velocityX, deceleration: 0.995, clamp: [limits.minX, limits.maxX] });
+        y.value = withDecay({ velocity: e.velocityY, deceleration: 0.995, clamp: [limits.minY, limits.maxY] });
       });
     const pinch = Gesture.Pinch()
       .onStart((e) => {
-        focalX.value = e.focalX - halfW - offX.value;
-        focalY.value = e.focalY - halfH - offY.value;
+        cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
+        pinching.value = true;
+        startZoom.value = zoom.value;
+        anchorX.value = (e.focalX - x.value) / zoom.value;
+        anchorY.value = (e.focalY - y.value) / zoom.value;
       })
       .onUpdate((e) => {
-        scale.value = e.scale;
+        const z = Math.max(1, Math.min(MAP_W / 60, startZoom.value * e.scale));
+        const next = clampCamera(e.focalX - anchorX.value * z, e.focalY - anchorY.value * z, z, width, height);
+        zoom.value = z; x.value = next.x; y.value = next.y;
       })
-      .onEnd((e) => {
-        pending.value = true;
-        runOnJS(commit)(offX.value, offY.value, e.scale, halfW + focalX.value + offX.value, halfH + focalY.value + offY.value);
+      .onFinalize(() => {
+        pinching.value = false;
+        runOnJS(setAnnotationZoom)(zoom.value);
       });
-    const tap = Gesture.Tap()
-      .maxDistance(10)
+    const tap = Gesture.Tap().maxDistance(6)
       .onEnd((e, success) => {
-        if (success) runOnJS(handleTap)(e.x, e.y);
+        if (!success || pinching.value || !width) return;
+        cancelAnimation(x); cancelAnimation(y);
+        runOnJS(selectAt)((e.x - x.value) / zoom.value * MAP_W / width,
+          (e.y - y.value) / zoom.value * MAP_W / width);
       });
+    // Waiting for a composite pan+pinch gesture to fail can suppress taps on web/native.
+    // Tap's own distance limit rejects drags without a cross-gesture failure dependency.
     return Gesture.Simultaneous(pan, pinch, tap);
-  }, [size.width, size.height, unitsPerPx, box, aspect, commit, handleTap, offX, offY, scale, focalX, focalY, lastPanX, lastPanY, pending]);
+  }, [width, height, x, y, zoom, startX, startY, startZoom, anchorX, anchorY, pinching, selectAt]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
+  const cameraStyle = useAnimatedStyle(() => ({
+    // RN scales about the centre by default; compensate so camera coordinates refer to top-left.
     transform: [
-      { translateX: offX.value + focalX.value * (1 - scale.value) },
-      { translateY: offY.value + focalY.value * (1 - scale.value) },
-      { scale: scale.value },
+      { translateX: x.value + (zoom.value - 1) * width / 2 },
+      { translateY: y.value + (zoom.value - 1) * canvasHeight / 2 },
+      { scale: zoom.value },
     ],
   }));
-
-  // The rendered area: the screen plus a margin on every side.
-  const render = useMemo(() => {
-    if (!box || !size.width) return null;
-    const u = box.w / size.width;
-    const mw = marginFor(size.width);
-    const mh = marginFor(size.height);
-    return {
-      left: -mw,
-      top: -mh,
-      width: size.width + 2 * mw,
-      height: size.height + 2 * mh,
-      x: box.x - mw * u,
-      y: box.y - mh * u,
-      w: box.w + 2 * mw * u,
-      h: (size.height + 2 * mh) * u,
-    };
-  }, [box, size.width, size.height]);
-
   const labels = useMemo(() => {
-    if (!render) return [];
-    const u = render.w / render.width;
-    const next = COUNTRIES.flatMap((country) => {
-      const b = BOXES.get(country.id);
-      const c = CENTERS.get(country.id);
-      if (!b || !c || (b.maxX - b.minX) / u < LABEL_MIN_PX) return [];
-      if (c.x < render.x || c.x > render.x + render.w || c.y < render.y || c.y > render.y + render.h) return [];
-      const text = labelFor(country.id);
-      return text ? [{ id: country.id, left: (c.x - render.x) / u, top: (c.y - render.y) / u, text }] : [];
+    if (!width) return [];
+    const countries = COUNTRIES.flatMap((c) => {
+      const b = BOXES.get(c.id);
+      const center = CENTERS.get(c.id);
+      if (!b || !center || (c.id !== selectedId && (b.maxX - b.minX) * width / MAP_W * annotationZoom < 20)) return [];
+      const text = labelFor(c.id);
+      return text ? [{ id: c.id, text, x: center.x, y: center.y }] : [];
     });
-    if (sameList(labelsRef.current, next, (a, b) => a.id === b.id && a.text === b.text && a.left === b.left && a.top === b.top)) {
-      return labelsRef.current;
-    }
-    labelsRef.current = next;
-    return next;
-  }, [render, labelFor]);
-
-  const detail: Detail = !box ? 'low' : box.w > 520 ? 'low' : box.w > 160 ? 'mid' : 'full';
-  const visibleKey = useMemo(() => {
-    if (!render) return '';
-    const mx = render.w * 0.05;
-    const my = render.h * 0.05;
-    let key = '';
-    for (const e of EXTENTS) {
-      key += e.maxX < render.x - mx || e.minX > render.x + render.w + mx || e.maxY < render.y - my || e.minY > render.y + render.h + my ? '0' : '1';
-    }
-    return key;
-  }, [render]);
-  const visible = useMemo(() => Array.from(visibleKey, (c) => c === '1'), [visibleKey]);
-
-  const selectedPath = useMemo(() => COUNTRIES.find((c) => c.id === selectedId)?.path ?? null, [selectedId]);
+    return [...countries, ...CityLabels.filter((city) => annotationZoom >= 2 || city.id === `city-${selectedId}`)];
+  }, [width, annotationZoom, labelFor, selectedId]);
+  const layerSize = { width, height: canvasHeight };
+  const px = width ? MAP_W / width / annotationZoom : 1;
 
   return (
-    <View style={[styles.fill, { backgroundColor: SEA }]} onLayout={onLayout}>
-      {render ? (
+    <View style={styles.fill} onLayout={onLayout}>
+      {width > 0 ? (
         <GestureDetector gesture={gesture}>
-          <View style={styles.fill}>
-            <Animated.View
-              style={[
-                styles.layer,
-                { left: render.left, top: render.top, width: render.width, height: render.height },
-                animatedStyle,
-              ]}
-              renderToHardwareTextureAndroid={Platform.OS === 'android'}
-            >
-              <Svg width={render.width} height={render.height} viewBox={`${render.x} ${render.y} ${render.w} ${render.h}`}>
-                <Countries fills={fills} detail={detail} visible={visible} />
-                {selectedPath ? (
-                  <Path d={selectedPath} fill="none" stroke="#FFFFFF" strokeWidth={2.2} vectorEffect="non-scaling-stroke" />
-                ) : null}
-                {overlay?.(unitsPerPx)}
-              </Svg>
-              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                <Labels labels={labels} />
-              </View>
+          <View style={styles.fill} collapsable={false} testID="world-map">
+            <Animated.View pointerEvents="none" style={[styles.layer, layerSize, cameraStyle]}
+              renderToHardwareTextureAndroid={Platform.OS === 'android'} shouldRasterizeIOS={Platform.OS === 'ios'}>
+              <Land fills={fills} width={width} />
             </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.layer, layerSize, cameraStyle]}>
+              <Svg width={width} height={canvasHeight} viewBox={`0 0 ${MAP_W} ${MAP_H}`} style={StyleSheet.absoluteFill}>
+                {selectedId ? <Path d={PATHS.get(selectedId)} fill="none" stroke="#FFFFFF" strokeWidth={2.2 * px} /> : null}
+                {overlay?.(px)}
+              </Svg>
+            </Animated.View>
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Labels labels={labels} width={width} cameraX={x} cameraY={y} cameraZoom={zoom} />
+            </View>
           </View>
         </GestureDetector>
       ) : null}
-      <View style={styles.zoomControls}>
-        <Pressable style={styles.zoomButton} onPress={() => zoomAt(1.6)} accessibilityLabel="تكبير">
+      <View style={styles.controls}>
+        <Pressable testID="map-zoom-in" style={styles.button} onPress={() => zoomBy(1.6)} accessibilityLabel="تكبير">
           <Ionicons name="add" size={20} color="#FFFFFF" />
         </Pressable>
-        <Pressable style={styles.zoomButton} onPress={() => zoomAt(1 / 1.6)} accessibilityLabel="تصغير">
+        <Pressable testID="map-zoom-out" style={styles.button} onPress={() => zoomBy(1 / 1.6)} accessibilityLabel="تصغير">
           <Ionicons name="remove" size={20} color="#FFFFFF" />
         </Pressable>
-        {homeIds?.length ? (
-          <Pressable style={styles.zoomButton} onPress={() => frame(homeIds)} accessibilityLabel="دولتي">
-            <Ionicons name="locate" size={18} color="#FFFFFF" />
-          </Pressable>
-        ) : null}
+        {homeIds?.length ? <Pressable testID="map-home" style={styles.button} onPress={() => frame(homeIds)} accessibilityLabel="دولتي">
+          <Ionicons name="locate" size={18} color="#FFFFFF" />
+        </Pressable> : null}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden' },
-  layer: { position: 'absolute' },
-  label: { position: 'absolute', width: LABEL_W, alignItems: 'center' },
-  labelText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.85)',
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 3,
+  fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: SEA },
+  layer: { position: 'absolute', left: 0, top: 0 },
+  labelPosition: { position: 'absolute', left: 0, top: 0, width: 180, alignItems: 'center' },
+  cityLabel: { color: '#FFE8A3', fontSize: 10 },
+  label: {
+    color: '#FFFFFF', fontSize: 11, fontWeight: '700', textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 3,
   },
-  zoomControls: { position: 'absolute', left: 12, bottom: 84, gap: 8 },
-  zoomButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(12, 14, 18, 0.82)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  controls: { position: 'absolute', left: 12, bottom: 84, gap: 8 },
+  button: {
+    width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(12,14,18,0.82)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center',
   },
 });

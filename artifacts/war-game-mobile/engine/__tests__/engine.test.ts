@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   advanceWeeks,
   answerPeace,
+  answerRepairClaim,
   catchUp,
   createWorld,
   launchAttack,
@@ -38,6 +39,7 @@ import {
   declareWar,
   enemiesOf,
   isAtWar,
+  peaceReparations,
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
 import { aiTick } from '../ai';
@@ -208,6 +210,60 @@ test('peace offers from the AI end the bilateral war without deleting allied war
   assert.equal(isAtWar(result.world, '840', '760'), true, 'Syria remains in the defensive war');
 });
 
+test('repair offers pay the attacked country and restore repairable territorial losses', () => {
+  const world = fresh('887');
+  const beforeGdp = world.territories['887'].gdp;
+  const battle = launchAttack(world, '682', '887', { infantry: 100 });
+  assert.ok(battle.ok, battle.message);
+  const claim = battle.world.repairClaims.find((item) => item.payerId === '682' && item.recipientId === '887');
+  assert.ok(claim, 'the strike creates a repair offer');
+  assert.equal(claim.status, 'pending');
+  assert.ok(claim.amount > 0);
+  const payerFunds = battle.world.nations['682'].treasury;
+  const receiverFunds = battle.world.nations['887'].treasury;
+  const result = answerRepairClaim(battle.world, claim.id, true);
+  assert.ok(result.ok, result.message);
+  assert.equal(result.world.repairClaims.find((item) => item.id === claim.id)?.status, 'paid');
+  assert.ok(result.world.nations['682'].treasury < payerFunds);
+  assert.ok(result.world.nations['887'].treasury > receiverFunds);
+  assert.ok(result.world.territories['887'].gdp >= beforeGdp - 0.001, 'the lost GDP is restored');
+});
+
+test('peace pays the aggressor’s unresolved damage claims before ending war', () => {
+  const battle = launchAttack(fresh('682'), '682', '887', { infantry: 100 });
+  assert.ok(battle.ok, battle.message);
+  const world = battle.world;
+  const claim = world.repairClaims.find((item) => item.payerId === '682' && item.recipientId === '887');
+  assert.ok(claim);
+  claim.status = 'rejected';
+  const amountDue = peaceReparations(world, '682', '887');
+  assert.ok(amountDue > 0);
+  world.proposals.push({ id: 'peace-with-reparations', kind: 'peace', fromId: '887', toId: '682', createdTick: world.tick });
+  const payerFunds = world.nations['682'].treasury;
+  const receiverFunds = world.nations['887'].treasury;
+  const result = answerPeace(world, 'peace-with-reparations', true);
+  assert.ok(result.ok, result.message);
+  assert.equal(isAtWar(result.world, '682', '887'), false);
+  assert.equal(result.world.repairClaims.find((item) => item.id === claim.id)?.status, 'paid');
+  assert.ok(result.world.nations['682'].treasury <= payerFunds - amountDue);
+  assert.ok(result.world.nations['887'].treasury >= receiverFunds + amountDue);
+});
+
+test('peace stays open when the original aggressor cannot pay outstanding repairs', () => {
+  const battle = launchAttack(fresh('682'), '682', '887', { infantry: 100 });
+  assert.ok(battle.ok, battle.message);
+  const world = battle.world;
+  const claim = world.repairClaims.find((item) => item.payerId === '682' && item.recipientId === '887');
+  assert.ok(claim);
+  claim.status = 'rejected';
+  world.nations['682'].treasury = 0;
+  world.proposals.push({ id: 'unaffordable-peace', kind: 'peace', fromId: '887', toId: '682', createdTick: world.tick });
+  const result = answerPeace(world, 'unaffordable-peace', true);
+  assert.equal(result.ok, false);
+  assert.ok(isAtWar(result.world, '682', '887'));
+  assert.equal(result.world.repairClaims.find((item) => item.id === claim.id)?.status, 'rejected');
+});
+
 test('repeated attacks make the defending nation increasingly hostile', () => {
   let world = fresh('682');
   const before = getRelation(world, '682', '887');
@@ -295,6 +351,35 @@ test('battles are logged with the front they came from', () => {
   const [battle] = result.world.battles;
   assert.equal(battle.territoryId, '887');
   assert.equal(battle.fromId, '682');
+  assert.ok(battle.controlLeft >= 64, 'a single battle cannot take most of the territory');
+});
+
+test('air strikes log enemy fighters scrambling to intercept when available', () => {
+  const world = fresh('682');
+  // Replace this campaign's inventory instead of mutating a shared starting roster.
+  world.nations['887'].inventory = { ...world.nations['887'].inventory, f16: 100 };
+  const result = launchAttack(world, '682', '887', { f15: 50 });
+  assert.ok(result.ok, result.message);
+  const battle = result.world.battles[0];
+  assert.equal(battle.air, true);
+  assert.equal(battle.attackingAircraft, 50);
+  assert.ok((battle.defendingFighters ?? 0) > 0, 'defending jets join the air battle');
+  assert.ok((result.data!.defenderForce.f16 ?? 0) > 0, 'the responding fighters are actually committed');
+});
+
+test('repeated ground assaults take several battles to occupy a territory', () => {
+  let world = fresh('682');
+  let landed = false;
+  let attacks = 0;
+  while (!landed && attacks < 8) {
+    const result = launchAttack(world, '682', '887', { infantry: 50000, m1a2: 200 });
+    assert.ok(result.ok, result.message);
+    world = result.world;
+    landed = world.territories['887'].ownerId === '682';
+    attacks += 1;
+  }
+  assert.ok(landed);
+  assert.ok(attacks >= 3, `expected a drawn-out campaign, landed after ${attacks} attacks`);
 });
 
 test('general mobilization conscripts civilians only in wartime, once a year', () => {

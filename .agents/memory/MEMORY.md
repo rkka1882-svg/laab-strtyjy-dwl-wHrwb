@@ -1,2 +1,4 @@
 - [Mobile screen orientation](mobile-screen-orientation.md) — keep menu screens portrait and map/game screens landscape.
-- [Map rendering performance](map-rendering-performance.md) — oversized SVG + deferred viewBox commits; do not commit on every pan end.
+- [Map rendering performance](map-rendering-performance.md) — cropped-SVG redraws still froze; keep camera motion independent of vector rendering.
+- [War and air-combat pacing](war-and-air-combat-pacing.md) — keep battle effects visible long enough to read, and show available defending fighters intercepting air raids.
+- [War damage and peace settlements](war-damage-and-peace.md) — record repair offers as actionable messages; unpaid damage by the war initiator must be compensated before peace.

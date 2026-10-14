@@ -6,6 +6,7 @@ import { assetsTick } from './investments';
 import { resolveOffers } from './market';
 import { VICTORY_SHARE, powerStandings } from './power';
 import { deliverProduction } from './production';
+import { resolveAiRepairClaims } from './repairs';
 import { advanceResearch } from './research';
 import { cloneWorld, logEvent, nationName } from './world';
 import type { ClockMode, World } from './types';
@@ -24,6 +25,7 @@ export function stepWeek(world: World): void {
   resolveOffers(world);
   relationsTick(world);
   aiTick(world);
+  resolveAiRepairClaims(world);
   if (tickYear(world.tick) !== tickYear(world.tick - 1)) {
     logEvent(world, 'system', `بدأ عام ${tickYear(world.tick)}.`, []);
   }

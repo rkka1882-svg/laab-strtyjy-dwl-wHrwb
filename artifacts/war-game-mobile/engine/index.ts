@@ -12,6 +12,7 @@ export * from './diplomacy';
 export * from './tick';
 export * from './mobilization';
 export * from './investments';
+export * from './repairs';
 export { CHOKEPOINTS, HUBS, LANDLOCKED, OIL } from './data/assets';
 export { RESOURCE_LABELS, RESOURCE_SITES, miningBase, sitesIn, type ResourceKind, type ResourceSite } from './data/resources';
 export { project } from './projection';

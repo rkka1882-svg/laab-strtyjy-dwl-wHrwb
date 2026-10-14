@@ -19,7 +19,8 @@ import { BOXES, CENTERS, type Point } from './geometry';
 import { capitalPoint, minePoint, oilPoint, portPoint, targetPoint } from './markers';
 
 /** How long a fresh battle plays on the map, in milliseconds. */
-const ANIMATION_MS = 4800;
+/** Flights, interception and ground effects remain visible long enough to read as a battle. */
+const ANIMATION_MS = 12_000;
 const PLANE =
   'M1,0 L0.25,0.12 L-0.05,0.8 L-0.28,0.8 L-0.12,0.12 L-0.65,0.1 L-0.82,0.38 L-0.98,0.38 L-0.88,0 L-0.98,-0.38 L-0.82,-0.38 L-0.65,-0.1 L-0.12,-0.12 L-0.28,-0.8 L-0.05,-0.8 L0.25,-0.12 Z';
 const SITES = RESOURCE_SITES.map((site) => ({ ...site, ...project(site.lon, site.lat) }));
@@ -177,12 +178,6 @@ const FacilityLayer = memo(function FacilityLayer({
             stroke="#3A2A00"
             strokeWidth={1}
           />
-          <SvgText y={15} fontSize={9.5} fontWeight="700" fill="none" stroke="#000000" strokeOpacity={0.7} strokeWidth={2.6} textAnchor="middle">
-            {capital.name}
-          </SvgText>
-          <SvgText y={15} fontSize={9.5} fontWeight="700" fill="#FFE8A3" textAnchor="middle">
-            {capital.name}
-          </SvgText>
         </G>
       ))}
       {showFacilities
@@ -209,10 +204,11 @@ const FacilityLayer = memo(function FacilityLayer({
 });
 
 /** Oil fields, gas, gold and mineral deposits at their real coordinates. */
-export const ResourceLayer = memo(function ResourceLayer({ px, labels }: { px: number; labels: boolean }) {
+export const ResourceLayer = memo(function ResourceLayer({ px, labels, territoryIds }: { px: number; labels: boolean; territoryIds: Set<string> }) {
+  const sites = useMemo(() => SITES.filter((site) => territoryIds.has(site.territoryId)), [territoryIds]);
   return (
     <G>
-      {SITES.map((site, index) => (
+      {sites.map((site, index) => (
         <G key={index}>
           <ResourceIcon kind={site.kind} x={site.x} y={site.y} k={px} />
           {labels ? (
@@ -244,13 +240,22 @@ export const ResourceLayer = memo(function ResourceLayer({ px, labels }: { px: n
 function useAnimations(battles: BattleLog[], tick: number) {
   const started = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now());
-  const fresh = battles.filter((b) => tick - b.tick <= 1);
+  // A fast campaign advances every two seconds. Keep a generous tick window as a safety
+  // margin, while the wall-clock animation duration decides when each battle actually fades.
+  const fresh = battles.filter((b) => tick - b.tick <= 6).slice(0, 6);
   for (const battle of fresh) {
-    const key = `${battle.tick}-${battle.territoryId}-${battle.attackerId}`;
+    const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
     if (!started.current.has(key)) started.current.set(key, Date.now());
   }
+  const staleBefore = Date.now() - ANIMATION_MS * 2;
+  for (const [key, start] of started.current) {
+    if (start < staleBefore) started.current.delete(key);
+  }
   const active = fresh
-    .map((battle) => ({ battle, start: started.current.get(`${battle.tick}-${battle.territoryId}-${battle.attackerId}`)! }))
+    .map((battle) => ({
+      battle,
+      start: started.current.get(battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`)!,
+    }))
     .filter(({ start }) => now - start < ANIMATION_MS);
   const running = active.length > 0;
   useEffect(() => {
@@ -278,12 +283,17 @@ type Props = {
   showResources: boolean;
   labelResources: boolean;
   showFacilities: boolean;
+  selectedId: string | null;
 };
 
-export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities }: Props) {
+export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
   const { active, now } = useAnimations(world.battles, world.tick);
+  const selectedTerritoryIds = useMemo(() => {
+    const ownerId = selectedId ? world.territories[selectedId]?.ownerId : null;
+    return new Set(ownerId ? Object.values(world.territories).filter((territory) => territory.ownerId === ownerId).map((territory) => territory.id) : []);
+  }, [world.territories, selectedId]);
 
   const { front, occupied } = useMemo(() => {
     const enemies = new Set(enemiesOf(world, playerId));
@@ -313,6 +323,7 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
       const isCapital = CAPITALS[territory.id] && territory.originalOwnerId === territory.id;
       const capital = capitalPoint(territory.id);
       if (isCapital && capital) capitalList.push({ id: territory.id, at: capital, name: CAPITALS[territory.id].name });
+      if (!selectedTerritoryIds.has(territory.id)) continue;
       if (territory.airport > 0 && capital) {
         list.push({ key: `a${territory.id}`, kind: 'airport', at: capital, level: territory.airport, dx: 13, dy: -9 });
       }
@@ -326,7 +337,7 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
       if (mine) list.push({ key: `m${territory.id}`, kind: 'mines', at: mine, level: territory.mining, dx: 0, dy: -14 });
     }
     return { capitals: capitalList, facilities: list };
-  }, [world]);
+  }, [world, selectedTerritoryIds]);
 
   return (
     <G>
@@ -371,8 +382,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         );
       })}
 
-      {showResources ? <ResourceLayer px={px} labels={labelResources} /> : null}
-      {showFacilities ? <FacilityLayer capitals={capitals} facilities={facilities} px={px} showFacilities /> : null}
+      {showResources && selectedId ? <ResourceLayer px={px} labels={labelResources} territoryIds={selectedTerritoryIds} /> : null}
+      <FacilityLayer capitals={capitals} facilities={facilities} px={px} showFacilities={showFacilities && !!selectedId} />
 
       {active.map(({ battle, start }) => {
         const p = Math.min(1, (now - start) / ANIMATION_MS);
@@ -392,24 +403,45 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         const depth = battle.captured ? 1 : 1 - battle.controlLeft / 100;
         const geometry = advanceGeometry(battle.territoryId, from, depth);
         const end = geometry?.front ?? target;
-        const key = `${battle.tick}-${battle.territoryId}`;
+        const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
         return (
           <G key={key}>
-            {battle.air
-              ? [0, 1, 2].map((i) => {
-                  const t = Math.min(1, Math.max(0, (p - i * 0.07) / 0.5));
+            {battle.air && (battle.attackingAircraft ?? 1) > 0
+              ? (() => {
+                  const planes = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(battle.attackingAircraft ?? 1))));
+                  return Array.from({ length: planes }, (_, i) => {
+                  const t = Math.min(1, Math.max(0, (p - i * 0.035) / 0.72));
                   if (t <= 0 || t >= 1) return null;
-                  const offset = (i - 1) * 9 * k;
-                  return (
-                    <Plane
-                      key={`p${i}`}
-                      at={{ x: from.x + dx * t - uy * offset, y: from.y + dy * t + ux * offset }}
-                      angle={angle}
-                      k={k}
-                      color="#E8EEF5"
-                    />
-                  );
-                })
+                  const offset = (i - (planes - 1) / 2) * 3.2 * k;
+                  return <Plane
+                    key={`attacker-plane-${i}`}
+                    at={{ x: from.x + dx * t - uy * offset, y: from.y + dy * t + ux * offset }}
+                    angle={angle} k={k} color="#E8EEF5"
+                  />;
+                  });
+                })()
+              : null}
+            {battle.air && (battle.defendingFighters ?? 0) > 0
+              ? (() => {
+                  const defenseBase = homeCenter(world, battle.defenderId) ?? target;
+                  const interceptX = target.x - dx * 0.18;
+                  const interceptY = target.y - dy * 0.18;
+                  const defenseDx = interceptX - defenseBase.x;
+                  const defenseDy = interceptY - defenseBase.y;
+                  const defenseAngle = (Math.atan2(defenseDy, defenseDx) * 180) / Math.PI;
+                  const planes = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(battle.defendingFighters ?? 0))));
+                  return Array.from({ length: planes }, (_, i) => {
+                    const t = Math.min(1, Math.max(0, (p - 0.12 - i * 0.045) / 0.68));
+                    if (t <= 0 || t >= 1) return null;
+                    const offset = (i - (planes - 1) / 2) * 3.5 * k;
+                    return <Plane
+                      key={`defender-interceptor-${i}`}
+                      at={{ x: defenseBase.x + defenseDx * t - (defenseDy / (Math.hypot(defenseDx, defenseDy) || 1)) * offset,
+                        y: defenseBase.y + defenseDy * t + (defenseDx / (Math.hypot(defenseDx, defenseDy) || 1)) * offset }}
+                      angle={defenseAngle} k={k} color={sideColor(world, battle.defenderId, colors)}
+                    />;
+                  });
+                })()
               : null}
             {[0, 1, 2, 3, 4].map((i) => {
               const t = (p - 0.45 - i * 0.06) / 0.3;

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { dateLabel, type EventKind, type World } from '@/engine';
+import { answerRepairClaim, dateLabel, nationName, type EventKind, type World } from '@/engine';
 import { useColors } from '@/hooks/useColors';
-import { Chip, Empty, ui } from './ui';
+import type { Campaign } from '@/hooks/useCampaign';
+import { Button, Card, Chip, Empty, SectionTitle, ui } from './ui';
+import { money } from './format';
 
 type Filter = 'mine' | 'all' | EventKind;
 const FILTERS: { key: Filter; label: string }[] = [
@@ -15,9 +17,10 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'economy', label: 'اقتصاد' },
 ];
 
-export function ChronicleTab({ world }: { world: World }) {
+export function ChronicleTab({ world, campaign }: { world: World; campaign: Campaign }) {
   const colors = useColors();
   const [filter, setFilter] = useState<Filter>('mine');
+  const [claimLimit, setClaimLimit] = useState(20);
   const tone: Record<EventKind, string> = {
     war: colors.destructive,
     diplomacy: colors.success,
@@ -31,9 +34,40 @@ export function ChronicleTab({ world }: { world: World }) {
     if (filter === 'mine') return event.kind === 'system' || event.actors.includes(world.playerId ?? '');
     return event.kind === filter;
   });
+  const claims = world.repairClaims.filter(
+    (claim) => claim.payerId === world.playerId || claim.recipientId === world.playerId,
+  );
 
   return (
     <View style={ui.gap}>
+      {claims.length ? (
+        <>
+          <SectionTitle title="ملف التعويضات والإصلاح" subtitle="مطالبات الخسائر وقرارات دفعها محفوظة هنا." />
+          {claims.slice(0, claimLimit).map((claim) => (
+            <Card key={claim.id}>
+              <Text style={[ui.strong, { color: colors.foreground }]}>
+                {claim.recipientId === world.playerId ? 'تعويض وارد من' : 'تعويض إلى'}{' '}
+                {nationName(world, claim.recipientId === world.playerId ? claim.payerId : claim.recipientId)}
+              </Text>
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>
+                {world.territories[claim.territoryId]?.name ?? 'إقليم'} · {money(claim.amount)} · {dateLabel(claim.createdTick)}
+              </Text>
+              <Text style={[ui.small, { color: claim.status === 'paid' ? colors.success : claim.status === 'pending' ? colors.warning : colors.destructive }]}>
+                {claim.status === 'paid' ? 'دُفع التعويض وأُعيد إصلاح الخسائر' : claim.status === 'pending' ? 'بانتظار قرار الدولة المتضررة' : 'رُفض العرض؛ ويبقى المبلغ مستحقاً عند السلام'}
+              </Text>
+              {claim.status === 'pending' && claim.recipientId === world.playerId ? (
+                <View style={ui.wrap}>
+                  <Button compact tone="success" icon="checkmark" label={`قبول واستلام ${money(claim.amount)}`} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
+                  <Button compact tone="danger" icon="close" label="رفض التعويض" onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+                </View>
+              ) : null}
+            </Card>
+          ))}
+          {claims.length > claimLimit ? (
+            <Button compact tone="secondary" icon="chevron-down" label={`عرض ${Math.min(20, claims.length - claimLimit)} مطالبات أقدم`} onPress={() => setClaimLimit((limit) => limit + 20)} />
+          ) : null}
+        </>
+      ) : null}
       <View style={ui.wrap}>
         {FILTERS.map((item) => (
           <Chip key={item.key} label={item.label} active={filter === item.key} onPress={() => setFilter(item.key)} />

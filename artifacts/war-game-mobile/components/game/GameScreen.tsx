@@ -66,11 +66,19 @@ type MapMode = 'political' | 'resources' | 'terrain';
 const NEXT_MODE: Record<MapMode, MapMode> = { political: 'resources', resources: 'terrain', terrain: 'political' };
 const MODE_ICON: Record<MapMode, IconName> = { political: 'layers-outline', resources: 'diamond-outline', terrain: 'triangle-outline' };
 
+/** Keep map callbacks stable when a clock tick changes economy but not the map. */
+function useMapLookup(next: Record<string, string | null>) {
+  const previous = useRef(next);
+  if (COUNTRIES.some((country) => next[country.id] !== previous.current[country.id])) previous.current = next;
+  const values = previous.current;
+  return useCallback((id: string) => values[id] ?? null, [values]);
+}
+
 function useFill(world: World | null, mode: MapMode) {
   const colors = useColors();
   const palette = colors as typeof colors & Record<string, string>;
-  return useCallback(
-    (id: string) => {
+  const next = Object.fromEntries(COUNTRIES.map(({ id }) => {
+    const fill = (() => {
       if (mode === 'terrain') return getTerrainColor(id, palette);
       const territory = world?.territories[id];
       if (!world || !territory) return '#3A4A3F';
@@ -81,20 +89,20 @@ function useFill(world: World | null, mode: MapMode) {
       if (playerId && isAtWar(world, playerId, owner)) return colors.destructive;
       if (playerId && areAllied(world, playerId, owner)) return colors.landAlly;
       return nationColor(owner);
-    },
-    [colors, palette, mode, world],
-  );
+    })();
+    return [id, fill];
+  }));
+  const lookup = useMapLookup(next);
+  return useCallback((id: string) => lookup(id) ?? '#3A4A3F', [lookup]);
 }
 
 function useLabels(world: World | null) {
-  return useCallback(
-    (id: string) => {
-      const territory = world?.territories[id];
-      if (!territory) return null;
-      return territory.ownerId === territory.originalOwnerId ? territory.name : `${territory.name} ◂ ${world!.nations[territory.ownerId]?.name ?? ''}`;
-    },
-    [world],
-  );
+  return useMapLookup(Object.fromEntries(COUNTRIES.map(({ id }) => {
+    const territory = world?.territories[id];
+    const label = !territory ? null : territory.ownerId === territory.originalOwnerId
+      ? territory.name : `${territory.name} ◂ ${world!.nations[territory.ownerId]?.name ?? ''}`;
+    return [id, label];
+  })));
 }
 
 export function GameScreen({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wallet; onExit: () => void }) {
@@ -184,6 +192,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const share = standings.find((row) => row.id === playerId)?.share ?? 0;
   const defeated = playerDefeated(world);
   const pendingPeace = world.proposals.filter((p) => p.toId === playerId).length;
+  const pendingRepairs = world.repairClaims.filter((claim) => claim.recipientId === playerId && claim.status === 'pending').length;
   const pendingDeals = world.offers.filter((o) => o.sellerId === playerId && o.status === 'pending').length;
   const seenBattleTick = useRef(world.tick);
   const { notify } = campaign;
@@ -241,9 +250,10 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         }}
         labelFor={labels}
         overlay={(px) => (
-          <WarOverlay world={world} px={px} colors={sideColors} showResources={mapMode === 'resources' || px < 0.22}
-            labelResources={mapMode === 'resources' ? px < 0.5 : px < 0.15}
-            showFacilities={mapMode === 'resources' || px < 0.4}
+          <WarOverlay world={world} px={px} colors={sideColors} selectedId={selectedId}
+            showResources={!!selectedId}
+            labelResources={!!selectedId}
+            showFacilities={!!selectedId}
           />
         )}
         focusIds={focus.ids}
@@ -288,7 +298,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       <View style={[styles.menuBar, { bottom: layout.bottom, backgroundColor: BACKDROP, borderColor: colors.border }]}>
         {MENUS.map((item) => {
           const badge =
-            (item.key === 'diplomacy' && pendingPeace) || (item.key === 'market' && pendingDeals) ? true : false;
+            (item.key === 'diplomacy' && (pendingPeace || pendingRepairs)) || (item.key === 'market' && pendingDeals) ? true : false;
           return (
             <Pressable
               key={item.key}
@@ -345,7 +355,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         {menu === 'market' ? (
           <MarketTab campaign={campaign} world={world} sellerFilter={sellerFilter} onClearSeller={() => setSellerFilter(null)} />
         ) : null}
-        {menu === 'log' ? <ChronicleTab world={world} /> : null}
+        {menu === 'log' ? <ChronicleTab world={world} campaign={campaign} /> : null}
       </Sheet>
       <DeploySheet world={world} territoryId={attackTarget} onClose={() => setAttackTarget(null)} onLaunch={launch} />
       <BattleReportSheet world={world} report={report} onClose={() => setReport(null)} />

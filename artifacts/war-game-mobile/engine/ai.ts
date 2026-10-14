@@ -190,8 +190,7 @@ function wageWar(world: World, nation: Nation): void {
         continue;
       }
     } else if (weeks > 12 && chance(world, 0.03) && peaceAcceptable(world, enemyId, nation.id)) {
-      endWar(world, nation.id, enemyId);
-      continue;
+      if (endWar(world, nation.id, enemyId)) continue;
     }
 
     if (
