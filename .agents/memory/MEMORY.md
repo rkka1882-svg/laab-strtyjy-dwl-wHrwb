@@ -1,4 +1,5 @@
 - [Mobile screen orientation](mobile-screen-orientation.md) — keep menu screens portrait and map/game screens landscape.
+- [Apex branding](apex-branding.md) — the supplied emblem is the app icon; keep the animated globe as the home-screen background.
 - [Map rendering performance](map-rendering-performance.md) — cropped-SVG redraws still froze; keep camera motion independent of vector rendering.
 - [War and air-combat pacing](war-and-air-combat-pacing.md) — keep battle effects visible long enough to read, and show available defending fighters intercepting air raids.
 - [War damage and peace settlements](war-damage-and-peace.md) — record repair offers as actionable messages; unpaid damage by the war initiator must be compensated before peace.

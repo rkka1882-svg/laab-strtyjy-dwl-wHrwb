@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -32,6 +31,7 @@ import type {
 import { countryPrice } from '@/engine';
 import type { Wallet } from '@/hooks/useWallet';
 import { WorldMap } from '@/components/WorldMap';
+import { WarGlobe } from '@/components/WarGlobe';
 import {
   COUNTRY_BY_ID,
   formatUnits,
@@ -74,8 +74,7 @@ export function StartExperience({
   wallet,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const brandMarkSize = Math.min(270, width * 0.64);
+  const { width, height } = useWindowDimensions();
   const safeTop = Platform.OS === 'web' ? Math.max(54, insets.top) : insets.top;
   const safeBottom = Platform.OS === 'web' ? 28 : insets.bottom;
   const [page, setPage] = useState<Page>('home');
@@ -281,6 +280,11 @@ export function StartExperience({
       locations={[0, 0.55, 1]}
       style={styles.full}
     >
+      {page === 'home' && (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <WarGlobe width={width} height={height} />
+        </View>
+      )}
       <ScrollView
         contentContainerStyle={[
           styles.content,
@@ -309,15 +313,7 @@ export function StartExperience({
 
         {page === 'home' && (
           <View style={styles.brandHome}>
-            <View style={styles.brandHero}>
-              <Image
-                source={require('../assets/images/icon.png')}
-                resizeMode="contain"
-                style={[styles.brandMark, { width: brandMarkSize, height: brandMarkSize }]}
-                accessibilityLabel="شعار Apex"
-              />
-              <Text style={styles.brandName}>Apex</Text>
-            </View>
+            <Text style={styles.brandName}>Apex</Text>
             <Pressable
               onPress={() => {
                 setPage('modes');
@@ -973,8 +969,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#1D1D1F',
   },
   brandHome: { flex: 1, alignItems: 'center', justifyContent: 'space-between' },
-  brandHero: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', gap: 12 },
-  brandMark: { borderRadius: 22 },
   brandName: {
     color: '#EEEEEF',
     fontSize: 34,
