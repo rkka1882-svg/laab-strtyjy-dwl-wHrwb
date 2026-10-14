@@ -74,7 +74,6 @@ export function WorldMap({
               stroke={colors.mapStroke}
               strokeWidth={isSelected ? 1.5 : 0.78}
               onPress={() => onSelect(country)}
-              accessible
               accessibilityLabel={country.name}
             />
           );
