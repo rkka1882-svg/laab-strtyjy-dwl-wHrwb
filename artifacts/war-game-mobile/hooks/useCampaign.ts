@@ -7,6 +7,7 @@ import {
   catchUp,
   createWorld,
   dueTicks,
+  migrateWorld,
   registerCountries,
   setClock as setWorldClock,
   type ActionResult,
@@ -23,6 +24,10 @@ const CLOCK_POLL_MS = 20_000;
 
 export type Toast = { text: string; ok: boolean; id: number };
 
+/** In-app pace. Offline the world still advances one week per 15 real minutes unless paused. */
+export type Speed = 'paused' | 'realtime' | 'normal' | 'fast';
+export const SPEED_MS: Partial<Record<Speed, number>> = { normal: 6000, fast: 2000 };
+
 export type Campaign = {
   loaded: boolean;
   world: World | null;
@@ -35,6 +40,8 @@ export type Campaign = {
   apply: <T>(result: ActionResult<T>) => ActionResult<T>;
   advance: () => void;
   setClock: (mode: ClockMode) => void;
+  speed: Speed;
+  setSpeed: (speed: Speed) => void;
   notify: (text: string, ok?: boolean) => void;
   dismissToast: () => void;
 };
@@ -44,9 +51,7 @@ function parseSave(raw: string | null): World | null {
   try {
     const world = JSON.parse(raw) as World;
     if (world.version !== 2 || !world.nations) return null;
-    world.battles ??= [];
-    world.campaignId ??= `c${world.rngState}`;
-    return world;
+    return migrateWorld(world);
   } catch {
     return null;
   }
@@ -59,6 +64,7 @@ export function useCampaign(): Campaign {
   const [simulating, setSimulating] = useState(0);
   const [toast, setToast] = useState<Toast | null>(null);
   const [saveError, setSaveError] = useState(false);
+  const [speed, setSpeedState] = useState<Speed>('normal');
   const worldRef = useRef<World | null>(null);
   const runningRef = useRef(false);
 
@@ -178,6 +184,26 @@ export function useCampaign(): Campaign {
 
   const dismissToast = useCallback(() => setToast(null), []);
 
+  useEffect(() => {
+    const interval = SPEED_MS[speed];
+    if (!loaded || !interval) return;
+    const timer = setInterval(() => {
+      const current = worldRef.current;
+      if (!current?.playerId || current.winnerId || runningRef.current) return;
+      setWorld(advanceWeeks(current, 1));
+    }, interval);
+    return () => clearInterval(timer);
+  }, [loaded, speed, setWorld]);
+
+  const setSpeed = useCallback(
+    (next: Speed) => {
+      setSpeedState(next);
+      const current = worldRef.current;
+      if (current) setWorld(setWorldClock(current, next === 'paused' ? 'manual' : 'realtime'));
+    },
+    [setWorld],
+  );
+
   return {
     loaded,
     world,
@@ -190,6 +216,8 @@ export function useCampaign(): Campaign {
     apply,
     advance,
     setClock,
+    speed,
+    setSpeed,
     notify,
     dismissToast,
   };

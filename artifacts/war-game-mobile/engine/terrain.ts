@@ -109,9 +109,10 @@ export function attackModifier(terrain: Terrain, category: UnitCategory): number
   return terrain.river && LAND.has(category) ? base * 0.85 : base;
 }
 
-export function defenseModifier(terrain: Terrain, category: UnitCategory): number {
-  const ambush = DEFENSE_MOD[terrain.key][category] ?? 1;
+/** `exposure` below 1 means the attacker outflanked part of the defender's ground advantage. */
+export function defenseModifier(terrain: Terrain, category: UnitCategory, exposure = 1): number {
+  const ambush = 1 + ((DEFENSE_MOD[terrain.key][category] ?? 1) - 1) * exposure;
   const river =
-    terrain.river && (category === 'artillery' || category === 'mortar') ? 1.15 : 1;
-  return (1 + terrain.defense / 100) * ambush * river;
+    terrain.river && (category === 'artillery' || category === 'mortar') ? 1 + 0.15 * exposure : 1;
+  return (1 + (terrain.defense / 100) * exposure) * ambush * river;
 }

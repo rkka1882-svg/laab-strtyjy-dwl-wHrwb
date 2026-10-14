@@ -102,6 +102,20 @@ export type Territory = {
   population: number;
   /** 0–100 grip of the current owner; battles wear it down and the land falls at zero. */
   control: number;
+  /** Investment levels (0–8); they stay with the land when it changes hands. */
+  airport: number;
+  port: number;
+  extraction: number;
+  mining: number;
+  /** Nation pushing into this territory, and the neighbour its advance comes from. */
+  contestedBy?: string | null;
+  frontFrom?: string | null;
+  /** Weeks of oil output lost to strikes on the fields. */
+  outage?: number;
+  /** Proven oil reserves left, billions of barrels. */
+  reserves: number;
+  /** Base crude output, millions of barrels per day. */
+  output: number;
 };
 
 export type ProductionOrder = {
@@ -153,6 +167,26 @@ export type BattleLog = {
   attackerWon: boolean;
   captured: boolean;
   controlLeft: number;
+  strategy: Strategy;
+  target: StrikeTarget;
+  /** Whether aircraft or drones flew in the assault, and whether armour rolled in. */
+  air: boolean;
+  armor: boolean;
+  civilians: number;
+  /** GDP destroyed in the territory, millions of USD. */
+  damage: number;
+};
+
+/** What the assault aims at: the enemy army on the front, the capital, or economic infrastructure. */
+export type StrikeTarget = 'front' | 'capital' | 'airport' | 'port' | 'oil' | 'mines';
+
+export type Strategy = 'standard' | 'blitz' | 'siege' | 'air' | 'flank';
+
+export type AttackPlan = {
+  /** Neighbouring territory (own or allied) to launch from; omitted picks one automatically. */
+  fromId?: string | null;
+  strategy?: Strategy;
+  target?: StrikeTarget;
 };
 
 export type Alliance = {
@@ -221,6 +255,8 @@ export type World = {
   proposals: Proposal[];
   events: GameEvent[];
   winnerId: string | null;
+  /** Brent-style crude price, USD per barrel. */
+  oilPrice: number;
   clock: ClockMode;
   difficulty: Difficulty;
   lastTickAt: number;

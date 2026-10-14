@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -248,14 +249,28 @@ export function Sheet({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const landscape = width > height;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={landscape ? 'fade' : 'slide'}
+      supportedOrientations={['portrait', 'landscape']}
+      onRequestClose={onClose}
+    >
+      <View style={[styles.backdrop, landscape && styles.backdropSide]}>
         <Pressable style={styles.flex} onPress={onClose} accessibilityLabel="إغلاق" />
         <View
           style={[
-            styles.sheet,
-            { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 },
+            landscape ? styles.sidePanel : styles.sheet,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              paddingBottom: landscape ? 8 : insets.bottom + 16,
+              paddingTop: landscape ? Math.max(8, insets.top) : 0,
+              width: landscape ? Math.min(440, width * 0.48) : undefined,
+            },
           ]}
         >
           <View style={styles.sheetHeader}>
@@ -351,6 +366,8 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 13, fontWeight: '700', writingDirection: 'rtl' },
   emptySub: { fontSize: 10, textAlign: 'center', writingDirection: 'rtl', lineHeight: 16 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.7)' },
+  backdropSide: { flexDirection: 'row', backgroundColor: 'rgba(0, 0, 0, 0.35)' },
+  sidePanel: { height: '100%', borderLeftWidth: 1 },
   sheet: { maxHeight: '88%', borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1 },
   sheetHeader: {
     flexDirection: 'row',

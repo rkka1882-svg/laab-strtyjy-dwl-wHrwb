@@ -12,26 +12,23 @@ import {
   combatMultiplier,
   getRelation,
   joinProgramme,
+  lineFee,
+  newLineCapacity,
+  openProductionLine,
   militaryPower,
-  nationGdp,
   powerStandings,
   projectCost,
   queueProduction,
   researchBlocker,
-  setMilitarySpending,
   startResearch,
   unitPower,
-  weeklyIncome,
-  weeklyUpkeep,
   type UnitId,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, power } from './format';
-import { Button, Card, Chip, Line, ProgressBar, QuantityInput, SectionTitle, Sheet, Stat, ui } from './ui';
-
-const SPENDING = [0.01, 0.02, 0.035, 0.05, 0.08, 0.12];
+import { Button, Card, Line, ProgressBar, QuantityInput, SectionTitle, Sheet, Stat, ui } from './ui';
 
 export function ForcesTab({ campaign, world }: { campaign: Campaign; world: World }) {
   const colors = useColors();
@@ -40,9 +37,8 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
   const [building, setBuilding] = useState<UnitId | null>(null);
   const [partnerFor, setPartnerFor] = useState<string | null>(null);
   const rank = powerStandings(world).findIndex((row) => row.id === playerId) + 1;
-  const income = weeklyIncome(world, nation);
-  const upkeep = weeklyUpkeep(nation.inventory);
   const producible = UNIT_IDS.filter((unitId) => annualCapacity(world, nation, unitId) > 0);
+  const locked = UNIT_IDS.filter((unitId) => !UNITS[unitId].source && annualCapacity(world, nation, unitId) <= 0);
   const inventory = (Object.entries(nation.inventory) as [UnitId, number][]).sort(
     ([a], [b]) => CATEGORY_ORDER.indexOf(UNITS[a].category) - CATEGORY_ORDER.indexOf(UNITS[b].category),
   );
@@ -67,28 +63,6 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         <Stat icon="podium-outline" label="الترتيب العالمي" value={`#${rank}`} tone={colors.primary} />
         <Stat icon="flask-outline" label="الفعالية" value={`×${combatMultiplier(nation).toFixed(2)}`} tone={colors.success} />
       </View>
-
-      <SectionTitle title="الميزانية الدفاعية" subtitle={`ناتجك ${money(nationGdp(world, playerId))} سنوياً`} />
-      <Card>
-        <Text style={[ui.small, { color: colors.mutedForeground }]}>
-          نسبة الإنفاق العسكري من الناتج. الإنفاق فوق 3٪ يبطئ نمو الاقتصاد.
-        </Text>
-        <View style={ui.wrap}>
-          {SPENDING.map((share) => (
-            <Chip
-              key={share}
-              label={percent(share, Number.isInteger(share * 100) ? 0 : 1)}
-              active={Math.abs(nation.milShare - share) < 0.001}
-              onPress={() => campaign.apply(setMilitarySpending(world, playerId, share))}
-            />
-          ))}
-        </View>
-        <Line label="الإنفاق الحالي" value={percent(nation.milShare)} />
-        <Line label="دخل المشتريات الأسبوعي" value={money(income)} tone={colors.success} />
-        <Line label="صيانة المعدات أسبوعياً" value={money(upkeep)} tone={colors.destructive} />
-        <Line label="صافي أسبوعي" value={money(income - upkeep)} tone={income >= upkeep ? colors.success : colors.destructive} />
-        <Line label="الخزينة الحربية" value={money(nation.treasury)} tone={colors.primary} />
-      </Card>
 
       <SectionTitle title="الترسانة" subtitle="كل الوحدات تحت قيادتك" />
       <Card>
@@ -127,6 +101,28 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               </Text>
             </View>
             <Button compact tone="secondary" icon="construct-outline" label="إنتاج" onPress={() => setBuilding(unitId)} />
+          </View>
+        ))}
+      </Card>
+
+      <SectionTitle title="أسلحة بلا خط إنتاج" subtitle="افتح خط إنتاج محلياً مقابل رسوم تأسيس، أو اشترها من السوق" />
+      <Card>
+        {locked.map((unitId) => (
+          <View key={unitId} style={[ui.row, { minHeight: 40 }]}>
+            <View style={ui.flex}>
+              <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>
+                {CATEGORY_LABELS[UNITS[unitId].category]} · {money(UNITS[unitId].cost)} للوحدة · {newLineCapacity(unitId)} سنوياً بعد الفتح
+              </Text>
+            </View>
+            <Button
+              compact
+              tone="secondary"
+              icon="lock-open-outline"
+              label={`فتح · ${money(lineFee(unitId))}`}
+              disabled={nation.treasury < lineFee(unitId)}
+              onPress={() => campaign.apply(openProductionLine(world, playerId, unitId))}
+            />
           </View>
         ))}
       </Card>

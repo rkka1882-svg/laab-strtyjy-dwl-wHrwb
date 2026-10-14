@@ -2,6 +2,7 @@
 export function money(millions: number): string {
   const sign = millions < 0 ? '−' : '';
   const value = Math.abs(millions);
+  if (value < 0.001) return '0 $';
   if (value >= 1_000_000) return `${sign}${(value / 1_000_000).toFixed(2)} تريليون $`;
   if (value >= 1_000) return `${sign}${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)} مليار $`;
   if (value >= 1) return `${sign}${Math.round(value)} مليون $`;
@@ -32,12 +33,12 @@ export function relationLabel(value: number): string {
   return 'عدائية';
 }
 
-/** Muted, distinct colour per nation for the power-bloc map layer. */
+/** Distinct, slightly muted colour per nation, so empires read clearly on the map. */
 export function nationColor(id: string): string {
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
   const hue = (hash * 137.508) % 360;
-  return hslToHex(hue, 0.32, 0.4);
+  return hslToHex(hue, 0.38, 0.5);
 }
 
 function hslToHex(h: number, s: number, l: number): string {

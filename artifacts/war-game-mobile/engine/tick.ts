@@ -2,6 +2,7 @@ import { aiTick } from './ai';
 import { MAX_CATCH_UP_TICKS, REAL_MS_PER_TICK, tickYear } from './calendar';
 import { relationsTick } from './diplomacy';
 import { economyTick } from './economy';
+import { assetsTick } from './investments';
 import { resolveOffers } from './market';
 import { VICTORY_SHARE, powerStandings } from './power';
 import { deliverProduction } from './production';
@@ -14,6 +15,7 @@ export function stepWeek(world: World): void {
   if (world.winnerId) return;
   world.tick += 1;
   economyTick(world);
+  assetsTick(world);
   for (const nation of Object.values(world.nations)) {
     if (!nation.alive) continue;
     deliverProduction(world, nation);

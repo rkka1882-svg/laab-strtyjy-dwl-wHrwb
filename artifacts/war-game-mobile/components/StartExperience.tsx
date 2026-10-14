@@ -964,6 +964,8 @@ const styles = StyleSheet.create({
   globeHome: { flex: 1, justifyContent: 'flex-end' },
   playButton: {
     width: '100%',
+    maxWidth: 380,
+    alignSelf: 'center',
     minHeight: 55,
     borderRadius: 16,
     backgroundColor: '#FFFFFF',

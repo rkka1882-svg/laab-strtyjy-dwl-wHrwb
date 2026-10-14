@@ -1,11 +1,12 @@
 import { TECHS, doctrineCost } from './data/techs';
 import { UNIT_IDS, UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
-import { attackMode, performAttack, previewBattle } from './combat';
+import { attackMode, availableTargets, performAttack, previewBattle } from './combat';
 import { allianceScore, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
+import { aiInvest } from './investments';
 import { mobilizationBlocker, mobilizeInPlace } from './mobilization';
-import { neighborsOf } from './geography';
+import { neighborsOf, terrainOf } from './geography';
 import { exportDecision, sellersOf, submitOffer } from './market';
 import { militaryPower, unitPower } from './power';
 import { annualCapacity, placeOrder } from './production';
@@ -22,7 +23,7 @@ import {
   newId,
   territoriesOf,
 } from './world';
-import type { Difficulty, Inventory, Nation, UnitCategory, UnitId, World } from './types';
+import type { Difficulty, Inventory, Nation, Strategy, StrikeTarget, UnitCategory, UnitId, World } from './types';
 
 const SPENDING_WEIGHTS: Partial<Record<UnitCategory, number>> = {
   fighter: 0.3,
@@ -142,6 +143,29 @@ function strikeForce(world: World, nation: Nation, territoryId: string): Invento
   return force;
 }
 
+/** Mostly fight the army; sometimes go for the capital or the enemy's richest infrastructure. */
+function chooseTarget(world: World, territoryId: string): StrikeTarget {
+  const options = availableTargets(world, territoryId).filter((t) => t !== 'front');
+  if (!options.length || !chance(world, 0.3)) return 'front';
+  return pick(world, options) ?? 'front';
+}
+
+/** Generals fit the plan to the ground: armour dashes across open land, guns grind down mountains. */
+function chooseStrategy(world: World, territoryId: string, force: Inventory): Strategy {
+  const terrain = terrainOf(territoryId);
+  const air = Object.entries(force).reduce(
+    (sum, [unitId, n]) => sum + (isAirUnit(unitId as UnitId) ? UNITS[unitId as UnitId].ground * (n ?? 0) : 0),
+    0,
+  );
+  const armor = (Object.entries(force) as [UnitId, number][])
+    .filter(([unitId]) => UNITS[unitId].category === 'armor')
+    .reduce((sum, [unitId, n]) => sum + UNITS[unitId].ground * n, 0);
+  if (terrain.key === 'mountain' || terrain.key === 'jungle') return terrain.defense > 24 ? 'flank' : 'siege';
+  if (air > armor * 1.5) return 'air';
+  if (terrain.key === 'plain' || terrain.key === 'desert') return 'blitz';
+  return 'standard';
+}
+
 function frontline(world: World, nation: Nation, enemyId: string): string[] {
   return territoriesOf(world, enemyId)
     .filter((territory) => attackMode(world, nation.id, territory.id) !== 'overseas')
@@ -187,9 +211,10 @@ function wageWar(world: World, nation: Nation): void {
     const force = strikeForce(world, nation, targetId);
     const hasOccupier = Object.keys(force).some((id) => isOccupyingUnit(id as UnitId));
     if (!hasOccupier) continue;
-    const preview = previewBattle(world, nation.id, targetId, force);
+    const plan = { strategy: chooseStrategy(world, targetId, force), target: chooseTarget(world, targetId) };
+    const preview = previewBattle(world, nation.id, targetId, force, plan);
     const threshold = enemyId === world.playerId ? 0.5 : 0.6;
-    if (preview.winChance >= threshold) performAttack(world, nation.id, targetId, force);
+    if (preview.winChance >= threshold) performAttack(world, nation.id, targetId, force, plan);
   }
 }
 
@@ -230,7 +255,8 @@ function considerWar(world: World, nation: Nation): void {
     if (!chance(world, 0.1)) continue;
     const targetTerritory = pick(world, frontline(world, nation, targetId));
     if (!targetTerritory) continue;
-    performAttack(world, nation.id, targetTerritory, strikeForce(world, nation, targetTerritory));
+    const force = strikeForce(world, nation, targetTerritory);
+    performAttack(world, nation.id, targetTerritory, force, { strategy: chooseStrategy(world, targetTerritory, force) });
     return;
   }
 }
@@ -267,6 +293,7 @@ export function aiTick(world: World): void {
   for (const { nation } of order) {
     if (!nation.alive) continue;
     procure(world, nation);
+    aiInvest(world, nation.id);
     pursueResearch(world, nation);
     wageWar(world, nation);
     considerWar(world, nation);

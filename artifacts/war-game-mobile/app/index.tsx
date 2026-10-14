@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { CampaignScreen } from '@/components/campaign/CampaignScreen';
+import { GameScreen } from '@/components/game/GameScreen';
 import { StartExperience } from '@/components/StartExperience';
 import { useCampaign } from '@/hooks/useCampaign';
 import { useWallet } from '@/hooks/useWallet';
 import { useColors } from '@/hooks/useColors';
 
-export default function GameScreen() {
+export default function IndexScreen() {
   const colors = useColors();
   const campaign = useCampaign();
   const wallet = useWallet();
@@ -34,7 +34,7 @@ export default function GameScreen() {
     );
   }
 
-  return <CampaignScreen campaign={campaign} wallet={wallet} onExit={() => setEntryOpen(true)} />;
+  return <GameScreen campaign={campaign} wallet={wallet} onExit={() => setEntryOpen(true)} />;
 }
 
 const styles = StyleSheet.create({

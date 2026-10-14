@@ -13,6 +13,8 @@ import type { Inventory, Nation, UnitId, World } from './types';
 
 /** Weekly maintenance as a share of equipment value; personnel pay sits outside procurement. */
 const UPKEEP_RATE = 0.0007;
+/** Share of weekly defence income each active war burns on operations, fuel and munitions. */
+const WAR_CHEST_DRAIN = 0.15;
 /** Control points a territory regains each week. */
 const CONTROL_RECOVERY = 2;
 
@@ -39,10 +41,11 @@ export function weeklyUpkeep(inventory: Inventory): number {
 
 export function annualGrowth(world: World, nation: Nation): number {
   const wars = Math.min(3, enemiesOf(world, nation.id).length);
+  /** Each war costs about 4% of annual growth through disrupted trade, investment and labour. */
   const defenceDrag = Math.max(0, nation.milShare - 0.03) * 0.4;
   const debt = nation.treasury < 0 ? 0.02 : 0;
   const mobilized = isMobilized(world, nation) ? MOBILIZATION_DRAG : 0;
-  return nation.growth + globalShock(world.tick) - wars * 0.03 - defenceDrag - debt - mobilized;
+  return nation.growth + globalShock(world.tick) - wars * 0.04 - defenceDrag - debt - mobilized;
 }
 
 export function economyTick(world: World): void {
@@ -57,11 +60,17 @@ export function economyTick(world: World): void {
     territory.gdp *= (1 + annual) ** (1 / WEEKS_PER_YEAR);
     territory.population *= 1.01 ** (1 / WEEKS_PER_YEAR);
     territory.control = Math.min(100, territory.control + CONTROL_RECOVERY);
+    if (territory.outage) territory.outage -= 1;
+    if (territory.control >= 100) {
+      territory.contestedBy = null;
+      territory.frontFrom = null;
+    }
   }
   invalidateAggregates(world);
   for (const nation of Object.values(world.nations)) {
     if (!nation.alive) continue;
-    nation.treasury += weeklyIncome(world, nation) - weeklyUpkeep(nation.inventory);
+    const warCost = weeklyIncome(world, nation) * WAR_CHEST_DRAIN * Math.min(3, enemiesOf(world, nation.id).length);
+    nation.treasury += weeklyIncome(world, nation) - weeklyUpkeep(nation.inventory) - warCost;
     if (nation.treasury < -weeklyIncome(world, nation) * WEEKS_PER_YEAR) mothball(nation);
   }
 }

@@ -27,6 +27,14 @@ import {
   assignCountry,
   countryPrice,
   mobilize,
+  openProductionLine,
+  invest,
+  nationAssetIncome,
+  launchOptions,
+  RESOURCE_SITES,
+  project,
+  availableTargets,
+  getRelation,
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
 
@@ -253,4 +261,102 @@ test('general mobilization conscripts civilians only in wartime, once a year', (
   assert.ok(first.ok, first.message);
   assert.ok((first.world.nations['682'].inventory.infantry ?? 0) > before);
   assert.equal(mobilize(first.world, '682').ok, false);
+});
+
+test('any weapon can be unlocked by opening a production line', () => {
+  const world = fresh('682');
+  world.nations['682'].treasury = 100_000;
+  const opened = openProductionLine(world, '682', 'kaan');
+  assert.ok(opened.ok, opened.message);
+  assert.ok(queueProduction(opened.world, '682', 'kaan', 2).ok);
+});
+
+test('oil, airports and waterways pay into the war chest, and oil runs out', () => {
+  let world = fresh('818');
+  const suez = nationAssetIncome(world, '818');
+  assert.ok(suez.port > 30, 'Suez canal fees');
+  world.nations['818'].treasury = 50_000;
+  const upgraded = invest(world, '818', '818', 'port');
+  assert.ok(upgraded.ok, upgraded.message);
+  assert.ok(nationAssetIncome(upgraded.world, '818').port > suez.port);
+  world = fresh('682');
+  world.territories['048'].reserves = 0.001;
+  const before = world.territories['682'].reserves;
+  world = advanceWeeks(world, 2, 0);
+  assert.ok(world.territories['682'].reserves < before);
+  assert.equal(world.territories['048'].reserves, 0);
+  assert.ok(world.oilPrice > 0);
+});
+
+test('strategies change the fight: flanking blunts mountains, siege spares your troops', () => {
+  const world = fresh('643');
+  const force = { infantry: 100000, artillery: 600, t90: 200 };
+  const plain = previewBattle(world, '643', '268', force);
+  const flank = previewBattle(world, '643', '268', force, { strategy: 'flank' });
+  const siege = previewBattle(world, '643', '268', force, { strategy: 'siege' });
+  assert.ok(flank.ratio > plain.ratio, 'flanking beats Georgian mountains');
+  assert.ok(siege.ratio > plain.ratio, 'siege guns add firepower');
+});
+
+test('the player picks the launch point, and the advance is tracked on the territory', () => {
+  const world = fresh('682');
+  assert.ok(launchOptions(world, '682', '887').some((o) => o.id === '682'));
+  assert.equal(launchAttack(world, '682', '887', { infantry: 1000 }, { fromId: '364' }).ok, false);
+  const result = launchAttack(world, '682', '887', { infantry: 30000, m1a2: 100 }, { fromId: '682', strategy: 'blitz' });
+  assert.ok(result.ok, result.message);
+  const yemen = result.world.territories['887'];
+  assert.equal(yemen.contestedBy, '682');
+  assert.equal(yemen.frontFrom, '682');
+  assert.equal(result.world.battles[0].strategy, 'blitz');
+});
+
+test('every oil field and mine sits inside its country on the map', () => {
+  const rings = countries.map((c) => ({
+    id: c.id,
+    rings: ((c as unknown as { path: string }).path.split('M'))
+      .map((p) => (p.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number))
+      .filter((r) => r.length >= 6),
+  }));
+  const inside = (pts: number[], x: number, y: number) => {
+    let hit = false;
+    for (let i = 0, j = pts.length - 2; i < pts.length; j = i, i += 2) {
+      if (pts[i + 1] > y !== pts[j + 1] > y && x < ((pts[j] - pts[i]) * (y - pts[i + 1])) / (pts[j + 1] - pts[i + 1]) + pts[i]) hit = !hit;
+    }
+    return hit;
+  };
+  for (const site of RESOURCE_SITES) {
+    const { x, y } = project(site.lon, site.lat);
+    const owner = rings.find((c) => c.rings.some((r) => inside(r, x, y)))?.id;
+    assert.equal(owner, site.territoryId, site.name);
+  }
+});
+
+test('gold and minerals pay their owner', () => {
+  const world = fresh('710');
+  assert.ok(nationAssetIncome(world, '710').mining > 10);
+});
+
+test('war damages the economies of both sides, and capitals hurt most', () => {
+  const world = fresh('682');
+  const attackerGdp = nationGdp(world, '682');
+  const yemenGdp = world.territories['887'].gdp;
+  const front = launchAttack(world, '682', '887', { infantry: 30000, m1a2: 100 }, { target: 'front' });
+  const capital = launchAttack(world, '682', '887', { infantry: 30000, m1a2: 100 }, { target: 'capital' });
+  assert.ok(front.ok && capital.ok);
+  assert.ok(front.world.territories['887'].gdp < yemenGdp, 'front battles destroy GDP');
+  assert.ok(capital.data!.economicDamage > front.data!.economicDamage * 2, 'capital strikes hurt far more');
+  assert.ok(capital.data!.civilians > front.data!.civilians, 'capital strikes kill more civilians');
+  assert.ok(nationGdp(front.world, '682') < attackerGdp, 'the attacker pays too');
+  assert.ok(getRelation(capital.world, '682', '250') < getRelation(world, '682', '250'), 'the world condemns it');
+});
+
+test('strikes on infrastructure knock down investment levels', () => {
+  const world = fresh('682');
+  world.territories['887'].port = 3;
+  assert.ok(availableTargets(world, '887').includes('port'));
+  const strike = launchAttack(world, '682', '887', { f15: 100, typhoon: 50 }, { target: 'port' });
+  assert.ok(strike.ok, strike.message);
+  assert.ok(strike.world.territories['887'].port < 3);
+  const oil = launchAttack(world, '682', '887', { f15: 100 }, { target: 'oil' });
+  assert.ok(oil.world.territories['887'].outage! > 0);
 });

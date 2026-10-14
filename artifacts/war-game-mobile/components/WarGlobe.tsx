@@ -93,8 +93,8 @@ function useClock(): number {
 export function WarGlobe({ width, height }: { width: number; height: number }) {
   const t = useClock();
   const cx = width / 2;
-  const cy = height * 0.44;
-  const radius = Math.min(width * 0.38, height * 0.27);
+  const cy = height * (width > height ? 0.4 : 0.44);
+  const radius = Math.min(width, height) * (width > height ? 0.34 : 0.38);
   const stars = useMemo(
     () =>
       Array.from({ length: 160 }, (_, i) => ({

@@ -4,19 +4,26 @@ import {
   CATEGORY_LABELS,
   CATEGORY_ORDER,
   UNITS,
-  attackMode,
+  STRATEGIES,
+  TARGET_HINTS,
+  TARGET_LABELS,
+  availableTargets,
   canDeployOverseas,
+  launchOptions,
   isAtWar,
   nationName,
   previewBattle,
   terrainOf,
+  type AttackPlan,
   type BattleReport,
+  type Strategy,
+  type StrikeTarget,
   type Inventory,
   type UnitId,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
-import { count, percent } from './format';
+import { count, money, percent } from './format';
 import { Button, Card, Chip, Line, ProgressBar, QuantityInput, Sheet, ui } from './ui';
 
 const MODE_LABEL = {
@@ -29,8 +36,10 @@ type Props = {
   world: World;
   territoryId: string | null;
   onClose: () => void;
-  onLaunch: (force: Inventory) => void;
+  onLaunch: (force: Inventory, plan: AttackPlan) => void;
 };
+
+const STRATEGY_ORDER: Strategy[] = ['standard', 'blitz', 'siege', 'air', 'flank'];
 
 export function DeploySheet({ world, territoryId, onClose, onLaunch }: Props) {
   const colors = useColors();
@@ -38,13 +47,25 @@ export function DeploySheet({ world, territoryId, onClose, onLaunch }: Props) {
   const nation = world.nations[playerId];
   const [force, setForce] = useState<Inventory>({});
   const [confirmWar, setConfirmWar] = useState(false);
+  const [strategy, setStrategy] = useState<Strategy>('standard');
+  const [fromId, setFromId] = useState<string | null>(null);
+  const [target, setTarget] = useState<StrikeTarget>('front');
+  const launches = useMemo(
+    () => (territoryId ? launchOptions(world, playerId, territoryId) : []),
+    [world, playerId, territoryId],
+  );
 
   useEffect(() => {
     setForce({});
     setConfirmWar(false);
+    setStrategy('standard');
+    setFromId(null);
+    setTarget('front');
   }, [territoryId]);
 
-  const mode = territoryId ? attackMode(world, playerId, territoryId) : 'direct';
+  const chosenLaunch = launches.find((option) => option.id === fromId) ?? launches[0];
+  const plan: AttackPlan = { fromId: chosenLaunch?.id ?? null, strategy, target };
+  const mode = chosenLaunch?.mode ?? 'overseas';
   const available = useMemo(
     () =>
       (Object.entries(nation.inventory) as [UnitId, number][])
@@ -56,7 +77,7 @@ export function DeploySheet({ world, territoryId, onClose, onLaunch }: Props) {
     [nation.inventory],
   );
   const usable = (unitId: UnitId) => mode !== 'overseas' || canDeployOverseas(unitId);
-  const preview = territoryId ? previewBattle(world, playerId, territoryId, force) : null;
+  const preview = territoryId ? previewBattle(world, playerId, territoryId, force, plan) : null;
   const defenderId = territoryId ? world.territories[territoryId].ownerId : null;
   const declaresWar = !!defenderId && !isAtWar(world, playerId, defenderId);
   const deployed = Object.values(force).some((n) => (n ?? 0) > 0);
@@ -77,7 +98,7 @@ export function DeploySheet({ world, territoryId, onClose, onLaunch }: Props) {
       setConfirmWar(true);
       return;
     }
-    onLaunch(force);
+    onLaunch(force, plan);
   }
 
   if (!territoryId || !preview || !defenderId) return null;
@@ -92,6 +113,36 @@ export function DeploySheet({ world, territoryId, onClose, onLaunch }: Props) {
           {terrain.label}: دفاع +{terrain.defense}٪{terrain.river ? ` · عبور نهر ${terrain.river} يبطئ القوات البرية` : ''}.
           الجبال والأدغال تعيق الدبابات وتمنح الهاون والمدفعية المدافعة ميزة الكمين.
         </Text>
+        <Text style={[ui.strong, { color: colors.foreground }]}>نقطة الانطلاق</Text>
+        <View style={ui.wrap}>
+          {launches.length ? (
+            launches.map((option) => (
+              <Chip
+                key={option.id}
+                label={`${world.territories[option.id].name}${option.mode === 'allied' ? ' (أرض حليف)' : ''}`}
+                active={chosenLaunch?.id === option.id}
+                onPress={() => setFromId(option.id)}
+              />
+            ))
+          ) : (
+            <Chip label="إنزال جوي وبحري" active onPress={() => undefined} />
+          )}
+        </View>
+        <Text style={[ui.strong, { color: colors.foreground }]}>الهدف</Text>
+        <View style={ui.wrap}>
+          {availableTargets(world, territoryId!).map((key) => (
+            <Chip key={key} label={TARGET_LABELS[key]} active={target === key} onPress={() => setTarget(key)} />
+          ))}
+        </View>
+        <Text style={[ui.small, { color: target === 'capital' ? colors.destructive : colors.warning }]}>{TARGET_HINTS[target]}</Text>
+        <Text style={[ui.strong, { color: colors.foreground }]}>خطة الهجوم</Text>
+        <View style={ui.wrap}>
+          {STRATEGY_ORDER.map((key) => (
+            <Chip key={key} label={STRATEGIES[key].name} active={strategy === key} onPress={() => setStrategy(key)} />
+          ))}
+        </View>
+        <Text style={[ui.small, { color: colors.warning }]}>{STRATEGIES[strategy].description}</Text>
+        <Text style={[ui.strong, { color: colors.foreground }]}>القوات</Text>
         <View style={ui.wrap}>
           <Chip label="تصفير" active={!deployed} onPress={() => setForce({})} />
           <Chip label="ربع القوات" active={false} onPress={() => preset(0.25)} />
@@ -197,6 +248,12 @@ export function BattleReportSheet({
         {report.eliminated ? (
           <Text style={[ui.text, { color: colors.foreground }]}>سقطت حكومة {nationName(world, report.defenderId)} بالكامل.</Text>
         ) : null}
+        <Line label="الخطة" value={STRATEGIES[report.strategy].name} />
+        <Line label="الهدف" value={TARGET_LABELS[report.target]} />
+        <Line label="خسائر اقتصادية للمدافع" value={money(report.economicDamage)} tone={colors.destructive} />
+        <Line label="ضحايا مدنيون" value={count(report.civilians)} tone={colors.destructive} />
+        {report.destroyed ? <Line label="منشآت مدمرة" value={report.destroyed} tone={colors.warning} /> : null}
+        {report.fromId ? <Line label="انطلق الهجوم من" value={world.territories[report.fromId]?.name ?? ''} /> : null}
         <Line label="ميزان القوى" value={`${report.ratio.toFixed(2)} : 1`} />
         <Line label="التفوق الجوي" value={percent(report.airSuperiority, 0)} />
         <Line label="التضاريس" value={`${report.terrain.label}${report.terrain.river ? ` · نهر ${report.terrain.river}` : ''}`} />

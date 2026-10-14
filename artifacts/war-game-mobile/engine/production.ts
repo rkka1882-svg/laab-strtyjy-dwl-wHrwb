@@ -106,3 +106,28 @@ export function deliverProduction(world: World, nation: Nation): void {
   }
   nation.orders = nation.orders.filter((order) => order.remaining > 0);
 }
+
+/** One-off cost to set up a domestic line for a weapon the nation does not yet build. */
+export function lineFee(unitId: UnitId): number {
+  return Math.max(300, Math.round(UNITS[unitId].cost * 40));
+}
+
+/** Annual output of a newly opened line: a fraction of the leading maker's, at least two units. */
+export function newLineCapacity(unitId: UnitId): number {
+  const best = Math.max(0, ...Object.values(UNITS[unitId].makers));
+  return Math.max(2, Math.round(best * 0.25));
+}
+
+export function openProductionLine(world: World, nationId: string, unitId: UnitId): ActionResult {
+  const nation = world.nations[nationId];
+  if (UNITS[unitId].source) return { world, ok: false, message: 'هذه الوحدة متاحة دائماً.' };
+  if (annualCapacity(world, nation, unitId) > 0) return { world, ok: false, message: 'تملك خط إنتاج لهذه الوحدة.' };
+  const fee = lineFee(unitId);
+  if (nation.treasury < fee) return { world, ok: false, message: `فتح الخط يحتاج ${Math.round(fee)} مليون $.` };
+  const next = cloneWorld(world);
+  next.nations[nationId].treasury -= fee;
+  next.nations[nationId].makers[unitId] = newLineCapacity(unitId);
+  const message = `افتُتح خط إنتاج ${UNITS[unitId].name} (${newLineCapacity(unitId)} سنوياً).`;
+  logEvent(next, 'economy', message, [nationId]);
+  return { world: next, ok: true, message };
+}

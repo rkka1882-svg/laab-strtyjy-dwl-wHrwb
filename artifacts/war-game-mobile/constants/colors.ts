@@ -1,6 +1,6 @@
 /**
- * Neutral graphite UI with natural map colours; the player's land is white,
- * allies blue, enemies red.
+ * Neutral graphite UI; on the map the player is blue, allies teal, enemies red
+ * and every other nation keeps its own colour.
  */
 const colors = {
   light: {
@@ -22,11 +22,11 @@ const colors = {
     destructiveForeground: '#FFFFFF',
     border: '#2A2A2E',
     input: '#2F2F33',
-    sea: '#0A1F3D',
+    sea: '#0D2742',
     land: '#3E6E37',
     landSelected: '#F0B232',
-    landPlayer: '#F2F2F3',
-    landAlly: '#4C9AFF',
+    landPlayer: '#2F6FED',
+    landAlly: '#2BB3A3',
     landTarget: '#E5484D',
     mapStroke: '#0B1A10',
     terrainDesert: '#B78B57',
@@ -57,11 +57,11 @@ const colors = {
     destructiveForeground: '#FFFFFF',
     border: '#2A2A2E',
     input: '#2F2F33',
-    sea: '#0A1F3D',
+    sea: '#0D2742',
     land: '#3E6E37',
     landSelected: '#F0B232',
-    landPlayer: '#F2F2F3',
-    landAlly: '#4C9AFF',
+    landPlayer: '#2F6FED',
+    landAlly: '#2BB3A3',
     landTarget: '#E5484D',
     mapStroke: '#0B1A10',
     terrainDesert: '#B78B57',

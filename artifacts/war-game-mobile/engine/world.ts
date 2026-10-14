@@ -1,3 +1,4 @@
+import { OIL } from './data/assets';
 import { ALLIANCES_2020, RELATIONS_2020 } from './data/geopolitics';
 import { ARSENALS, DEPENDENCIES, NATION_TABLE, TECH_LEVEL_2020, type Supplier } from './data/nations';
 import { RESEARCH_2020 } from './data/techs';
@@ -49,6 +50,12 @@ export function createWorld(
       gdp: (row?.[0] ?? 0.5) * 1000,
       population: row?.[1] ?? 0.1,
       control: 100,
+      airport: 0,
+      port: 0,
+      extraction: 0,
+      mining: 0,
+      reserves: OIL[country.id]?.[1] ?? 0,
+      output: OIL[country.id]?.[0] ?? 0,
     };
   }
 
@@ -105,6 +112,7 @@ export function createWorld(
     proposals: [],
     events: [],
     winnerId: null,
+    oilPrice: 62,
     clock: 'realtime',
     difficulty: options.difficulty ?? 'normal',
     lastTickAt: options.now ?? Date.now(),
@@ -159,6 +167,30 @@ function generateArsenal(
     if (rounded > 0) inventory[unitId] = rounded;
   }
   return inventory;
+}
+
+/** Fills fields added after a save was written, so older campaigns keep loading. */
+export function migrateWorld(world: World): World {
+  world.battles ??= [];
+  for (const battle of world.battles) {
+    battle.strategy ??= 'standard';
+    battle.air ??= false;
+    battle.armor ??= false;
+    battle.target ??= 'front';
+    battle.civilians ??= 0;
+    battle.damage ??= 0;
+  }
+  world.campaignId ??= `c${world.rngState}`;
+  world.oilPrice ??= 62;
+  for (const territory of Object.values(world.territories)) {
+    territory.airport ??= 0;
+    territory.port ??= 0;
+    territory.extraction ??= 0;
+    territory.mining ??= 0;
+    territory.reserves ??= OIL[territory.id]?.[1] ?? 0;
+    territory.output ??= OIL[territory.id]?.[0] ?? 0;
+  }
+  return world;
 }
 
 export function relationKey(a: string, b: string): string {

@@ -30,7 +30,8 @@
 - `artifacts/war-game-mobile/constants/game.ts` — country list and map colour helpers (terrain comes from the engine)
 - `artifacts/war-game-mobile/engine/` — pure TypeScript world simulation (no React): economy, combat, arms market, diplomacy, research, AI, clock
 - `artifacts/war-game-mobile/engine/data/` — 2020 baseline data: GDP/population/defence budgets, arsenals, unit roster, alliances, relations, research programmes
-- `artifacts/war-game-mobile/components/campaign/` — single-player campaign UI (map, forces, market, world, chronicle tabs)
+- `artifacts/war-game-mobile/components/game/` — landscape game screen: full-screen pan/zoom map (`GameMap`, tap hit-testing in `geometry.ts`), HUD, country panel, economy panel
+- `artifacts/war-game-mobile/components/campaign/` — panels reused inside the game (forces, market, diplomacy, log, deploy/battle sheets, battle overlay)
 - `artifacts/war-game-mobile/hooks/useCampaign.ts` — campaign state, AsyncStorage save, real-time clock and chunked catch-up
 - `artifacts/war-game-mobile/components/StartExperience.tsx` — entry screen and online match modes
 - `artifacts/war-game-mobile/data/world-map.json` — Natural Earth country geometry
@@ -50,6 +51,12 @@
 - Points wallet is local to the device for now (`hooks/useWallet.ts`, starts at 100, +50 per victory, rewarded once per campaign/match id). Buying points and server-side balances wait for accounts and payments.
 - General mobilization (forced conscription) is available once a year in wartime: ~0.8% of the population joins the infantry, growth −5% for 26 weeks; losing AI nations use it too.
 - Battles are logged in `world.battles`; the map overlay draws advance arrows, blasts, pulsing contested territories with control %, and dashed front lines, with a front zoom.
+- The app runs in landscape. The map pans/pinches with a transform during the gesture and commits to the SVG viewBox on release so borders stay crisp; taps are hit-tested against country polygons.
+- In-app speed: paused / normal (6 s per week) / fast (2 s) / real time (15 min); offline catch-up still runs at 15 min per week unless paused.
+- Economy assets live on territories (airport, port/waterway, oil extraction, finite reserves) so conquest transfers them; oil price moves weekly. Any weapon can be built after paying a one-off production-line fee.
+- Map coordinates use Natural Earth 1 (scale 185.037, translate [500, 293.118]); `engine/projection.ts` projects lon/lat so oil fields, gas, gold and mineral sites (`engine/data/resources.ts`) sit exactly inside their countries (a test checks every site).
+- Attacks take a plan: a launch territory (own or allied border, else air/sea landing) and a strategy (balanced, blitz, siege, air-first, flank) that changes firepower, losses, advance speed and terrain exposure. Territories record `contestedBy`/`frontFrom`; the map shades the occupied part in the attacker's colour from that side, with a front line, unit markers and plane/blast animations for fresh battles.
+- Map performance: gestures run on the UI thread (reanimated); countries are memoised with non-scaling strokes so only recoloured countries re-render.
 - Arms deals escrow the buyer's money; the seller answers on the next tick (AI) or within 4 weeks (player), and a refusal refunds in full.
 
 ## Product
