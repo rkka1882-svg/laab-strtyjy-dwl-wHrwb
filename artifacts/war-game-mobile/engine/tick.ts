@@ -1,0 +1,82 @@
+import { aiTick } from './ai';
+import { MAX_CATCH_UP_TICKS, REAL_MS_PER_TICK, tickYear } from './calendar';
+import { relationsTick } from './diplomacy';
+import { economyTick } from './economy';
+import { resolveOffers } from './market';
+import { VICTORY_SHARE, powerStandings } from './power';
+import { deliverProduction } from './production';
+import { advanceResearch } from './research';
+import { cloneWorld, logEvent, nationName } from './world';
+import type { ClockMode, World } from './types';
+
+/** Advances the world by one week, mutating it. */
+export function stepWeek(world: World): void {
+  if (world.winnerId) return;
+  world.tick += 1;
+  economyTick(world);
+  for (const nation of Object.values(world.nations)) {
+    if (!nation.alive) continue;
+    deliverProduction(world, nation);
+    advanceResearch(world, nation);
+  }
+  resolveOffers(world);
+  relationsTick(world);
+  aiTick(world);
+  if (tickYear(world.tick) !== tickYear(world.tick - 1)) {
+    logEvent(world, 'system', `بدأ عام ${tickYear(world.tick)}.`, []);
+  }
+  checkVictory(world);
+}
+
+function checkVictory(world: World): void {
+  const [leader] = powerStandings(world);
+  if (leader && leader.share >= VICTORY_SHARE) {
+    world.winnerId = leader.id;
+    logEvent(
+      world,
+      'system',
+      `${nationName(world, leader.id)} أصبحت القوة العظمى المهيمنة بـ ${Math.round(leader.share * 100)}٪ من قوة العالم. انتهت الجولة.`,
+      [leader.id],
+    );
+  }
+}
+
+export function advanceWeeks(world: World, weeks: number, now = Date.now()): World {
+  const next = cloneWorld(world);
+  for (let i = 0; i < weeks && !next.winnerId; i += 1) stepWeek(next);
+  next.lastTickAt = now;
+  return next;
+}
+
+export function dueTicks(world: World, now: number): number {
+  if (world.clock !== 'realtime' || !world.playerId || world.winnerId) return 0;
+  const due = Math.floor((now - world.lastTickAt) / REAL_MS_PER_TICK);
+  return Math.max(0, Math.min(due, MAX_CATCH_UP_TICKS));
+}
+
+/**
+ * Runs the weeks that passed in real time since the last tick, at most one real day's worth;
+ * `limit` lets callers spread a long catch-up over several frames.
+ */
+export function catchUp(
+  world: World,
+  now: number,
+  limit = MAX_CATCH_UP_TICKS,
+): { world: World; ticks: number } {
+  const due = dueTicks(world, now);
+  if (!due) return { world, ticks: 0 };
+  const base = Math.max(world.lastTickAt, now - (due + 1) * REAL_MS_PER_TICK + 1);
+  const ticks = Math.min(due, limit);
+  const next = cloneWorld(world);
+  for (let i = 0; i < ticks && !next.winnerId; i += 1) stepWeek(next);
+  next.lastTickAt = base + ticks * REAL_MS_PER_TICK;
+  return { world: next, ticks };
+}
+
+export function setClock(world: World, clock: ClockMode, now = Date.now()): World {
+  return { ...world, clock, lastTickAt: now };
+}
+
+export function playerDefeated(world: World): boolean {
+  return !!world.playerId && !world.nations[world.playerId]?.alive;
+}

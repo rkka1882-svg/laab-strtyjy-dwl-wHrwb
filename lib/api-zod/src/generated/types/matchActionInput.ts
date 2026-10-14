@@ -14,6 +14,12 @@ export interface MatchActionInput {
      */
   playerId: string;
   kind: MatchActionInputKind;
+  /**
+     * Points offered for auto-country; the strongest unreserved nation it covers is assigned, or a free one.
+     * @minimum 0
+     * @maximum 1000
+     */
+  budget?: number;
   /** @pattern ^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$ */
   countryId?: string;
   /**

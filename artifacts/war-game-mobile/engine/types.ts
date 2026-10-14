@@ -100,6 +100,8 @@ export type Territory = {
   gdp: number;
   /** Millions of people. */
   population: number;
+  /** 0–100 grip of the current owner; battles wear it down and the land falls at zero. */
+  control: number;
 };
 
 export type ProductionOrder = {
@@ -133,9 +135,25 @@ export type Nation = {
   research: ResearchProject[];
   completedTechs: string[];
   intelPartners: string[];
+  /** Arms ecosystem: W western, E russian, C chinese, M non-aligned. */
+  camp: 'W' | 'E' | 'C' | 'M';
+  /** Tick of the last general mobilization (forced conscription). */
+  lastMobilized?: number;
 };
 
 export type War = { a: string; b: string; startTick: number };
+
+export type BattleLog = {
+  tick: number;
+  territoryId: string;
+  /** Neighbouring territory the attack was launched from, when there is one. */
+  fromId: string | null;
+  attackerId: string;
+  defenderId: string;
+  attackerWon: boolean;
+  captured: boolean;
+  controlLeft: number;
+};
 
 export type Alliance = {
   id: string;
@@ -185,8 +203,11 @@ export type GameEvent = {
 
 export type ClockMode = 'realtime' | 'manual';
 
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
 export type World = {
   version: 2;
+  campaignId: string;
   tick: number;
   rngState: number;
   playerId: string | null;
@@ -195,11 +216,13 @@ export type World = {
   alliances: Alliance[];
   relations: Record<string, number>;
   wars: War[];
+  battles: BattleLog[];
   offers: ArmsOffer[];
   proposals: Proposal[];
   events: GameEvent[];
   winnerId: string | null;
   clock: ClockMode;
+  difficulty: Difficulty;
   lastTickAt: number;
   nextId: number;
 };

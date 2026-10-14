@@ -253,7 +253,12 @@ components:
           maxLength: 80
         kind:
           type: string
-          enum: [choose-country, attack, pass]
+          enum: [choose-country, auto-country, attack, pass]
+        budget:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: Points offered for auto-country; the strongest unreserved nation it covers is assigned, or a free one.
         countryId:
           type: string
           pattern: "^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$"

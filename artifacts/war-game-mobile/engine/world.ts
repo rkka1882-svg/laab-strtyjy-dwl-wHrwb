@@ -1,10 +1,11 @@
 import { ALLIANCES_2020, RELATIONS_2020 } from './data/geopolitics';
-import { ARSENALS, DEPENDENCIES, NATION_TABLE, type Supplier } from './data/nations';
+import { ARSENALS, DEPENDENCIES, NATION_TABLE, TECH_LEVEL_2020, type Supplier } from './data/nations';
 import { RESEARCH_2020 } from './data/techs';
 import { UNIT_IDS, UNITS } from './data/units';
 import { countryName, neighborsOf, registerCountries } from './geography';
 import type {
   CountryInput,
+  Difficulty,
   EventKind,
   Inventory,
   Nation,
@@ -13,11 +14,12 @@ import type {
   World,
 } from './types';
 
-const MAX_EVENTS = 200;
+const MAX_EVENTS = 300;
 /** Share of the defence budget that reaches the war chest; the rest pays salaries and operations. */
-export const PROCUREMENT_SHARE = 0.45;
+export const PROCUREMENT_SHARE = 0.4;
 /** Occupied land yields less while the population resists. */
 export const OCCUPIED_YIELD = 0.6;
+const STARTING_CHEST: Record<Difficulty, number> = { easy: 2, normal: 1, hard: 0.6 };
 
 export function cloneWorld(world: World): World {
   return JSON.parse(JSON.stringify(world)) as World;
@@ -25,7 +27,12 @@ export function cloneWorld(world: World): World {
 
 export function createWorld(
   countries: CountryInput[],
-  options: { playerId?: string | null; seed?: number; now?: number } = {},
+  options: {
+    playerId?: string | null;
+    seed?: number;
+    now?: number;
+    difficulty?: Difficulty;
+  } = {},
 ): World {
   registerCountries(countries);
   const territories: Record<string, Territory> = {};
@@ -41,6 +48,7 @@ export function createWorld(
       originalOwnerId: ownerId,
       gdp: (row?.[0] ?? 0.5) * 1000,
       population: row?.[1] ?? 0.1,
+      control: 100,
     };
   }
 
@@ -65,7 +73,7 @@ export function createWorld(
       treasury: Math.round((totalGdp * milShare * PROCUREMENT_SHARE) / 2),
       milShare,
       growth: growthPct / 100,
-      techLevel: 1,
+      techLevel: TECH_LEVEL_2020[country.id] ?? 1,
       inventory:
         ARSENALS[country.id] ??
         generateArsenal(gdpB, popM, milPct, personnelK, supplier),
@@ -74,11 +82,13 @@ export function createWorld(
       research: (RESEARCH_2020[country.id] ?? []).map((project) => ({ ...project })),
       completedTechs: [],
       intelPartners: [],
+      camp: supplier,
     };
   }
 
   const world: World = {
     version: 2,
+    campaignId: `c${options.seed ?? 20200101}-${options.now ?? Date.now()}`,
     tick: 0,
     rngState: options.seed ?? 20200101,
     playerId: options.playerId ?? null,
@@ -90,11 +100,13 @@ export function createWorld(
     })),
     relations: {},
     wars: [],
+    battles: [],
     offers: [],
     proposals: [],
     events: [],
     winnerId: null,
     clock: 'realtime',
+    difficulty: options.difficulty ?? 'normal',
     lastTickAt: options.now ?? Date.now(),
     nextId: 1,
   };
@@ -109,6 +121,8 @@ export function createWorld(
   for (const [a, b, value] of RELATIONS_2020) {
     if (nations[a] && nations[b]) world.relations[relationKey(a, b)] = value;
   }
+  const player = world.playerId ? nations[world.playerId] : undefined;
+  if (player) player.treasury *= STARTING_CHEST[world.difficulty];
   return world;
 }
 
@@ -200,6 +214,28 @@ export function territoriesOf(world: World, nationId: string): Territory[] {
   );
 }
 
+type Aggregates = { gdp: Map<string, number>; population: Map<string, number> };
+const aggregates = new WeakMap<World, Aggregates>();
+
+/** Call after territory GDP, population or ownership changes. */
+export function invalidateAggregates(world: World): void {
+  aggregates.delete(world);
+}
+
+function totals(world: World): Aggregates {
+  let cached = aggregates.get(world);
+  if (!cached) {
+    cached = { gdp: new Map(), population: new Map() };
+    for (const territory of Object.values(world.territories)) {
+      const owner = territory.ownerId;
+      cached.gdp.set(owner, (cached.gdp.get(owner) ?? 0) + territoryYield(territory));
+      cached.population.set(owner, (cached.population.get(owner) ?? 0) + territory.population);
+    }
+    aggregates.set(world, cached);
+  }
+  return cached;
+}
+
 export function territoryYield(territory: Territory): number {
   return territory.ownerId === territory.originalOwnerId
     ? territory.gdp
@@ -208,19 +244,11 @@ export function territoryYield(territory: Territory): number {
 
 /** Effective GDP in millions of USD, discounting occupied land. */
 export function nationGdp(world: World, nationId: string): number {
-  let total = 0;
-  for (const territory of Object.values(world.territories)) {
-    if (territory.ownerId === nationId) total += territoryYield(territory);
-  }
-  return total;
+  return totals(world).gdp.get(nationId) ?? 0;
 }
 
 export function nationPopulation(world: World, nationId: string): number {
-  let total = 0;
-  for (const territory of Object.values(world.territories)) {
-    if (territory.ownerId === nationId) total += territory.population;
-  }
-  return total;
+  return totals(world).population.get(nationId) ?? 0;
 }
 
 /** Whether `nationId` holds land touching the territory, directly or via an ally granting basing rights. */

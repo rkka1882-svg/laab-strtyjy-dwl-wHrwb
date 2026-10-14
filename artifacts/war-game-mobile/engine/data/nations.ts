@@ -273,7 +273,7 @@ export const DEPENDENCIES: Record<string, string> = {
 export const ARSENALS: Record<string, Inventory> = {
   '840': { infantry: 1000000, heavyInfantry: 250000, commando: 70000, mortar: 3000, artillery: 2700, m1a2: 2500, patriot: 60, mq9: 250, f35: 350, f15: 450, f16: 930, b52: 70, b2: 20 },
   '156': { infantry: 1400000, heavyInfantry: 400000, commando: 60000, mortar: 4000, artillery: 4000, type99: 1200, mbtOld: 4600, hq9: 100, samOld: 120, wingLoong: 200, j20: 50, j10: 500, su35: 300, jetOld: 700, h6: 230 },
-  '643': { infantry: 650000, heavyInfantry: 200000, commando: 50000, mortar: 3000, artillery: 4500, t90: 600, mbtOld: 2700, s400: 100, samOld: 200, droneLocal: 50, su57: 10, su35: 400, mig29: 250, jetOld: 200, tu160: 16 },
+  '643': { infantry: 650000, heavyInfantry: 200000, commando: 50000, mortar: 3000, artillery: 5000, t90: 600, mbtOld: 3300, s400: 100, samOld: 200, droneLocal: 50, su57: 10, su35: 400, mig29: 250, jetOld: 200, tu160: 16 },
   '356': { infantry: 1000000, heavyInfantry: 300000, commando: 45000, mortar: 5000, artillery: 3200, t90: 1200, mbtOld: 2300, samOld: 80, su35: 270, rafale: 8, mig29: 110, jetOld: 300 },
   '792': { infantry: 250000, heavyInfantry: 80000, commando: 30000, mortar: 2000, artillery: 1300, leopard2: 350, mbtOld: 1900, samOld: 20, tb2: 120, f16: 245, jetOld: 50 },
   '682': { infantry: 170000, heavyInfantry: 60000, commando: 15000, mortar: 800, artillery: 600, m1a2: 440, mbtOld: 600, patriot: 20, samOld: 20, wingLoong: 30, f15: 230, typhoon: 72, jetOld: 80 },
@@ -286,7 +286,7 @@ export const ARSENALS: Record<string, Inventory> = {
   '276': { infantry: 110000, heavyInfantry: 35000, commando: 8000, mortar: 400, artillery: 150, leopard2: 260, patriot: 12, typhoon: 140, jetOld: 85 },
   '392': { infantry: 150000, heavyInfantry: 50000, commando: 5000, mortar: 1000, artillery: 500, leopard2: 580, patriot: 24, f35: 30, f15: 200, f16: 90, jetOld: 40 },
   '410': { infantry: 400000, heavyInfantry: 100000, commando: 30000, mortar: 4000, artillery: 5800, k2: 100, mbtOld: 2100, patriot: 8, samOld: 20, f35: 30, f15: 59, f16: 167, jetOld: 170 },
-  '408': { infantry: 900000, heavyInfantry: 250000, commando: 200000, mortar: 8000, artillery: 6000, mbtOld: 4000, samOld: 80, mig29: 35, jetOld: 450 },
+  '408': { infantry: 900000, heavyInfantry: 200000, commando: 60000, mortar: 6000, artillery: 4000, mbtOld: 3500, samOld: 80, mig29: 35, jetOld: 450 },
   '158': { infantry: 120000, heavyInfantry: 30000, commando: 10000, mortar: 1000, artillery: 1500, mbtOld: 1100, patriot: 10, samOld: 20, f16: 140, fighterLocal: 127, jetOld: 60 },
   '804': { infantry: 160000, heavyInfantry: 40000, commando: 10000, mortar: 2000, artillery: 2000, mbtOld: 2100, samOld: 40, tb2: 6, mig29: 40, su35: 30, jetOld: 50 },
   '300': { infantry: 100000, heavyInfantry: 30000, commando: 10000, mortar: 1000, artillery: 700, leopard2: 350, mbtOld: 1000, patriot: 6, samOld: 15, f16: 154, jetOld: 60 },
@@ -303,4 +303,24 @@ export const ARSENALS: Record<string, Inventory> = {
   '036': { infantry: 45000, heavyInfantry: 10000, commando: 5000, mortar: 300, artillery: 50, m1a2: 59, f35: 30, f16: 70 },
   '124': { infantry: 50000, heavyInfantry: 10000, commando: 3000, mortar: 300, artillery: 100, leopard2: 82, f16: 80 },
   '076': { infantry: 250000, heavyInfantry: 50000, commando: 10000, mortar: 1500, artillery: 400, leopard2: 220, mbtOld: 200, samOld: 10, jetOld: 120 },
+};
+
+/** Doctrine, training and C4ISR edge at the start (+5% effectiveness per level above 1). */
+export const TECH_LEVEL_2020: Record<string, number> = {
+  '840': 4,
+  '826': 3,
+  '250': 3,
+  '376': 3,
+  '156': 3,
+  '643': 3,
+  '276': 2,
+  '392': 2,
+  '410': 2,
+  '792': 2,
+  '356': 2,
+  '036': 2,
+  '380': 2,
+  '158': 2,
+  '682': 2,
+  '784': 2,
 };

@@ -11,6 +11,7 @@ export type MatchActionInputKind = typeof MatchActionInputKind[keyof typeof Matc
 
 export const MatchActionInputKind = {
   'choose-country': 'choose-country',
+  'auto-country': 'auto-country',
   attack: 'attack',
   pass: 'pass',
 } as const;

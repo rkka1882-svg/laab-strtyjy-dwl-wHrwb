@@ -1,0 +1,196 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { COUNTRIES } from '@/constants/game';
+import {
+  advanceWeeks,
+  catchUp,
+  createWorld,
+  dueTicks,
+  registerCountries,
+  setClock as setWorldClock,
+  type ActionResult,
+  type ClockMode,
+  type Difficulty,
+  type World,
+} from '@/engine';
+
+registerCountries(COUNTRIES);
+
+const SAVE_KEY = 'war-game-world-v2';
+const CATCH_UP_CHUNK = 4;
+const CLOCK_POLL_MS = 20_000;
+
+export type Toast = { text: string; ok: boolean; id: number };
+
+export type Campaign = {
+  loaded: boolean;
+  world: World | null;
+  difficulty: Difficulty;
+  simulating: number;
+  toast: Toast | null;
+  saveError: boolean;
+  prepare: (difficulty: Difficulty) => void;
+  start: (playerId: string) => void;
+  apply: <T>(result: ActionResult<T>) => ActionResult<T>;
+  advance: () => void;
+  setClock: (mode: ClockMode) => void;
+  notify: (text: string, ok?: boolean) => void;
+  dismissToast: () => void;
+};
+
+function parseSave(raw: string | null): World | null {
+  if (!raw) return null;
+  try {
+    const world = JSON.parse(raw) as World;
+    if (world.version !== 2 || !world.nations) return null;
+    world.battles ??= [];
+    world.campaignId ??= `c${world.rngState}`;
+    return world;
+  } catch {
+    return null;
+  }
+}
+
+export function useCampaign(): Campaign {
+  const [loaded, setLoaded] = useState(false);
+  const [world, setWorldState] = useState<World | null>(null);
+  const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [simulating, setSimulating] = useState(0);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const worldRef = useRef<World | null>(null);
+  const runningRef = useRef(false);
+
+  const setWorld = useCallback((next: World | null) => {
+    worldRef.current = next;
+    setWorldState(next);
+  }, []);
+
+  const notify = useCallback((text: string, ok = true) => {
+    setToast({ text, ok, id: Date.now() });
+  }, []);
+
+  const runClock = useCallback(async () => {
+    if (runningRef.current || !worldRef.current) return;
+    let remaining = dueTicks(worldRef.current, Date.now());
+    if (!remaining) return;
+    runningRef.current = true;
+    const total = remaining;
+    try {
+      while (remaining > 0 && worldRef.current) {
+        setSimulating(remaining);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const result = catchUp(worldRef.current, Date.now(), CATCH_UP_CHUNK);
+        if (!result.ticks) break;
+        setWorld(result.world);
+        remaining -= result.ticks;
+      }
+      if (total > 1) notify(`مرّ ${total} أسبوعاً على العالم منذ آخر زيارة.`);
+    } finally {
+      runningRef.current = false;
+      setSimulating(0);
+    }
+  }, [notify, setWorld]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(SAVE_KEY)
+      .then((raw) => {
+        if (!active) return;
+        const saved = parseSave(raw);
+        setWorld(saved);
+        if (saved) setDifficulty(saved.difficulty);
+      })
+      .catch(() => {
+        if (active) setSaveError(true);
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [setWorld]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = setTimeout(() => {
+      const write = world
+        ? AsyncStorage.setItem(SAVE_KEY, JSON.stringify(world))
+        : AsyncStorage.removeItem(SAVE_KEY);
+      write.then(() => setSaveError(false)).catch(() => setSaveError(true));
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [loaded, world]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    void runClock();
+    const interval = setInterval(() => void runClock(), CLOCK_POLL_MS);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void runClock();
+    });
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [loaded, runClock]);
+
+  const prepare = useCallback(
+    (next: Difficulty) => {
+      setDifficulty(next);
+      setWorld(null);
+    },
+    [setWorld],
+  );
+
+  const start = useCallback(
+    (playerId: string) => {
+      const seed = Math.floor(Math.random() * 2 ** 31);
+      setWorld(createWorld(COUNTRIES, { playerId, seed, difficulty }));
+    },
+    [difficulty, setWorld],
+  );
+
+  const apply = useCallback(
+    <T,>(result: ActionResult<T>): ActionResult<T> => {
+      if (result.world !== worldRef.current) setWorld(result.world);
+      notify(result.message, result.ok);
+      return result;
+    },
+    [notify, setWorld],
+  );
+
+  const advance = useCallback(() => {
+    if (!worldRef.current || runningRef.current) return;
+    setWorld(advanceWeeks(worldRef.current, 1));
+  }, [setWorld]);
+
+  const setClock = useCallback(
+    (mode: ClockMode) => {
+      if (!worldRef.current) return;
+      setWorld(setWorldClock(worldRef.current, mode));
+      notify(mode === 'realtime' ? 'الوقت الحقيقي: أسبوع كل 15 دقيقة.' : 'الوقت اليدوي: تقدّم بزر الأسبوع التالي.');
+    },
+    [notify, setWorld],
+  );
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  return {
+    loaded,
+    world,
+    difficulty,
+    simulating,
+    toast,
+    saveError,
+    prepare,
+    start,
+    apply,
+    advance,
+    setClock,
+    notify,
+    dismissToast,
+  };
+}

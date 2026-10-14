@@ -143,6 +143,9 @@ export const SubmitMatchActionParams = zod.object({
 export const submitMatchActionBodyPlayerIdMin = 8;
 export const submitMatchActionBodyPlayerIdMax = 80;
 
+export const submitMatchActionBodyBudgetMin = 0;
+export const submitMatchActionBodyBudgetMax = 1000;
+
 export const submitMatchActionBodyCountryIdRegExp = new RegExp('^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$');
 export const submitMatchActionBodyUnitsMin = 1000;
 export const submitMatchActionBodyUnitsMax = 100000;
@@ -151,7 +154,8 @@ export const submitMatchActionBodyUnitsMax = 100000;
 
 export const SubmitMatchActionBody = zod.object({
   "playerId": zod.string().min(submitMatchActionBodyPlayerIdMin).max(submitMatchActionBodyPlayerIdMax),
-  "kind": zod.enum(['choose-country', 'attack', 'pass']),
+  "kind": zod.enum(['choose-country', 'auto-country', 'attack', 'pass']),
+  "budget": zod.number().int().min(submitMatchActionBodyBudgetMin).max(submitMatchActionBodyBudgetMax).optional().describe('Points offered for auto-country; the strongest unreserved nation it covers is assigned, or a free one.'),
   "countryId": zod.string().regex(submitMatchActionBodyCountryIdRegExp).optional(),
   "units": zod.number().int().min(submitMatchActionBodyUnitsMin).max(submitMatchActionBodyUnitsMax).optional()
 })

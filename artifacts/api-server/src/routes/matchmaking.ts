@@ -13,6 +13,7 @@ import {
   SubmitMatchActionResponse,
 } from "@workspace/api-zod";
 import countryData from "../data/country-adjacency.json";
+import countryPriceData from "../data/country-prices.json";
 
 type Mode = "solo-pvp" | "random-alliance";
 type Phase = "choosing" | "active" | "finished";
@@ -64,6 +65,12 @@ const matchByPlayer = new Map<string, string>();
 const matches = new Map<string, Match>();
 const countryRows = countryData as { id: string; neighbors: string[] }[];
 const countryIds = new Set(countryRows.map((row) => row.id));
+/** Generated from the mobile engine's price table (engine/data/prices.ts). */
+const countryPrices = countryPriceData as {
+  prices: Record<string, number>;
+  order: string[];
+  freePool: string[];
+};
 const countryNeighbors = new Map(countryRows.map((row) => [row.id, row.neighbors]));
 const QUEUE_TTL = 65_000;
 const MATCH_TTL = 24 * 60 * 60 * 1000;
@@ -86,6 +93,27 @@ function emptyQueue(): QueueView {
 function addEvent(match: Match, text: string, kind: "war" | "system"): void {
   match.events.unshift({ round: match.round, text, kind });
   match.events = match.events.slice(0, 100);
+}
+
+/** A country is reserved once another player in the match has chosen it. */
+function isAvailable(match: Match, playerId: string, id: string): boolean {
+  return !match.players.some((candidate) => candidate.countryId === id && candidate.id !== playerId);
+}
+
+/**
+ * Random entry: the strongest unreserved nation the offered points cover,
+ * else a random free nation nobody holds. Mirrors assignCountry in the mobile engine.
+ */
+function autoAssign(match: Match, playerId: string, budget: number): string | null {
+  const available = (id: string) => countryIds.has(id) && isAvailable(match, playerId, id);
+  if (budget > 0) {
+    const best = countryPrices.order.find(
+      (id) => (countryPrices.prices[id] ?? 0) <= budget && available(id),
+    );
+    if (best) return best;
+  }
+  const free = countryPrices.freePool.filter(available);
+  return free.length ? free[Math.floor(Math.random() * free.length)] : null;
 }
 
 function findCountryNeighbors(id: string): string[] {
@@ -409,19 +437,26 @@ router.post("/matches/:matchId/actions", (req, res) => {
     return;
   }
 
-  if (kind === "choose-country") {
-    if (match.phase !== "choosing" || !countryId || !countryIds.has(countryId)) {
+  if (kind === "choose-country" || kind === "auto-country") {
+    if (match.phase !== "choosing") {
       res.status(400).json({ error: "Country selection is unavailable" });
       return;
     }
-    if (match.players.some((candidate) => candidate.countryId === countryId && candidate.id !== playerId)) {
+    const chosen =
+      kind === "auto-country" ? autoAssign(match, playerId, parsed.data.budget ?? 0) : countryId;
+    if (!chosen || !countryIds.has(chosen)) {
+      res.status(400).json({ error: "Country selection is unavailable" });
+      return;
+    }
+    if (!isAvailable(match, playerId, chosen)) {
       res.status(409).json({ error: "That country has already been selected" });
       return;
     }
-    player.countryId = countryId;
-    match.owners[countryId] = playerId;
-    match.garrisons[countryId] = 32_000;
-    addEvent(match, `${player.displayName} اختار الدولة ${countryId}.`, "system");
+    if (player.countryId && player.countryId !== chosen) delete match.owners[player.countryId];
+    player.countryId = chosen;
+    match.owners[chosen] = playerId;
+    match.garrisons[chosen] = 32_000;
+    addEvent(match, `${player.displayName} اختار الدولة ${chosen}.`, "system");
     if (match.players.every((candidate) => candidate.countryId !== null)) {
       match.phase = "active";
       addEvent(match, "اكتملت اختيارات الدول. بدأت المباراة.", "system");
