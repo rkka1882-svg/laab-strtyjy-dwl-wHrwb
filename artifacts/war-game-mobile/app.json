@@ -3,7 +3,7 @@
     "name": "حرب الدول — تطبيق الجوال",
     "slug": "war-game-mobile",
     "version": "1.0.0",
-    "orientation": "landscape",
+    "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "war-game-mobile",
     "userInterfaceStyle": "dark",
