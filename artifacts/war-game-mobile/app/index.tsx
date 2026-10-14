@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { GameScreen } from '@/components/game/GameScreen';
 import { StartExperience } from '@/components/StartExperience';
 import { useCampaign } from '@/hooks/useCampaign';
@@ -11,6 +12,18 @@ export default function IndexScreen() {
   const campaign = useCampaign();
   const wallet = useWallet();
   const [entryOpen, setEntryOpen] = useState(true);
+  const [onlineMapOpen, setOnlineMapOpen] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const orientation =
+      entryOpen && !onlineMapOpen
+        ? ScreenOrientation.OrientationLock.PORTRAIT_UP
+        : ScreenOrientation.OrientationLock.LANDSCAPE;
+    void ScreenOrientation.lockAsync(orientation).catch((error: unknown) => {
+      console.warn(`Could not set ${entryOpen ? 'menu' : 'game'} orientation.`, error);
+    });
+  }, [entryOpen, onlineMapOpen]);
 
   if (!campaign.loaded || !wallet.loaded) {
     return (
@@ -25,6 +38,7 @@ export default function IndexScreen() {
       <StartExperience
         hasCampaign={!!campaign.world?.playerId}
         wallet={wallet}
+        onMapScreenChange={setOnlineMapOpen}
         onContinue={() => setEntryOpen(false)}
         onStartAI={(difficulty) => {
           campaign.prepare(difficulty);

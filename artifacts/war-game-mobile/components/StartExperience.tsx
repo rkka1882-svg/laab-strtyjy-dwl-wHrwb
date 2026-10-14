@@ -46,6 +46,7 @@ type Page = 'home' | 'modes' | 'ai' | 'queue' | 'match';
 
 type Props = {
   hasCampaign: boolean;
+  onMapScreenChange: (isOpen: boolean) => void;
   onContinue: () => void;
   onStartAI: (difficulty: Difficulty) => void;
   wallet: Wallet;
@@ -67,6 +68,7 @@ function apiMessage(error: unknown): string {
 
 export function StartExperience({
   hasCampaign,
+  onMapScreenChange,
   onContinue,
   onStartAI,
   wallet,
@@ -84,6 +86,10 @@ export function StartExperience({
   const [match, setMatch] = useState<MatchState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    onMapScreenChange(page === 'match');
+  }, [page, onMapScreenChange]);
 
   useEffect(() => {
     AsyncStorage.getItem(PLAYER_KEY)

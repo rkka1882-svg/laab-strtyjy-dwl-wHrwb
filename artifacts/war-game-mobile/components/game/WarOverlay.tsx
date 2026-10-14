@@ -280,7 +280,7 @@ type Props = {
   showFacilities: boolean;
 };
 
-export function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities }: Props) {
+export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
   const { active, now } = useAnimations(world.battles, world.tick);
@@ -445,4 +445,4 @@ export function WarOverlay({ world, px, colors, showResources, labelResources, s
       })}
     </G>
   );
-}
+});

@@ -1,0 +1,2 @@
+- [Mobile screen orientation](mobile-screen-orientation.md) — keep menu screens portrait and map/game screens landscape.
+- [Map rendering performance](map-rendering-performance.md) — oversized SVG + deferred viewBox commits; do not commit on every pan end.
