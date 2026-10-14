@@ -202,7 +202,20 @@ function wageWar(world: World, nation: Nation): void {
       mobilizeInPlace(world, nation);
     }
 
-    if (!chance(world, 0.2)) continue;
+    const hostility = Math.max(
+      0,
+      Math.min(1, (-getRelation(world, nation.id, enemyId) - 35) / 65),
+    );
+    const difficultyPressure =
+      enemyId === world.playerId
+        ? world.difficulty === 'hard'
+          ? 0.15
+          : world.difficulty === 'normal'
+            ? 0.06
+            : 0
+        : 0;
+    const attackChance = Math.min(0.68, 0.14 + hostility * 0.25 + difficultyPressure);
+    if (!chance(world, attackChance)) continue;
     const targets = frontline(world, nation, enemyId);
     const strongAir = militaryPower(world, nation.id) > militaryPower(world, enemyId) * 3;
     const options = targets.length ? targets : strongAir ? territoriesOf(world, enemyId).map((t) => t.id) : [];
@@ -245,14 +258,20 @@ const VS_PLAYER: Record<Difficulty, { relation: number; edge: number }> = {
 };
 
 function considerWar(world: World, nation: Nation): void {
-  if (enemiesOf(world, nation.id).length >= 2 || !chance(world, 0.05)) return;
+  if (enemiesOf(world, nation.id).length >= 2) return;
   const mine = militaryPower(world, nation.id);
-  for (const targetId of neighboringNations(world, nation.id)) {
+  const targets = neighboringNations(world, nation.id).sort(
+    (a, b) => getRelation(world, nation.id, a) - getRelation(world, nation.id, b),
+  );
+  for (const targetId of targets) {
     if (areAllied(world, nation.id, targetId) || isAtWar(world, nation.id, targetId)) continue;
     const rules = targetId === world.playerId ? VS_PLAYER[world.difficulty] : VS_PLAYER.normal;
-    if (getRelation(world, nation.id, targetId) > rules.relation) continue;
+    const relation = getRelation(world, nation.id, targetId);
+    if (relation > rules.relation) continue;
     if (mine < coalitionPower(world, targetId) * rules.edge) continue;
-    if (!chance(world, 0.1)) continue;
+    const hostility = Math.max(0, Math.min(1, (rules.relation - relation) / 50));
+    const baseChance = targetId === world.playerId && world.difficulty === 'hard' ? 0.18 : 0.06;
+    if (!chance(world, Math.min(0.48, baseChance + hostility * 0.25))) continue;
     const targetTerritory = pick(world, frontline(world, nation, targetId));
     if (!targetTerritory) continue;
     const force = strikeForce(world, nation, targetTerritory);

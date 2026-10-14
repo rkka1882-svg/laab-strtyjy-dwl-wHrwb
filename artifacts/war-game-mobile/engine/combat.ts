@@ -514,13 +514,34 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
   if (isAtWar(world, attackerId, targetId)) return;
   world.wars.push({ a: attackerId, b: targetId, startTick: world.tick });
   adjustRelation(world, attackerId, targetId, -40);
-  for (const allyId of alliesOf(world, targetId)) adjustRelation(world, attackerId, allyId, -15);
   logEvent(
     world,
     'war',
     `${nationName(world, attackerId)} أعلنت الحرب على ${nationName(world, targetId)}.`,
     [attackerId, targetId],
   );
+
+  const joined: string[] = [];
+  for (const allyId of alliesOf(world, targetId)) {
+    if (
+      !world.nations[allyId]?.alive ||
+      areAllied(world, attackerId, allyId) ||
+      isAtWar(world, attackerId, allyId)
+    ) {
+      continue;
+    }
+    world.wars.push({ a: allyId, b: attackerId, startTick: world.tick });
+    adjustRelation(world, attackerId, allyId, -40);
+    joined.push(allyId);
+  }
+  if (joined.length) {
+    logEvent(
+      world,
+      'war',
+      `${joined.length} دولة من حلف ${nationName(world, targetId)} دخلت الحرب دفاعاً عنه.`,
+      [attackerId, targetId, ...joined],
+    );
+  }
 }
 
 function eliminate(world: World, loserId: string, victorId: string): void {
@@ -570,7 +591,9 @@ export function performAttack(
   const territory = world.territories[territoryId];
   const defenderId = territory.ownerId;
   const terrain = terrainOf(territoryId);
+  const alreadyAtWar = isAtWar(world, attackerId, defenderId);
   declareWar(world, attackerId, defenderId);
+  if (alreadyAtWar) adjustRelation(world, defenderId, attackerId, -12);
 
   const attackers: Contributor[] = [{ nationId: attackerId, force }];
   const defending = defenders(world, territoryId, attackerId);

@@ -35,6 +35,9 @@ import {
   project,
   availableTargets,
   getRelation,
+  declareWar,
+  enemiesOf,
+  isAtWar,
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
 
@@ -194,13 +197,36 @@ test('alliances depend on relations', () => {
   assert.ok(proposeAlliance(world, '682', '818').ok, 'Egypt accepts Saudi Arabia');
 });
 
-test('peace offers from the AI can be accepted', () => {
+test('peace offers from the AI end the bilateral war without deleting allied wars', () => {
   let world = fresh('840');
   world = launchAttack(world, '840', '364', { f35: 10 }).world;
   world.proposals.push({ id: 'p1', kind: 'peace', fromId: '364', toId: '840', createdTick: world.tick });
   const result = answerPeace(world, 'p1', true);
   assert.ok(result.ok);
-  assert.equal(result.world.wars.length, 0);
+  assert.equal(isAtWar(result.world, '840', '364'), false);
+  assert.equal(isAtWar(result.world, '840', '760'), true, 'Syria remains in the defensive war');
+});
+
+test('repeated attacks make the defending nation increasingly hostile', () => {
+  let world = fresh('682');
+  const before = getRelation(world, '682', '887');
+  const first = launchAttack(world, '682', '887', { infantry: 1000 });
+  assert.ok(first.ok, first.message);
+  const afterFirst = getRelation(first.world, '682', '887');
+  const second = launchAttack(first.world, '682', '887', { infantry: 1000 });
+  assert.ok(second.ok, second.message);
+  const afterSecond = getRelation(second.world, '682', '887');
+  assert.ok(afterFirst < before, `${before} -> ${afterFirst}`);
+  assert.ok(afterSecond < afterFirst, `${afterFirst} -> ${afterSecond}`);
+});
+
+test('allies enter a defensive war when an allied country is attacked', () => {
+  const world = fresh('156');
+  declareWar(world, '156', '233');
+  assert.ok(isAtWar(world, '156', '233'));
+  assert.ok(isAtWar(world, '840', '156'), 'the US joins Estonia in NATO');
+  assert.ok(enemiesOf(world, '840').includes('156'));
+  assert.ok(getRelation(world, '840', '156') < 0);
 });
 
 test('real-time clock advances one week per 15 minutes, capped at one day', () => {
