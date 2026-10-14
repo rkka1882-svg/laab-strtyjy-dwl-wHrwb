@@ -1,0 +1,219 @@
+export type TerrainKey =
+  | 'desert'
+  | 'mountain'
+  | 'forest'
+  | 'jungle'
+  | 'plain'
+  | 'tundra';
+
+export type Terrain = {
+  key: TerrainKey;
+  label: string;
+  defense: number;
+  river?: string;
+};
+
+export type UnitCategory =
+  | 'infantry'
+  | 'heavyInfantry'
+  | 'special'
+  | 'mortar'
+  | 'artillery'
+  | 'armor'
+  | 'airDefense'
+  | 'drone'
+  | 'fighter'
+  | 'bomber';
+
+export type UnitId =
+  | 'infantry'
+  | 'heavyInfantry'
+  | 'commando'
+  | 'mortar'
+  | 'artillery'
+  | 'mbtOld'
+  | 't90'
+  | 'type99'
+  | 'm1a2'
+  | 'leopard2'
+  | 'merkava'
+  | 'k2'
+  | 'altay'
+  | 'samOld'
+  | 'patriot'
+  | 's400'
+  | 'hq9'
+  | 'tb2'
+  | 'akinci'
+  | 'mq9'
+  | 'wingLoong'
+  | 'shahed'
+  | 'droneLocal'
+  | 'jetOld'
+  | 'mig29'
+  | 'f16'
+  | 'j10'
+  | 'fighterLocal'
+  | 'su35'
+  | 'f15'
+  | 'rafale'
+  | 'typhoon'
+  | 'su57'
+  | 'j20'
+  | 'kaan'
+  | 'f35'
+  | 'b52'
+  | 'h6'
+  | 'tu160'
+  | 'b2';
+
+export type Inventory = Partial<Record<UnitId, number>>;
+
+export type ExportPolicy = 'open' | 'allies' | 'never';
+
+export type UnitDef = {
+  id: UnitId;
+  name: string;
+  nameEn: string;
+  category: UnitCategory;
+  /** Unit price in millions of USD. */
+  cost: number;
+  ground: number;
+  defense: number;
+  air: number;
+  antiAir: number;
+  /** 0–1: share of air-defence fire the unit evades. */
+  stealth: number;
+  /** Annual production capacity per manufacturing nation at the 2020 start. */
+  makers: Record<string, number>;
+  /** Units every nation can raise; capacity scales with population or GDP. */
+  source?: 'population' | 'industry';
+  export: ExportPolicy;
+};
+
+export type Territory = {
+  id: string;
+  name: string;
+  ownerId: string;
+  originalOwnerId: string;
+  /** Millions of USD. */
+  gdp: number;
+  /** Millions of people. */
+  population: number;
+};
+
+export type ProductionOrder = {
+  unitId: UnitId;
+  remaining: number;
+  partial: number;
+};
+
+export type ResearchProject = {
+  techId: string;
+  progress: number;
+  partnerId?: string;
+};
+
+export type Nation = {
+  id: string;
+  name: string;
+  alive: boolean;
+  homeId: string;
+  /** War chest in millions of USD. */
+  treasury: number;
+  /** Share of GDP spent on defence, 0.005–0.15. */
+  milShare: number;
+  /** Baseline annual real growth, e.g. 0.03. */
+  growth: number;
+  techLevel: number;
+  inventory: Inventory;
+  orders: ProductionOrder[];
+  /** Annual capacity this nation can build, beyond universal units. */
+  makers: Partial<Record<UnitId, number>>;
+  research: ResearchProject[];
+  completedTechs: string[];
+  intelPartners: string[];
+};
+
+export type War = { a: string; b: string; startTick: number };
+
+export type Alliance = {
+  id: string;
+  name: string;
+  kind: 'bloc' | 'pact';
+  members: string[];
+};
+
+export type OfferStatus = 'pending' | 'accepted' | 'rejected';
+
+export type ArmsOffer = {
+  id: string;
+  buyerId: string;
+  sellerId: string;
+  unitId: UnitId;
+  quantity: number;
+  /** Total escrowed price in millions of USD. */
+  total: number;
+  status: OfferStatus;
+  createdTick: number;
+  resolvedTick?: number;
+  reason?: string;
+};
+
+export type Proposal = {
+  id: string;
+  kind: 'peace';
+  fromId: string;
+  toId: string;
+  createdTick: number;
+};
+
+export type EventKind =
+  | 'war'
+  | 'economy'
+  | 'diplomacy'
+  | 'market'
+  | 'research'
+  | 'system';
+
+export type GameEvent = {
+  tick: number;
+  kind: EventKind;
+  text: string;
+  actors: string[];
+};
+
+export type ClockMode = 'realtime' | 'manual';
+
+export type World = {
+  version: 2;
+  tick: number;
+  rngState: number;
+  playerId: string | null;
+  nations: Record<string, Nation>;
+  territories: Record<string, Territory>;
+  alliances: Alliance[];
+  relations: Record<string, number>;
+  wars: War[];
+  offers: ArmsOffer[];
+  proposals: Proposal[];
+  events: GameEvent[];
+  winnerId: string | null;
+  clock: ClockMode;
+  lastTickAt: number;
+  nextId: number;
+};
+
+export type CountryInput = {
+  id: string;
+  name: string;
+  nameEn: string;
+  neighbors: string[];
+};
+
+export type ActionResult<T = undefined> = {
+  world: World;
+  ok: boolean;
+  message: string;
+  data?: T;
+};

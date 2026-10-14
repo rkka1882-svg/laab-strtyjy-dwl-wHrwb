@@ -143,7 +143,7 @@ export const SubmitMatchActionParams = zod.object({
 export const submitMatchActionBodyPlayerIdMin = 8;
 export const submitMatchActionBodyPlayerIdMax = 80;
 
-export const submitMatchActionBodyCountryIdRegExp = new RegExp('^[0-9]{3}(?:-[0-9]+)?$');
+export const submitMatchActionBodyCountryIdRegExp = new RegExp('^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$');
 export const submitMatchActionBodyUnitsMin = 1000;
 export const submitMatchActionBodyUnitsMax = 100000;
 

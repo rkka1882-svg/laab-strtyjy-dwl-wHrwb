@@ -14,7 +14,7 @@ export interface MatchActionInput {
      */
   playerId: string;
   kind: MatchActionInputKind;
-  /** @pattern ^[0-9]{3}(?:-[0-9]+)?$ */
+  /** @pattern ^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$ */
   countryId?: string;
   /**
      * @minimum 1000

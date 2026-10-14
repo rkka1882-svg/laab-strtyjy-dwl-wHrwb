@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WorldMap } from '@/components/WorldMap';
+import { StartExperience } from '@/components/StartExperience';
 import { COUNTRY_BY_ID, COUNTRIES, formatUnits, getGarrison, getTerrain } from '@/constants/game';
 import type { Country } from '@/constants/game';
 import { useColors } from '@/hooks/useColors';
@@ -31,6 +32,8 @@ type Game = {
   treasury: number;
   forces: number;
   technology: number;
+  difficulty: 'easy' | 'normal' | 'hard';
+  aiIds: string[];
   events: { turn: number; text: string; kind: 'war' | 'economy' | 'diplomacy' | 'system' }[];
 };
 
@@ -45,6 +48,8 @@ function newGame(): Game {
     treasury: 52000,
     forces: 85000,
     technology: 1,
+    difficulty: 'normal',
+    aiIds: [],
     events: [],
   };
 }
@@ -124,6 +129,7 @@ export default function GameScreen() {
   const [mapMode, setMapMode] = useState<'political' | 'terrain'>('political');
   const [forcePlan, setForcePlan] = useState(25000);
   const [saveError, setSaveError] = useState(false);
+  const [entryOpen, setEntryOpen] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -133,7 +139,12 @@ export default function GameScreen() {
         if (saved) {
           try {
             const parsed: Game = JSON.parse(saved);
-            setGame(parsed);
+            setGame({
+              ...newGame(),
+              ...parsed,
+              difficulty: parsed.difficulty ?? 'normal',
+              aiIds: parsed.aiIds ?? [],
+            });
           } catch {
             setGame(newGame());
           }
@@ -199,6 +210,10 @@ export default function GameScreen() {
       hasCampaign: true,
       playerId: selectedCountry.id,
       heldIds: [selectedCountry.id],
+      aiIds: selectedCountry.neighbors.slice(
+        0,
+        game.difficulty === 'hard' ? 4 : game.difficulty === 'normal' ? 3 : 2,
+      ),
       events: [
         eventLine(
           1,
@@ -251,12 +266,55 @@ export default function GameScreen() {
     const nextTurn = game.turn + 1;
     const recruited = 6500 + game.heldIds.length * 1200;
     const earned = 12000 + Math.max(0, game.heldIds.length - 1) * 2500;
+    const pressure =
+      game.difficulty === 'hard' ? 0.8 : game.difficulty === 'normal' ? 0.56 : 0.32;
+    const enemyId =
+      game.aiIds.find((id) =>
+        game.heldIds.some(
+          (heldId) => COUNTRY_BY_ID.get(heldId)?.neighbors.includes(id),
+        ),
+      ) ?? game.aiIds[0];
+    const attacked = !!enemyId && Math.random() < pressure;
+    const aiForce =
+      game.difficulty === 'hard'
+        ? 38000
+        : game.difficulty === 'normal'
+          ? 27000
+          : 17000;
+    const targetId = attacked
+      ? game.heldIds.find((heldId) =>
+          COUNTRY_BY_ID.get(heldId)?.neighbors.includes(enemyId),
+        )
+      : undefined;
+    const targetTerrain = targetId ? getTerrain(targetId) : undefined;
+    const aiWon =
+      !!targetId &&
+      !!targetTerrain &&
+      aiForce > 28000 * (1 + targetTerrain.defense / 100);
+    const aiText =
+      attacked && targetId
+        ? aiWon
+          ? `شنّ الكمبيوتر هجوماً وسيطر على ${COUNTRY_BY_ID.get(targetId)?.name ?? 'إقليم حدودي'}.`
+          : `تصدت قواتك لهجوم الكمبيوتر على ${COUNTRY_BY_ID.get(targetId)?.name ?? 'الحدود'}.`
+        : `أعاد الكمبيوتر تمركز قواته ولم يفتح جبهة جديدة.`;
     setGame({
       ...game,
       turn: nextTurn,
       treasury: game.treasury + earned,
-      forces: game.forces + recruited,
+      forces: Math.max(
+        0,
+        game.forces + recruited - (attacked ? (aiWon ? 13000 : 6500) : 0),
+      ),
+      heldIds:
+        aiWon && targetId && targetId !== game.playerId
+          ? game.heldIds.filter((id) => id !== targetId)
+          : game.heldIds,
+      aiIds:
+        aiWon && targetId && targetId !== game.playerId
+          ? [...new Set([...game.aiIds, targetId])]
+          : game.aiIds,
       events: [
+        eventLine(nextTurn, aiText, attacked ? 'war' : 'system'),
         eventLine(
           nextTurn,
           `انتهى الدور: دخل ${formatUnits(earned)} وتجنيد ${formatUnits(recruited)} جندي.`,
@@ -343,6 +401,7 @@ export default function GameScreen() {
         onPress: () => {
           setGame(newGame());
           setScreen('map');
+          setEntryOpen(true);
         },
       },
     ]);
@@ -353,6 +412,20 @@ export default function GameScreen() {
       <View style={[styles.loading, { backgroundColor: colors.background }]}>
         <ActivityIndicator color={colors.primary} />
       </View>
+    );
+  }
+
+  if (entryOpen) {
+    return (
+      <StartExperience
+        hasCampaign={game.hasCampaign}
+        onContinue={() => setEntryOpen(false)}
+        onStartAI={(difficulty) => {
+          setGame({ ...newGame(), difficulty });
+          setScreen('map');
+          setEntryOpen(false);
+        }}
+      />
     );
   }
 
