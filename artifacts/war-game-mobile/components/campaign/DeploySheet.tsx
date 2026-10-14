@@ -23,7 +23,7 @@ import {
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
-import { count, money, percent } from './format';
+import { count, money, percent, power } from './format';
 import { Button, Card, Chip, Line, ProgressBar, QuantityInput, Sheet, ui } from './ui';
 
 const MODE_LABEL = {
@@ -227,17 +227,24 @@ export function BattleReportSheet({
   const colors = useColors();
   if (!report) return null;
   const playerAttacked = report.attackerId === world.playerId;
-  const won = playerAttacked ? report.attackerWon : !report.attackerWon;
+  const operationWon = report.conclusion && !report.strikeOnly ? report.captured : report.attackerWon;
+  const won = playerAttacked ? operationWon : !operationWon;
   const title = report.captured
     ? `سقط ${world.territories[report.territoryId].name}`
     : report.strikeOnly
       ? 'نتيجة الضربة الجوية'
+      : report.conclusion
+        ? 'تقرير نهاية العملية'
       : report.attackerWon
         ? 'تقدم ميداني'
         : 'صُدّ الهجوم';
   return (
     <Sheet visible title={title} onClose={onClose}>
       <Card style={{ borderColor: won ? colors.success : colors.destructive }}>
+        {report.conclusion ? <Text style={[ui.strong, { color: colors.foreground }]}>{report.conclusion}</Text> : null}
+        {report.durationWeeks !== undefined ? <Line label="مدة العملية" value={`${report.durationWeeks} أسبوعاً داخل اللعبة`} /> : null}
+        {report.defenderPowerBefore !== undefined ? <Line label="قوة العدو قبل العملية" value={power(report.defenderPowerBefore)} /> : null}
+        {report.defenderPowerAfter !== undefined ? <Line label="قوة العدو بعد العملية" value={power(report.defenderPowerAfter)} /> : null}
         <Text style={[ui.strong, { color: won ? colors.success : colors.destructive }]}>
           {report.captured
             ? `انتقلت السيطرة إلى ${nationName(world, report.attackerId)}.`

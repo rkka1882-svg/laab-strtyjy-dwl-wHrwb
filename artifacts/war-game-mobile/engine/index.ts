@@ -7,6 +7,7 @@ export * from './economy';
 export * from './production';
 export * from './research';
 export * from './combat';
+export * from './operations';
 export * from './market';
 export * from './diplomacy';
 export * from './tick';

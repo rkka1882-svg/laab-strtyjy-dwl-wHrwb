@@ -106,7 +106,10 @@ export function useCampaign(): Campaign {
         if (!active) return;
         const saved = parseSave(raw);
         setWorld(saved);
-        if (saved) setDifficulty(saved.difficulty);
+        if (saved) {
+          setDifficulty(saved.difficulty);
+          if (saved.clock === 'manual') setSpeedState('paused');
+        }
       })
       .catch(() => {
         if (active) setSaveError(true);

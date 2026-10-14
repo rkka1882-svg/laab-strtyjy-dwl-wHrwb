@@ -1,4 +1,5 @@
 import { aiTick } from './ai';
+import { advanceOperations } from './operations';
 import { MAX_CATCH_UP_TICKS, REAL_MS_PER_TICK, tickYear } from './calendar';
 import { relationsTick } from './diplomacy';
 import { economyTick } from './economy';
@@ -24,6 +25,7 @@ export function stepWeek(world: World): void {
   }
   resolveOffers(world);
   relationsTick(world);
+  advanceOperations(world);
   aiTick(world);
   resolveAiRepairClaims(world);
   if (tickYear(world.tick) !== tickYear(world.tick - 1)) {

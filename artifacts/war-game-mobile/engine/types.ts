@@ -176,6 +176,11 @@ export type RepairClaim = {
 };
 
 export type BattleLog = {
+  operationId?: string;
+  attackerLosses?: Inventory;
+  defenderLosses?: Inventory;
+  defenderPowerBefore?: number;
+  defenderPowerAfter?: number;
   id?: string;
   tick: number;
   territoryId: string;
@@ -197,6 +202,22 @@ export type BattleLog = {
   civilians: number;
   /** GDP destroyed in the territory, millions of USD. */
   damage: number;
+};
+
+export type CombatOperation = {
+  id: string;
+  attackerId: string;
+  defenderId: string;
+  territoryId: string;
+  force: Inventory;
+  plan: AttackPlan;
+  startedTick: number;
+  estimatedWeeks: number;
+  status: 'active' | 'completed' | 'cancelled';
+  finishedTick?: number;
+  reason?: string;
+  visual: BattleLog;
+  report?: import('./combat').BattleReport;
 };
 
 /** What the assault aims at: the enemy army on the front, the capital, or economic infrastructure. */
@@ -273,6 +294,7 @@ export type World = {
   relations: Record<string, number>;
   wars: War[];
   battles: BattleLog[];
+  operations: CombatOperation[];
   repairClaims: RepairClaim[];
   offers: ArmsOffer[];
   proposals: Proposal[];

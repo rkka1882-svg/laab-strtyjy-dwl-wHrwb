@@ -43,6 +43,7 @@ import {
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
 import { aiTick } from '../ai';
+import { advanceOperations } from '../operations';
 
 const countries = JSON.parse(
   readFileSync(new URL('../../data/world-map.json', import.meta.url), 'utf8'),
@@ -296,6 +297,7 @@ test('an allied AI can send an overseas air strike in support of its ally', () =
   declareWar(world, '156', '233');
   for (let week = 0; week < 40 && !world.battles.some((battle) => battle.attackerId === '840'); week += 1) {
     world.tick += 1;
+    advanceOperations(world);
     aiTick(world);
   }
   assert.ok(

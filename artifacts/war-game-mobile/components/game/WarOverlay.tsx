@@ -12,6 +12,7 @@ import {
   neighborsOf,
   project,
   type BattleLog,
+  type CombatOperation,
   type ResourceKind,
   type World,
 } from '@/engine';
@@ -237,26 +238,33 @@ export const ResourceLayer = memo(function ResourceLayer({ px, labels, territory
   );
 });
 
-function useAnimations(battles: BattleLog[], tick: number) {
+function useAnimations(battles: BattleLog[], tick: number, operations: CombatOperation[], playerId: string | null) {
   const started = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now());
   // A fast campaign advances every two seconds. Keep a generous tick window as a safety
   // margin, while the wall-clock animation duration decides when each battle actually fades.
-  const fresh = battles.filter((b) => tick - b.tick <= 6).slice(0, 6);
+  const ongoing = operations.filter((op) => op.status === 'active');
+  ongoing.sort((a, b) => Number(b.attackerId === playerId || b.defenderId === playerId) - Number(a.attackerId === playerId || a.defenderId === playerId));
+  const ongoingIds = new Set(ongoing.map((op) => op.id));
+  const fresh = [
+    ...ongoing.map((op) => op.visual),
+    ...battles.filter((b) => tick - b.tick <= 6 && !ongoingIds.has(b.operationId ?? '')),
+  ].slice(0, 6);
   for (const battle of fresh) {
     const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
     if (!started.current.has(key)) started.current.set(key, Date.now());
   }
   const staleBefore = Date.now() - ANIMATION_MS * 2;
   for (const [key, start] of started.current) {
-    if (start < staleBefore) started.current.delete(key);
+    if (start < staleBefore && !ongoingIds.has(key)) started.current.delete(key);
   }
   const active = fresh
     .map((battle) => ({
       battle,
+      looping: ongoingIds.has(battle.id ?? ''),
       start: started.current.get(battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`)!,
     }))
-    .filter(({ start }) => now - start < ANIMATION_MS);
+    .filter(({ start, looping }) => looping || now - start < ANIMATION_MS);
   const running = active.length > 0;
   useEffect(() => {
     if (!running) return;
@@ -289,7 +297,7 @@ type Props = {
 export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
-  const { active, now } = useAnimations(world.battles, world.tick);
+  const { active, now } = useAnimations(world.battles, world.tick, world.operations, world.playerId);
   const selectedTerritoryIds = useMemo(() => {
     const ownerId = selectedId ? world.territories[selectedId]?.ownerId : null;
     return new Set(ownerId ? Object.values(world.territories).filter((territory) => territory.ownerId === ownerId).map((territory) => territory.id) : []);
@@ -385,8 +393,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
       {showResources && selectedId ? <ResourceLayer px={px} labels={labelResources} territoryIds={selectedTerritoryIds} /> : null}
       <FacilityLayer capitals={capitals} facilities={facilities} px={px} showFacilities={showFacilities && !!selectedId} />
 
-      {active.map(({ battle, start }) => {
-        const p = Math.min(1, (now - start) / ANIMATION_MS);
+      {active.map(({ battle, start, looping }) => {
+        const p = looping ? ((now - start) % ANIMATION_MS) / ANIMATION_MS : Math.min(1, (now - start) / ANIMATION_MS);
         const target = targetPoint(battle.territoryId, battle.target) ?? CENTERS.get(battle.territoryId);
         const from = battle.fromId ? CENTERS.get(battle.fromId) : homeCenter(world, battle.attackerId);
         if (!target || !from) return null;
@@ -444,8 +452,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
                 })()
               : null}
             {[0, 1, 2, 3, 4].map((i) => {
-              const t = (p - 0.45 - i * 0.06) / 0.3;
-              if (t <= 0 || t >= 1) return null;
+              const t = (p * 2 + i * 0.19) % 1;
+              if (p < 0.04) return null;
               const ox = Math.cos(i * 2.1) * reach;
               const oy = Math.sin(i * 2.7) * reach;
               return (
@@ -455,6 +463,12 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
                 </G>
               );
             })}
+            {p > 0.5 ? [0, 1, 2].map((i) => (
+              <Circle key={`smoke-${i}`} cx={target.x + (i - 1) * 9 * k}
+                cy={target.y - (p - 0.5) * (20 + i * 7) * k}
+                r={(4 + (p - 0.5) * 12) * k} fill="#62676C"
+                opacity={0.42 * Math.min(1, (p - 0.5) * 8) * (1 - (p - 0.5) * 1.4)} />
+            )) : null}
             {battle.target === 'front' && [0, 1, 2].map((i) => {
               const t = Math.min(1, Math.max(0, (p - 0.25 - i * 0.08) / 0.6));
               if (t <= 0) return null;

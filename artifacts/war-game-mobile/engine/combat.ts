@@ -3,7 +3,7 @@ import { CAPITALS } from './data/cities';
 import { miningBase } from './data/resources';
 import { UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
 import { neighborsOf, terrainOf } from './geography';
-import { combatMultiplier } from './power';
+import { combatMultiplier, militaryPower } from './power';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
@@ -40,6 +40,10 @@ export type AttackMode = 'direct' | 'allied' | 'overseas';
 type Contributor = { nationId: string; force: Inventory };
 
 export type BattleReport = {
+  durationWeeks?: number;
+  conclusion?: string;
+  defenderPowerBefore?: number;
+  defenderPowerAfter?: number;
   fromId: string | null;
   strategy: Strategy;
   target: StrikeTarget;
@@ -190,7 +194,7 @@ export function launchOptions(world: World, attackerId: string, territoryId: str
   return options.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === 'direct' ? -1 : 1));
 }
 
-function resolveLaunch(
+export function resolveLaunch(
   world: World,
   attackerId: string,
   territoryId: string,
@@ -311,7 +315,7 @@ function evaluate(
   };
 }
 
-function validateForce(
+export function validateForce(
   world: World,
   attackerId: string,
   territoryId: string,
@@ -587,6 +591,7 @@ export function performAttack(
   territoryId: string,
   force: Inventory,
   plan: AttackPlan = {},
+  ongoing = false,
 ): BattleReport | string {
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   if (typeof launch === 'string') return launch;
@@ -597,6 +602,7 @@ export function performAttack(
   const strategy = STRATEGIES[strategyKey];
   const territory = world.territories[territoryId];
   const defenderId = territory.ownerId;
+  const defenderPowerBefore = militaryPower(world, defenderId);
   const terrain = terrainOf(territoryId);
   const alreadyAtWar = isAtWar(world, attackerId, defenderId);
   declareWar(world, attackerId, defenderId);
@@ -621,7 +627,9 @@ export function performAttack(
   if (attackerWon) {
     // A decisive battle still takes several assaults to occupy a territory, leaving
     // defenders time to rally and counterattack instead of ending a front in one blow.
-    const damage = clamp(Math.round(18 * Math.sqrt(ratio) * strategy.controlMult), 8, 36);
+    const damage = ongoing
+      ? clamp(100 / Math.max(1, 104 / ratio ** 1.4) * strategy.controlMult, 0.1, 100)
+      : clamp(Math.round(18 * Math.sqrt(ratio) * strategy.controlMult), 8, 36);
     controlDamage = hasOccupier ? damage : Math.min(Math.round(damage / 3), territory.control - 1);
     territory.control -= controlDamage;
   }
@@ -631,20 +639,24 @@ export function performAttack(
     territory.frontFrom = fromId;
   }
 
-  const landAttackLoss = clamp((0.12 / ratio ** 0.7) * strategy.attackerLossMult, 0.02, 0.7);
-  const landDefenseLoss = clamp((0.12 * ratio ** 0.7 + (attackerWon ? 0.1 : 0)) * strategy.defenderLossMult, 0.02, 0.95);
+  const landAttackLoss = ongoing
+    ? clamp((0.03 / ratio ** 0.4) * strategy.attackerLossMult, 0.005, 0.3)
+    : clamp((0.12 / ratio ** 0.7) * strategy.attackerLossMult, 0.02, 0.7);
+  const landDefenseLoss = ongoing
+    ? clamp(0.03 * ratio ** 0.4 * strategy.defenderLossMult, 0.005, 0.4)
+    : clamp((0.12 * ratio ** 0.7 + (attackerWon ? 0.1 : 0)) * strategy.defenderLossMult, 0.02, 0.95);
   const attackerLosses = applyLosses(world, attackers, (unitId) => {
     const def = UNITS[unitId];
     if (!isAirUnit(unitId)) return landAttackLoss;
     const drone = def.category === 'drone' ? 1.6 : 1;
-    return clamp(((1 - airSuperiority) * 0.15 + aaFactor * 0.1) * (1 - def.stealth) * drone, 0.003, 0.6);
+    return clamp(((1 - airSuperiority) * 0.15 + aaFactor * 0.1) * (1 - def.stealth) * drone * (ongoing ? 0.25 : 1), 0.003, 0.6);
   });
   const defenderLosses = applyLosses(world, defending, (unitId) => {
     const def = UNITS[unitId];
     if (def.category === 'airDefense') {
-      return clamp(airSuperiority * 0.08 + (captured ? 0.3 : 0), 0, 0.6);
+      return clamp(airSuperiority * (ongoing ? 0.02 : 0.08) + (captured ? 0.3 : 0), 0, 0.6);
     }
-    if (isAirUnit(unitId)) return clamp(airSuperiority * 0.15 * (1 - def.stealth), 0.003, 0.6);
+    if (isAirUnit(unitId)) return clamp(airSuperiority * (ongoing ? 0.04 : 0.15) * (1 - def.stealth), 0.003, 0.6);
     return landDefenseLoss;
   });
 
@@ -659,6 +671,10 @@ export function performAttack(
   });
 
   const battleLog: BattleLog = {
+    attackerLosses,
+    defenderLosses,
+    defenderPowerBefore,
+    defenderPowerAfter: militaryPower(world, defenderId),
     tick: world.tick,
     territoryId,
     fromId,
@@ -735,6 +751,8 @@ export function performAttack(
   }
 
   return {
+    defenderPowerBefore,
+    defenderPowerAfter: militaryPower(world, defenderId),
     fromId,
     strategy: strategyKey,
     target,

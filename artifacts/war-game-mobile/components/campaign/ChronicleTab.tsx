@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { answerRepairClaim, dateLabel, nationName, type EventKind, type World } from '@/engine';
+import { answerRepairClaim, dateLabel, nationName, withdrawOperation, type BattleReport, type EventKind, type World } from '@/engine';
+import { BattleReportSheet } from './DeploySheet';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { Button, Card, Chip, Empty, SectionTitle, ui } from './ui';
@@ -21,6 +22,9 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
   const colors = useColors();
   const [filter, setFilter] = useState<Filter>('mine');
   const [claimLimit, setClaimLimit] = useState(20);
+  const [operationLimit, setOperationLimit] = useState(12);
+  const [operationReport, setOperationReport] = useState<BattleReport | null>(null);
+  const operations = world.operations.filter((op) => op.attackerId === world.playerId || op.defenderId === world.playerId);
   const tone: Record<EventKind, string> = {
     war: colors.destructive,
     diplomacy: colors.success,
@@ -40,6 +44,28 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
 
   return (
     <View style={ui.gap}>
+      {operations.length ? (
+        <>
+          <SectionTitle title="العمليات العسكرية وتقاريرها" subtitle="الاشتباكات مستمرة حسب زمن اللعبة. لا يُعلن النصر إلا عند الحسم." />
+          {operations.slice(0, operationLimit).map((op) => (
+            <Card key={op.id}>
+              <Text style={[ui.strong, { color: op.status === 'active' ? colors.warning : colors.foreground }]}>
+                {world.territories[op.territoryId]?.name} · {op.status === 'active' ? 'اشتباك مستمر' : op.status === 'cancelled' ? 'عملية متوقفة' : 'انتهت العملية'}
+              </Text>
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>
+                المدة: {(op.finishedTick ?? world.tick) - op.startedTick} أسبوعاً · التقدير الأولي: {op.estimatedWeeks} أسبوعاً
+              </Text>
+              {op.reason ? <Text style={[ui.text, { color: colors.foreground }]}>{op.reason}</Text> : null}
+              {op.status === 'active' && op.attackerId === world.playerId ? (
+                <Button label="سحب القوات الباقية" tone="secondary" onPress={() => campaign.apply(withdrawOperation(world, op.id))} />
+              ) : null}
+              {op.report && op.status !== 'active' ? <Button label="عرض تقرير العملية والخسائر" tone="secondary" onPress={() => setOperationReport(op.report!)} /> : null}
+            </Card>
+          ))}
+          {operations.length > operationLimit ? <Button label="عرض عمليات وتقارير أقدم" tone="secondary" onPress={() => setOperationLimit((limit) => limit + 12)} /> : null}
+        </>
+      ) : null}
+      <BattleReportSheet world={world} report={operationReport} onClose={() => setOperationReport(null)} />
       {claims.length ? (
         <>
           <SectionTitle title="ملف التعويضات والإصلاح" subtitle="مطالبات الخسائر وقرارات دفعها محفوظة هنا." />

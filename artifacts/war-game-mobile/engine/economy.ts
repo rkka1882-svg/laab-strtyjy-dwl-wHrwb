@@ -59,7 +59,8 @@ export function economyTick(world: World): void {
     const annual = (occupied ? Math.min(base, 0.01) : base) + between(world, -0.01, 0.01);
     territory.gdp *= (1 + annual) ** (1 / WEEKS_PER_YEAR);
     territory.population *= 1.01 ** (1 / WEEKS_PER_YEAR);
-    territory.control = Math.min(100, territory.control + CONTROL_RECOVERY);
+    const underAttack = world.operations?.some((op) => op.status === 'active' && op.territoryId === territory.id);
+    if (!underAttack) territory.control = Math.min(100, territory.control + CONTROL_RECOVERY);
     if (territory.outage) territory.outage -= 1;
     if (territory.control >= 100) {
       territory.contestedBy = null;

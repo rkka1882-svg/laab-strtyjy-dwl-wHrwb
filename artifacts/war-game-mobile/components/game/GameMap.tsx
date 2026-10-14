@@ -3,7 +3,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type Rea
 import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, runOnJS, runOnUI, useAnimatedStyle, useSharedValue, withDecay, withTiming,
+  cancelAnimation, runOnJS, runOnUI, useAnimatedProps, useAnimatedStyle, useSharedValue, withDecay, withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { G, Path } from 'react-native-svg';
@@ -28,6 +28,7 @@ type Props = {
 const SEA = '#0D2742';
 const BORDER = '#0B1218';
 const PATHS = new Map((midDetail as { id: string; path: string }[]).map((c) => [c.id, c.path]));
+const AnimatedMapGroup = Animated.createAnimatedComponent(G);
 
 const Country = memo(function Country({ id, fill }: { id: string; fill: string }) {
   return <Path d={PATHS.get(id)} fill={fill} stroke={BORDER} strokeWidth={0.65} />;
@@ -215,6 +216,15 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
       { scale: zoom.value },
     ],
   }));
+  // Draw detail vectors at screen resolution, not into a world-sized bitmap which
+  // becomes blurry when its parent View is magnified. The land cache is unchanged.
+  const detailCamera = useAnimatedProps<{ transform?: string; matrix?: number[] }>(() => {
+    const scale = width / MAP_W * zoom.value;
+    if (Platform.OS === 'web') {
+      return { transform: `matrix(${scale},0,0,${scale},${x.value},${y.value})` };
+    }
+    return { matrix: [scale, 0, 0, scale, x.value, y.value] };
+  });
   const labels = useMemo(() => {
     if (!width) return [];
     const countries = COUNTRIES.flatMap((c) => {
@@ -238,12 +248,14 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
               renderToHardwareTextureAndroid={Platform.OS === 'android'} shouldRasterizeIOS={Platform.OS === 'ios'}>
               <Land fills={fills} width={width} />
             </Animated.View>
-            <Animated.View pointerEvents="none" style={[styles.layer, layerSize, cameraStyle]}>
-              <Svg width={width} height={canvasHeight} viewBox={`0 0 ${MAP_W} ${MAP_H}`} style={StyleSheet.absoluteFill}>
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
+                <AnimatedMapGroup animatedProps={detailCamera}>
                 {selectedId ? <Path d={PATHS.get(selectedId)} fill="none" stroke="#FFFFFF" strokeWidth={2.2 * px} /> : null}
                 {overlay?.(px)}
+                </AnimatedMapGroup>
               </Svg>
-            </Animated.View>
+            </View>
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Labels labels={labels} width={width} cameraX={x} cameraY={y} cameraZoom={zoom} />
             </View>

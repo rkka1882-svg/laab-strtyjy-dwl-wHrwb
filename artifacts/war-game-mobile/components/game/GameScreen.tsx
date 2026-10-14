@@ -19,7 +19,7 @@ import {
   createWorld,
   dateLabel,
   isAtWar,
-  launchAttack,
+  startOperation,
   militaryPower,
   nationGdp,
   nationName,
@@ -195,8 +195,19 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const pendingRepairs = world.repairClaims.filter((claim) => claim.recipientId === playerId && claim.status === 'pending').length;
   const pendingDeals = world.offers.filter((o) => o.sellerId === playerId && o.status === 'pending').length;
   const seenBattleTick = useRef(world.tick);
+  const seenIncomingOperations = useRef(new Set(world.battles.filter((b) => b.defenderId === playerId).map((b) => b.operationId ?? b.id)));
   const { notify } = campaign;
   const homeIds = useMemo(() => territoriesOf(world, playerId).map((t) => t.id), [world, playerId]);
+  const operation = world.operations.find((op) => op.attackerId === playerId && op.status === 'active');
+  const seenOperations = useRef(new Set(world.operations.filter((op) => op.status !== 'active').map((op) => op.id)));
+  useEffect(() => {
+    for (const op of world.operations) {
+      if (op.attackerId !== playerId || op.status === 'active' || seenOperations.current.has(op.id)) continue;
+      seenOperations.current.add(op.id);
+      if (op.report) setReport(op.report);
+      else notify(op.reason ?? 'توقفت العملية.', true);
+    }
+  }, [world.operations, playerId, notify]);
 
   useEffect(() => {
     if (world.winnerId === playerId && wallet.reward(world.campaignId)) {
@@ -209,6 +220,9 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
     seenBattleTick.current = world.tick;
     const latest = incoming[0];
     if (!latest) return;
+    const key = latest.operationId ?? latest.id;
+    const newOperation = !seenIncomingOperations.current.has(key);
+    seenIncomingOperations.current.add(key);
     const place = world.territories[latest.territoryId].name;
     const attacker = nationName(world, latest.attackerId);
     notify(
@@ -219,23 +233,22 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           : `صددت هجوم ${attacker} على ${place}.`,
       !latest.attackerWon,
     );
-    setSelectedId(latest.territoryId);
-    setFocus({ key: `battle-${latest.tick}-${latest.territoryId}`, ids: [latest.territoryId, ...(latest.fromId ? [latest.fromId] : [])] });
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-  }, [world, playerId, notify]);
+    if ((newOperation || latest.captured) && !selectedId && !attackTarget && !operation && !menu) {
+      setSelectedId(latest.territoryId);
+      setFocus({ key: `battle-${latest.tick}-${latest.territoryId}`, ids: [latest.territoryId, ...(latest.fromId ? [latest.fromId] : [])] });
+    }
+    if (newOperation || latest.captured) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  }, [world, playerId, notify, selectedId, attackTarget, operation, menu]);
 
   function launch(force: Inventory, plan: AttackPlan) {
     if (!attackTarget) return;
-    const result = campaign.apply(launchAttack(world, playerId, attackTarget, force, plan));
+    const result = campaign.apply(startOperation(world, playerId, attackTarget, force, plan));
     if (result.ok && result.data) {
       const data = result.data;
       setAttackTarget(null);
       setSelectedId(null);
-      setFocus({ key: `attack-${Date.now()}`, ids: [data.territoryId, ...(data.fromId ? [data.fromId] : [])] });
-      setTimeout(() => setReport(data), 4200);
-      void Haptics.notificationAsync(
-        data.attackerWon ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error,
-      );
+      setFocus({ key: `attack-${Date.now()}`, ids: [data.territoryId, ...(data.visual.fromId ? [data.visual.fromId] : [])] });
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
   }
 
@@ -261,6 +274,22 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         homeIds={homeIds}
       />
 
+      {operation ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: layout.side, top: layout.top + 66, maxWidth: 320, padding: 10, borderRadius: 12, backgroundColor: BACKDROP }}>
+          <Text style={{ color: colors.warning, fontWeight: '700', textAlign: 'right' }}>
+            اشتباك مستمر · {world.territories[operation.territoryId]?.name}
+          </Text>
+          <Text style={{ color: colors.foreground, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
+            مرّ {world.tick - operation.startedTick} أسبوعاً · التقدير الأولي {operation.estimatedWeeks} أسبوعاً
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
+            {campaign.speed === 'paused' ? 'الزمن متوقف؛ شغّله لتتقدم المعركة.' : 'الخسائر والتقدم يُحسبان مع كل أسبوع. التقرير النهائي عند انتهاء العملية.'}
+          </Text>
+          {operation.report ? <Text style={{ color: colors.destructive, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
+            خسائر العدو المتراكمة: {Object.values(operation.report.defenderLosses).reduce((n, value) => n + (value ?? 0), 0).toLocaleString('en-US')} وحدة
+          </Text> : null}
+        </View>
+      ) : null}
       <View style={[styles.hud, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
         <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel="القائمة الرئيسية">
           <Ionicons name="home" size={16} color={colors.foreground} />

@@ -1,7 +1,8 @@
 import { TECHS, doctrineCost } from './data/techs';
 import { UNIT_IDS, UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
-import { attackMode, availableTargets, performAttack, previewBattle } from './combat';
+import { attackMode, availableTargets, previewBattle } from './combat';
+import { queueOperation } from './operations';
 import { allianceScore, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
 import { aiInvest } from './investments';
@@ -236,7 +237,7 @@ function wageWar(world: World, nation: Nation): void {
     const airStrikeReady =
       !hasOccupier && hasAirStrike && preview.airSuperiority >= 0.3 && preview.ratio >= 0.3;
     if (preview.winChance >= threshold || airStrikeReady) {
-      performAttack(world, nation.id, targetId, force, plan);
+      queueOperation(world, nation.id, targetId, force, plan);
     }
   }
 }
@@ -285,7 +286,7 @@ function considerWar(world: World, nation: Nation): void {
     const targetTerritory = pick(world, frontline(world, nation, targetId));
     if (!targetTerritory) continue;
     const force = strikeForce(world, nation, targetTerritory);
-    performAttack(world, nation.id, targetTerritory, force, { strategy: chooseStrategy(world, targetTerritory, force) });
+    queueOperation(world, nation.id, targetTerritory, force, { strategy: chooseStrategy(world, targetTerritory, force) });
     return;
   }
 }

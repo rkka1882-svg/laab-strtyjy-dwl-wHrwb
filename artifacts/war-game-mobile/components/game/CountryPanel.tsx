@@ -69,6 +69,7 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const relation = getRelation(world, playerId, owner.id);
   const forces = forceSummary(owner.inventory);
   const chokepoint = CHOKEPOINTS[territoryId];
+  const recentBattle = world.battles.find((battle) => battle.defenderId === owner.id && battle.defenderLosses);
 
   return (
     <View style={ui.gap}>
@@ -114,6 +115,16 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
       ) : null}
       <Line label="اقتصاد الدولة" value={money(nationGdp(world, owner.id))} />
       <Line label="القوة العسكرية" value={power(militaryPower(world, owner.id))} />
+      {recentBattle ? (
+        <View style={ui.gap}>
+          <Text style={[ui.strong, { color: colors.destructive }]}>آخر خسائرها وحلفائها · الأسبوع {recentBattle.tick}</Text>
+          {(Object.entries(recentBattle.defenderLosses ?? {}) as [UnitId, number][]).filter(([, lost]) => lost > 0).slice(0, 5).map(([unit, lost]) => (
+            <Line key={unit} label={UNITS[unit].name} value={`−${count(lost)}`} tone={colors.destructive} />
+          ))}
+          {recentBattle.defenderPowerBefore !== undefined ? <Line label="القوة قبل آخر ضربة" value={power(recentBattle.defenderPowerBefore)} /> : null}
+          {recentBattle.defenderPowerAfter !== undefined ? <Line label="القوة مباشرة بعد الضربة" value={power(recentBattle.defenderPowerAfter)} /> : null}
+        </View>
+      ) : null}
       <Line label="دفاع التضاريس" value={`+${terrain.defense}٪`} />
       <View style={{ gap: 4 }}>
         <Text style={[ui.small, { color: colors.mutedForeground }]}>السيطرة على الإقليم {percent(territory.control / 100, 0)}</Text>
