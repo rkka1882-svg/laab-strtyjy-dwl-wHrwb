@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: matchmaking
+    description: Online match queue and turn-based games
 paths:
   /healthz:
     get:
@@ -24,6 +26,116 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /matchmaking/queue:
+    post:
+      operationId: joinMatchQueue
+      tags: [matchmaking]
+      summary: Join an online match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueueInput"
+      responses:
+        "200":
+          description: Queue status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueStatus"
+        "400":
+          description: Invalid request
+  /matchmaking/queue/{playerId}:
+    get:
+      operationId: getMatchQueue
+      tags: [matchmaking]
+      summary: Get a player's matchmaking status
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 80
+      responses:
+        "200":
+          description: Queue status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueStatus"
+    delete:
+      operationId: cancelMatchQueue
+      tags: [matchmaking]
+      summary: Leave the waiting queue
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 80
+      responses:
+        "204":
+          description: Removed from queue
+  /matches:
+    get:
+      operationId: getMatch
+      tags: [matchmaking]
+      summary: Get the current match and its players
+      parameters:
+        - name: matchId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: playerId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Match state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchState"
+        "403":
+          description: Player is not part of this match
+        "404":
+          description: Match not found
+  /matches/{matchId}/actions:
+    post:
+      operationId: submitMatchAction
+      tags: [matchmaking]
+      summary: Submit a country selection or turn action
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MatchActionInput"
+      responses:
+        "200":
+          description: Updated match state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchState"
+        "400":
+          description: Invalid or unavailable action
+        "404":
+          description: Match not found
 components:
   schemas:
     HealthStatus:
@@ -33,4 +145,120 @@ components:
           type: string
       required:
         - status
+    QueueInput:
+      type: object
+      required: [playerId, mode, displayName]
+      properties:
+        playerId:
+          type: string
+          minLength: 8
+          maxLength: 80
+          pattern: "^[A-Za-z0-9_-]+$"
+        mode:
+          type: string
+          enum: [solo-pvp, random-alliance]
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 24
+    QueueStatus:
+      type: object
+      required: [status, mode, playersWaiting, requiredPlayers, matchId, position]
+      properties:
+        status:
+          type: string
+          enum: [idle, waiting, matched]
+        mode:
+          type: ["string", "null"]
+          enum: [solo-pvp, random-alliance, null]
+        playersWaiting:
+          type: integer
+          minimum: 0
+        requiredPlayers:
+          type: integer
+          minimum: 0
+        matchId:
+          type: ["string", "null"]
+        position:
+          type: integer
+          minimum: 0
+    MatchPlayer:
+      type: object
+      required: [id, displayName, team, countryId, forces, submitted, eliminated]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        team:
+          type: integer
+        countryId:
+          type: ["string", "null"]
+        forces:
+          type: integer
+        submitted:
+          type: boolean
+        eliminated:
+          type: boolean
+    MatchEvent:
+      type: object
+      required: [round, text, kind]
+      properties:
+        round:
+          type: integer
+        text:
+          type: string
+        kind:
+          type: string
+          enum: [war, system]
+    MatchState:
+      type: object
+      required: [matchId, mode, phase, round, requiredPlayers, playerId, players, owners, events, winnerTeam]
+      properties:
+        matchId:
+          type: string
+        mode:
+          type: string
+          enum: [solo-pvp, random-alliance]
+        phase:
+          type: string
+          enum: [choosing, active, finished]
+        round:
+          type: integer
+        requiredPlayers:
+          type: integer
+        playerId:
+          type: string
+        players:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchPlayer"
+        owners:
+          type: object
+          additionalProperties:
+            type: string
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchEvent"
+        winnerTeam:
+          type: ["integer", "null"]
+    MatchActionInput:
+      type: object
+      required: [playerId, kind]
+      properties:
+        playerId:
+          type: string
+          minLength: 8
+          maxLength: 80
+        kind:
+          type: string
+          enum: [choose-country, attack, pass]
+        countryId:
+          type: string
+          pattern: "^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$"
+        units:
+          type: integer
+          minimum: 1000
+          maximum: 100000
 
