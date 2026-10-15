@@ -1,9 +1,7 @@
-import { Text, View } from 'react-native';
-import { Button, Card, Chip, Line, ProgressBar, SectionTitle, ui } from '@/components/campaign/ui';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Chip, Glyph, ProgressBar, ui, type GlyphName } from '@/components/campaign/ui';
 import { money, percent } from '@/components/campaign/format';
 import {
-  CHOKEPOINTS,
-  HUBS,
   INVESTMENT_LABELS,
   MAX_LEVEL,
   OIL,
@@ -12,32 +10,53 @@ import {
   investmentBlocker,
   investmentCost,
   miningBase,
-  sitesIn,
   nationAssetIncome,
   nationGdp,
-  oilOutput,
+  placeName,
+  tr,
   setMilitarySpending,
   territoriesOf,
   weeklyIncome,
   weeklyUpkeep,
   type InvestmentKind,
-  type Territory,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 
 const SPENDING = [0.01, 0.02, 0.035, 0.05, 0.08, 0.12];
-const KIND_HINT: Record<InvestmentKind, (t: Territory) => string> = {
-  airport: (t) =>
-    `رسوم هبوط الطائرات وعبورها. ${(HUBS[t.id] ?? 1) > 1 ? `موقع محوري ×${HUBS[t.id]}` : 'حركة إقليمية'}.`,
-  port: (t) =>
-    CHOKEPOINTS[t.id] ? `رسوم عبور ${CHOKEPOINTS[t.id].name}؛ كل مستوى يرفعها 30٪.` : 'موانئ تجارية وخدمات شحن.',
-  extraction: (t) =>
-    `${oilOutput(t).toFixed(2)} مليون برميل يومياً. الاحتياطي محدود: الاستخراج الأسرع يستنزفه أسرع.`,
-  mining: (t) =>
-    `${sitesIn(t.id).filter((s) => s.value).map((s) => s.name).join('، ')}. كل مستوى يرفع الإنتاج 30٪.`,
+const KIND_ICONS: Record<InvestmentKind, GlyphName> = {
+  airport: 'airport',
+  port: 'anchor',
+  extraction: 'oil',
+  mining: 'pickaxe',
 };
+
+/** Compact icon + value tile; the word underneath is one short label, not a sentence. */
+function Stat({ icon, value, label, tone }: { icon: GlyphName; value: string; label: string; tone?: string }) {
+  const colors = useColors();
+  return (
+    <View style={[styles.stat, { backgroundColor: colors.secondary }]} accessibilityLabel={`${label} ${value}`}>
+      <View style={styles.statTop}>
+        <Glyph name={icon} size={14} color={tone ?? colors.mutedForeground} />
+        <Text style={[styles.statValue, { color: tone ?? colors.foreground }]} numberOfLines={1}>{value}</Text>
+      </View>
+      <Text style={[styles.statLabel, { color: colors.mutedForeground }]} numberOfLines={1}>{label}</Text>
+    </View>
+  );
+}
+
+/** Level pips: filled for built levels, hollow for what is left. */
+function Levels({ level }: { level: number }) {
+  const colors = useColors();
+  return (
+    <View style={styles.pips}>
+      {Array.from({ length: MAX_LEVEL }, (_, i) => (
+        <View key={i} style={[styles.pip, { backgroundColor: i < level ? colors.primary : colors.secondary }]} />
+      ))}
+    </View>
+  );
+}
 
 export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign; world: World; focusId?: string }) {
   const colors = useColors();
@@ -46,37 +65,48 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
   const assets = nationAssetIncome(world, playerId);
   const income = weeklyIncome(world, nation);
   const upkeep = weeklyUpkeep(nation.inventory);
+  const net = income + assets.total - upkeep;
   const territories = territoriesOf(world, playerId).sort((a, b) =>
     a.id === focusId ? -1 : b.id === focusId ? 1 : b.gdp - a.gdp,
   );
 
   return (
-    <View style={ui.gap}>
-      <Card>
-        <Line label="الناتج المحلي" value={money(nationGdp(world, playerId))} />
-        <Line label="سعر النفط" value={`${world.oilPrice.toFixed(1)} $ للبرميل`} tone={colors.warning} />
-        <Line label="دخل الميزانية الدفاعية أسبوعياً" value={money(income)} tone={colors.success} />
-        <Line label="إيرادات النفط أسبوعياً" value={money(assets.oil)} tone={colors.success} />
-        <Line label="إيرادات المطارات أسبوعياً" value={money(assets.airport)} tone={colors.success} />
-        <Line label="إيرادات الموانئ والممرات أسبوعياً" value={money(assets.port)} tone={colors.success} />
-        <Line label="إيرادات الذهب والمعادن أسبوعياً" value={money(assets.mining)} tone={colors.success} />
-        <Line label="صيانة المعدات أسبوعياً" value={money(upkeep)} tone={colors.destructive} />
-        <Line label="الصافي أسبوعياً" value={money(income + assets.total - upkeep)} tone={colors.primary} />
-      </Card>
-
-      <SectionTitle title="الإنفاق العسكري" subtitle="نسبة من الناتج؛ فوق 3٪ يبطئ النمو" />
-      <View style={ui.wrap}>
-        {SPENDING.map((share) => (
-          <Chip
-            key={share}
-            label={percent(share, Number.isInteger(share * 100) ? 0 : 1)}
-            active={Math.abs(nation.milShare - share) < 0.001}
-            onPress={() => campaign.apply(setMilitarySpending(world, playerId, share))}
-          />
-        ))}
+    <View style={{ gap: 8 }}>
+      <View style={[styles.net, { backgroundColor: colors.secondary, borderColor: net >= 0 ? colors.success : colors.destructive }]}>
+        <Glyph name="scale-balance" size={18} color={net >= 0 ? colors.success : colors.destructive} />
+        <Text style={[styles.netValue, { color: net >= 0 ? colors.success : colors.destructive }]}>
+          {net >= 0 ? '+' : ''}{money(net)}
+        </Text>
+        <Text style={[ui.small, ui.flex, { color: colors.mutedForeground }]}>{tr('الصافي أسبوعياً', 'Net weekly')}</Text>
+        <Glyph name="bank" size={14} color={colors.primary} />
+        <Text style={[styles.statValue, { color: colors.primary }]}>{money(nation.treasury)}</Text>
       </View>
 
-      <SectionTitle title="الاستثمارات" subtitle="تبقى مع الأرض: من يحتل الإقليم يحصد عوائدها" />
+      <View style={styles.grid}>
+        <Stat icon="chart-line" value={money(nationGdp(world, playerId))} label={tr('الناتج', 'GDP')} />
+        <Stat icon="barrel" value={`${world.oilPrice.toFixed(0)}$`} label={tr('البرميل', 'Barrel')} tone={colors.warning} />
+        <Stat icon="cash-plus" value={money(income)} label={tr('الميزانية', 'Budget')} tone={colors.success} />
+        <Stat icon="oil" value={money(assets.oil)} label={tr('النفط', 'Oil')} tone={assets.oil ? colors.success : undefined} />
+        <Stat icon="airport" value={money(assets.airport)} label={tr('المطارات', 'Airports')} tone={assets.airport ? colors.success : undefined} />
+        <Stat icon="anchor" value={money(assets.port)} label={tr('الموانئ', 'Ports')} tone={assets.port ? colors.success : undefined} />
+        <Stat icon="pickaxe" value={money(assets.mining)} label={tr('المناجم', 'Mines')} tone={assets.mining ? colors.success : undefined} />
+        <Stat icon="wrench" value={`−${money(upkeep)}`} label={tr('الصيانة', 'Upkeep')} tone={colors.destructive} />
+      </View>
+
+      <View style={[ui.row, { gap: 6 }]}>
+        <Glyph name="shield-half-full" size={16} color={colors.foreground} />
+        <View style={[ui.wrap, ui.flex, { gap: 4 }]}>
+          {SPENDING.map((share) => (
+            <Chip
+              key={share}
+              label={percent(share, Number.isInteger(share * 100) ? 0 : 1)}
+              active={Math.abs(nation.milShare - share) < 0.001}
+              onPress={() => campaign.apply(setMilitarySpending(world, playerId, share))}
+            />
+          ))}
+        </View>
+      </View>
+
       {territories.map((territory) => {
         const yields = assetIncome(world, territory);
         const kinds = (['airport', 'port', 'extraction', 'mining'] as InvestmentKind[]).filter(
@@ -84,44 +114,63 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
             (kind !== 'extraction' || OIL[territory.id] || territory.extraction > 0) &&
             (kind !== 'mining' || miningBase(territory.id) > 0),
         );
+        const reserveMax = OIL[territory.id]?.[1] ?? 0;
         return (
-          <Card key={territory.id}>
-            <View style={[ui.row, { justifyContent: 'space-between' }]}>
-              <Text style={[ui.strong, { color: colors.foreground }]}>{territory.name}</Text>
-              <Text style={[ui.small, { color: colors.success }]}>+{money(yields.total)} أسبوعياً</Text>
+          <View key={territory.id} style={[styles.place, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={ui.row}>
+              <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>{placeName(world, territory.id)}</Text>
+              <Text style={[styles.statValue, { color: colors.success }]}>+{money(yields.total)}</Text>
             </View>
-            {territory.reserves > 0 || OIL[territory.id] ? (
-              <View style={{ gap: 3 }}>
-                <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                  احتياطي النفط {territory.reserves.toFixed(1)} مليار برميل من {OIL[territory.id]?.[1] ?? 0}
-                </Text>
-                <ProgressBar value={territory.reserves / Math.max(1, OIL[territory.id]?.[1] ?? 1)} color={colors.warning} />
+            {reserveMax > 0 ? (
+              <View style={[ui.row, { gap: 6 }]}>
+                <Glyph name="barrel" size={12} color={colors.warning} />
+                <View style={ui.flex}><ProgressBar value={territory.reserves / Math.max(1, reserveMax)} color={colors.warning} /></View>
               </View>
             ) : null}
             {kinds.map((kind) => {
               const blocker = investmentBlocker(territory, kind);
+              const cost = investmentCost(territory, kind);
+              const disabled = !!blocker || nation.treasury < cost;
               return (
-                <View key={kind} style={{ gap: 4, paddingTop: 4 }}>
-                  <View style={[ui.row, { justifyContent: 'space-between' }]}>
-                    <Text style={[ui.text, { color: colors.foreground, fontWeight: '700' }]}>
-                      {INVESTMENT_LABELS[kind]} · {territory[kind]}/{MAX_LEVEL}
-                    </Text>
-                    <Button
-                      compact
-                      tone={blocker ? 'secondary' : 'primary'}
-                      icon="arrow-up-circle-outline"
-                      label={blocker ?? `تطوير · ${money(investmentCost(territory, kind))}`}
-                      disabled={!!blocker || nation.treasury < investmentCost(territory, kind)}
-                      onPress={() => campaign.apply(invest(world, playerId, territory.id, kind))}
-                    />
-                  </View>
-                  <Text style={[ui.small, { color: colors.mutedForeground }]}>{KIND_HINT[kind](territory)}</Text>
+                <View key={kind} style={[ui.row, { gap: 7 }]} accessibilityLabel={INVESTMENT_LABELS[kind]}>
+                  <Glyph name={KIND_ICONS[kind]} size={16} color={colors.mutedForeground} />
+                  <View style={ui.flex}><Levels level={territory[kind]} /></View>
+                  <Pressable
+                    disabled={disabled}
+                    onPress={() => campaign.apply(invest(world, playerId, territory.id, kind))}
+                    style={[styles.upgrade, { backgroundColor: disabled ? colors.secondary : colors.primary, opacity: disabled ? 0.55 : 1 }]}
+                    accessibilityLabel={blocker ?? tr(`تطوير ${INVESTMENT_LABELS[kind]}`, `Upgrade ${INVESTMENT_LABELS[kind]}`)}
+                  >
+                    {territory[kind] >= MAX_LEVEL ? (
+                      <Glyph name="check-bold" size={13} color={colors.success} />
+                    ) : (
+                      <>
+                        <Glyph name="arrow-up-bold" size={13} color={disabled ? colors.mutedForeground : colors.primaryForeground} />
+                        <Text style={[styles.upgradeText, { color: disabled ? colors.mutedForeground : colors.primaryForeground }]}>{money(cost)}</Text>
+                      </>
+                    )}
+                  </Pressable>
                 </View>
               );
             })}
-          </Card>
+          </View>
         );
       })}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  net: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 7 },
+  netValue: { fontSize: 15, fontWeight: '800' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  stat: { flexBasis: '23%', flexGrow: 1, borderRadius: 9, paddingVertical: 5, paddingHorizontal: 6 },
+  statTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  statValue: { fontSize: 11, fontWeight: '800', flexShrink: 1 },
+  statLabel: { fontSize: 8, textAlign: 'auto', marginTop: 1 },
+  place: { borderWidth: 1, borderRadius: 11, padding: 8, gap: 6 },
+  pips: { flexDirection: 'row', gap: 3 },
+  pip: { flex: 1, maxWidth: 16, height: 6, borderRadius: 3 },
+  upgrade: { flexDirection: 'row', alignItems: 'center', gap: 3, minWidth: 64, height: 26, borderRadius: 8, paddingHorizontal: 7, justifyContent: 'center' },
+  upgradeText: { fontSize: 10, fontWeight: '800' },
+});

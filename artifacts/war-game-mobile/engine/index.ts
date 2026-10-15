@@ -1,3 +1,4 @@
+export * from './i18n';
 export * from './types';
 export * from './calendar';
 export * from './world';
@@ -18,7 +19,7 @@ export { CHOKEPOINTS, HUBS, LANDLOCKED, OIL } from './data/assets';
 export { RESOURCE_LABELS, RESOURCE_SITES, miningBase, sitesIn, type ResourceKind, type ResourceSite } from './data/resources';
 export { project } from './projection';
 export { CAPITALS, PORTS, type City } from './data/cities';
-export { COUNTRY_PRICES, FREE_POOL, PRICE_ORDER, assignCountry, countryPrice } from './data/prices';
+export { COUNTRY_PRICES, FREE_POOL, PRICE_ORDER, assignCountry, countryPrice, isPlayable } from './data/prices';
 export { UNITS, UNIT_IDS, CATEGORY_LABELS, CATEGORY_ORDER, isAirUnit, isOccupyingUnit, canDeployOverseas } from './data/units';
 export { TECHS, doctrineCost, type TechDef } from './data/techs';
 export { terrainFor } from './terrain';

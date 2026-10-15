@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Text, View } from 'react-native';
 import {
   VICTORY_SHARE,
@@ -15,18 +16,24 @@ import {
   powerStandings,
   proposePeace,
   peaceReparations,
+  surrender,
   type World,
+  labels,
+  placeName,
+  say,
+  tr,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, power } from './format';
 import { Button, Card, Chip, Empty, Line, ProgressBar, SectionTitle, ui } from './ui';
 
-const DIFFICULTY_LABEL = { easy: 'سهل', normal: 'متوسط', hard: 'صعب' };
+const DIFFICULTY_LABEL = labels({ easy: ['سهل', 'Easy'], normal: ['متوسط', 'Normal'], hard: ['صعب', 'Hard'] });
 
 export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; world: World; onExit: () => void }) {
   const colors = useColors();
   const playerId = world.playerId!;
+  const [surrenderTo, setSurrenderTo] = useState<string | null>(null);
   const standings = powerStandings(world);
   const mine = standings.find((row) => row.id === playerId);
   const leader = standings[0];
@@ -39,12 +46,12 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
 
   return (
     <View style={ui.gap}>
-      <SectionTitle title="سباق الهيمنة" subtitle="تفوز الدولة التي تبلغ 60٪ من القوة العالمية (نصفها اقتصاد ونصفها قوة عسكرية)" />
+      <SectionTitle title={tr('سباق الهيمنة', 'Race for dominance')} subtitle={tr('تفوز الدولة التي تبلغ 60٪ من القوة العالمية (نصفها اقتصاد ونصفها قوة عسكرية)', 'The first nation to hold 60% of world power wins (half economy, half military)')} />
       <Card>
-        <Line label="حصتك من قوة العالم" value={mine ? percent(mine.share) : '0٪'} tone={colors.primary} />
+        <Line label={tr('حصتك من قوة العالم', 'Your share of world power')} value={mine ? percent(mine.share) : percent(0)} tone={colors.primary} />
         <ProgressBar value={(mine?.share ?? 0) / VICTORY_SHARE} />
         <Text style={[ui.small, { color: colors.mutedForeground }]}>
-          المتصدر: {nationName(world, leader.id)} بـ {percent(leader.share)} · الهدف {percent(VICTORY_SHARE, 0)}
+          {tr(`المتصدر: ${nationName(world, leader.id)} بـ ${percent(leader.share)} · الهدف ${percent(VICTORY_SHARE, 0)}`, `Leader: ${nationName(world, leader.id)} at ${percent(leader.share)} · goal ${percent(VICTORY_SHARE, 0)}`)}
         </Text>
         {standings.slice(0, 10).map((row, index) => (
           <View key={row.id} style={{ gap: 4, paddingTop: 6 }}>
@@ -53,7 +60,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
                 {index + 1}. {nationName(world, row.id)}
               </Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {money(row.gdp)} · عسكري {power(row.military)} · {percent(row.share)}
+                {money(row.gdp)} · {tr('عسكري', 'military')} {power(row.military)} · {percent(row.share)}
               </Text>
             </View>
             <ProgressBar value={row.share / VICTORY_SHARE} color={row.id === playerId ? colors.primary : colors.accentForeground} />
@@ -63,26 +70,26 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
 
       {proposals.length ? (
         <>
-          <SectionTitle title="عروض سلام" />
+          <SectionTitle title={tr('عروض سلام', 'Peace offers')} />
           {proposals.map((proposal) => (
             <Card key={proposal.id}>
               <Text style={[ui.text, { color: colors.foreground }]}>
-                {nationName(world, proposal.fromId)} تعرض إنهاء الحرب ({dateLabel(proposal.createdTick)}).
+                {tr(`${nationName(world, proposal.fromId)} تعرض إنهاء الحرب (${dateLabel(proposal.createdTick)}).`, `${nationName(world, proposal.fromId)} offers to end the war (${dateLabel(proposal.createdTick)}).`)}
               </Text>
               {peaceReparations(world, proposal.fromId, proposal.toId) > 0 ? (
                 <Text style={[ui.small, { color: colors.warning }]}>
-                  يتطلب السلام دفع تعويضات قدرها {money(peaceReparations(world, proposal.fromId, proposal.toId))}.
+                  {tr(`يتطلب السلام دفع تعويضات قدرها ${money(peaceReparations(world, proposal.fromId, proposal.toId))}.`, `Peace requires paying ${money(peaceReparations(world, proposal.fromId, proposal.toId))} in compensation.`)}
                 </Text>
               ) : null}
               <View style={ui.wrap}>
                 <Button
                   compact tone="success" icon="leaf-outline"
-                  label="قبول السلام ودفع التعويضات"
+                  label={tr('قبول السلام ودفع التعويضات', 'Accept peace & pay')}
                   disabled={(world.wars.find((war) => (war.a === proposal.fromId && war.b === proposal.toId) || (war.a === proposal.toId && war.b === proposal.fromId))?.initiatorId ?? proposal.fromId) === playerId
                     && world.nations[playerId].treasury < peaceReparations(world, proposal.fromId, proposal.toId)}
                   onPress={() => campaign.apply(answerPeace(world, proposal.id, true))}
                 />
-                <Button compact tone="danger" icon="flame-outline" label="مواصلة الحرب" onPress={() => campaign.apply(answerPeace(world, proposal.id, false))} />
+                <Button compact tone="danger" icon="flame-outline" label={tr('مواصلة الحرب', 'Fight on')} onPress={() => campaign.apply(answerPeace(world, proposal.id, false))} />
               </View>
             </Card>
           ))}
@@ -91,41 +98,41 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
 
       {repairClaims.length ? (
         <>
-          <SectionTitle title="رسائل تعويض أضرار الحرب" subtitle="اقبل عرض التعويض ليُحوّل المبلغ وتُعاد بناء الأضرار التي ما زالت تحت سيطرتك." />
+          <SectionTitle title={tr('رسائل تعويض أضرار الحرب', 'War damage compensation')} subtitle={tr('اقبل عرض التعويض ليُحوّل المبلغ وتُعاد بناء الأضرار التي ما زالت تحت سيطرتك.', 'Accept to receive the money and rebuild damage on land you still hold.')} />
           {repairClaims.slice(0, 8).map((claim) => (
             <Card key={claim.id}>
               <Text style={[ui.strong, { color: colors.foreground }]}>
-                {nationName(world, claim.payerId)} تعرض تعويض خسائر {world.territories[claim.territoryId]?.name ?? 'الإقليم'}.
+                {tr(`${nationName(world, claim.payerId)} تعرض تعويض خسائر ${world.territories[claim.territoryId] ? placeName(world, claim.territoryId) : 'الإقليم'}.`, `${nationName(world, claim.payerId)} offers compensation for damage in ${world.territories[claim.territoryId] ? placeName(world, claim.territoryId) : 'the territory'}.`)}
               </Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                مبلغ التعويض: {money(claim.amount)} · يشمل إصلاح {money(claim.gdpDamage)} من الضرر الاقتصادي
-                {Object.values(claim.assets).some((levels) => (levels ?? 0) > 0) ? ' وإعادة مستويات المنشآت المتضررة' : ''}.
+                {tr(`مبلغ التعويض: ${money(claim.amount)} · يشمل إصلاح ${money(claim.gdpDamage)} من الضرر الاقتصادي`, `Amount: ${money(claim.amount)} · repairs ${money(claim.gdpDamage)} of economic damage`)}
+                {Object.values(claim.assets).some((levels) => (levels ?? 0) > 0) ? tr(' وإعادة مستويات المنشآت المتضررة', ' and restores damaged facility levels') : ''}.
               </Text>
               <View style={ui.wrap}>
-                <Button compact tone="success" icon="checkmark" label={`قبول واستلام ${money(claim.amount)}`} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
-                <Button compact tone="danger" icon="close" label="رفض العرض" onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+                <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
+                <Button compact tone="danger" icon="close" label={tr('رفض العرض', 'Reject')} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
               </View>
             </Card>
           ))}
           {repairClaims.length > 8 ? (
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
-              توجد {repairClaims.length - 8} رسائل أخرى؛ جميعها محفوظة في السجل.
+              {tr(`توجد ${repairClaims.length - 8} رسائل أخرى؛ جميعها محفوظة في السجل.`, `${repairClaims.length - 8} more messages; all are kept in the log.`)}
             </Text>
           ) : null}
         </>
       ) : null}
 
-      <SectionTitle title="حروبك" />
+      <SectionTitle title={tr('حروبك', 'Your wars')} />
       {myWars.length ? (
         <Card>
-          <Text style={[ui.strong, { color: colors.foreground }]}>التعبئة العامة</Text>
+          <Text style={[ui.strong, { color: colors.foreground }]}>{tr('التعبئة العامة', 'General mobilization')}</Text>
           <Text style={[ui.small, { color: colors.mutedForeground }]}>
-            تجنيد إجباري لنحو {count(mobilizationSize(world, world.nations[playerId]))} مواطن فوراً للدفع بهم إلى الجبهة. يتباطأ الاقتصاد {MOBILIZATION_WEEKS} أسبوعاً، ومرة واحدة كل سنة.
+            {tr(`تجنيد إجباري لنحو ${count(mobilizationSize(world, world.nations[playerId]))} مواطن فوراً للدفع بهم إلى الجبهة. يتباطأ الاقتصاد ${MOBILIZATION_WEEKS} أسبوعاً، ومرة واحدة كل سنة.`, `Conscript about ${count(mobilizationSize(world, world.nations[playerId]))} citizens at once for the front. The economy slows for ${MOBILIZATION_WEEKS} weeks; once a year.`)}
           </Text>
           <Button
             tone="danger"
             icon="megaphone-outline"
-            label={mobilizationBlocker(world, world.nations[playerId]) ?? 'إعلان التعبئة العامة'}
+            label={mobilizationBlocker(world, world.nations[playerId]) ?? tr('إعلان التعبئة العامة', 'Declare general mobilization')}
             disabled={!!mobilizationBlocker(world, world.nations[playerId])}
             onPress={() => campaign.apply(mobilize(world, playerId))}
           />
@@ -141,76 +148,97 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
           return (
             <Card key={`${war.a}-${war.b}`}>
               <View style={[ui.row, { justifyContent: 'space-between' }]}>
-                <Text style={[ui.strong, { color: colors.destructive }]}>ضد {nationName(world, enemy)}</Text>
-                <Button compact tone="success" icon="leaf-outline"
-                  label={mustPay && due > 0 ? `سلام · دفع ${money(due)}` : 'عرض سلام'}
-                  disabled={mustPay && due > 0 && !canAfford}
-                  onPress={() => campaign.apply(proposePeace(world, playerId, enemy))}
-                />
+                <Text style={[ui.strong, { color: colors.destructive }]}>{tr(`ضد ${nationName(world, enemy)}`, `vs ${nationName(world, enemy)}`)}</Text>
+                <View style={ui.wrap}>
+                  <Button compact tone="success" icon="leaf-outline"
+                    label={mustPay && due > 0 ? tr(`سلام · دفع ${money(due)}`, `Peace · pay ${money(due)}`) : tr('عرض سلام', 'Offer peace')}
+                    disabled={mustPay && due > 0 && !canAfford}
+                    onPress={() => campaign.apply(proposePeace(world, playerId, enemy))}
+                  />
+                  <Button
+                    compact
+                    tone="danger"
+                    icon="flag-outline"
+                    label={surrenderTo === enemy ? tr('تأكيد الاستسلام', 'Confirm surrender') : tr('استسلام غير مشروط', 'Unconditional surrender')}
+                    onPress={() => {
+                      if (surrenderTo !== enemy) {
+                        setSurrenderTo(enemy);
+                        return;
+                      }
+                      setSurrenderTo(null);
+                      campaign.apply(surrender(world, playerId, enemy));
+                    }}
+                  />
+                </View>
               </View>
-              <Text style={[ui.small, { color: colors.mutedForeground }]}>منذ {dateLabel(war.startTick)} · {world.tick - war.startTick} أسبوع</Text>
+              {surrenderTo === enemy ? (
+                <Text style={[ui.small, { color: colors.destructive }]}>
+                  {tr(`استسلام فوري: تدفع ${money(Math.round(world.nations[playerId].treasury * 0.5))} غنيمة حرب (نصف خزينتك)، وتُسقط جميع مطالبات التعويض المتبادلة، وتنتهي الحرب دون شروط. اضغط مرة أخرى للتأكيد.`, `Immediate surrender: you pay ${money(Math.round(world.nations[playerId].treasury * 0.5))} in spoils (half your treasury), all mutual claims are dropped and the war ends unconditionally. Tap again to confirm.`)}
+                </Text>
+              ) : null}
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`منذ ${dateLabel(war.startTick)} · ${world.tick - war.startTick} أسبوع`, `Since ${dateLabel(war.startTick)} · ${world.tick - war.startTick} wk`)}</Text>
               {due > 0 ? (
                 <Text style={[ui.small, { color: mustPay && !canAfford ? colors.destructive : colors.warning }]}>
                   {mustPay
-                    ? `تعويض السلام المطلوب للطرف المتضرر: ${money(due)}${canAfford ? '' : ' · الخزينة لا تكفي بعد'}`
-                    : `${nationName(world, initiator)} تدفع ${money(due)} تعويضات عند إبرام السلام.`}
+                    ? tr(`تعويض السلام المطلوب للطرف المتضرر: ${money(due)}${canAfford ? '' : ' · الخزينة لا تكفي بعد'}`, `Peace compensation owed to the injured side: ${money(due)}${canAfford ? '' : ' · not enough treasury yet'}`)
+                    : tr(`${nationName(world, initiator)} تدفع ${money(due)} تعويضات عند إبرام السلام.`, `${nationName(world, initiator)} pays ${money(due)} in compensation when peace is made.`)}
                 </Text>
               ) : null}
             </Card>
           );
         })
       ) : (
-        <Empty icon="shield-checkmark-outline" title="لا حروب مع دولتك" />
+        <Empty icon="shield-checkmark-outline" title={tr('لا حروب مع دولتك', 'You are not at war')} />
       )}
 
-      <SectionTitle title="تحالفاتك" subtitle="الحلفاء يرسلون دعماً جوياً عند مهاجمتك، وقوات برية إن جاوروا الجبهة" />
+      <SectionTitle title={tr('تحالفاتك', 'Your alliances')} subtitle={tr('الحلفاء يرسلون دعماً جوياً عند مهاجمتك، وقوات برية إن جاوروا الجبهة', 'Allies send air support when you are attacked, and ground troops if they border the front')} />
       {myAlliances.length ? (
         myAlliances.map((alliance) => (
           <Card key={alliance.id}>
             <View style={[ui.row, { justifyContent: 'space-between' }]}>
-              <Text style={[ui.strong, { color: colors.success }]}>{alliance.name}</Text>
-              <Button compact tone="secondary" label="انسحاب" onPress={() => campaign.apply(leaveAlliance(world, playerId, alliance.id))} />
+              <Text style={[ui.strong, { color: colors.success }]}>{say(alliance.name)}</Text>
+              <Button compact tone="secondary" label={tr('انسحاب', 'Leave')} onPress={() => campaign.apply(leaveAlliance(world, playerId, alliance.id))} />
             </View>
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
-              {alliance.members.filter((id) => id !== playerId).map((id) => nationName(world, id)).join('، ')}
+              {alliance.members.filter((id) => id !== playerId).map((id) => nationName(world, id)).join(tr('، ', ', '))}
             </Text>
           </Card>
         ))
       ) : (
-        <Empty icon="people-outline" title="بلا تحالفات" subtitle="اقترح تحالفاً من بطاقة أي دولة على الخريطة." />
+        <Empty icon="people-outline" title={tr('بلا تحالفات', 'No alliances')} subtitle={tr('اقترح تحالفاً من بطاقة أي دولة على الخريطة.', 'Propose an alliance from any nation\'s card on the map.')} />
       )}
       {blocs.map((bloc) => (
         <Card key={bloc.id}>
           <View style={[ui.row, { justifyContent: 'space-between' }]}>
-            <Text style={[ui.strong, { color: colors.foreground }]}>{bloc.name}</Text>
-            <Button compact tone="success" label="طلب الانضمام" onPress={() => campaign.apply(joinBloc(world, playerId, bloc.id))} />
+            <Text style={[ui.strong, { color: colors.foreground }]}>{say(bloc.name)}</Text>
+            <Button compact tone="success" label={tr('طلب الانضمام', 'Ask to join')} onPress={() => campaign.apply(joinBloc(world, playerId, bloc.id))} />
           </View>
-          <Text style={[ui.small, { color: colors.mutedForeground }]}>{bloc.members.length} دولة عضو</Text>
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`${bloc.members.length} دولة عضو`, `${bloc.members.length} member nations`)}</Text>
         </Card>
       ))}
 
-      <SectionTitle title="صراعات العالم" />
+      <SectionTitle title={tr('صراعات العالم', 'World conflicts')} />
       {otherWars.length ? (
         <Card>
           {otherWars.map((war) => (
-            <Line key={`${war.a}-${war.b}`} label={`${nationName(world, war.a)} ضد ${nationName(world, war.b)}`} value={`${world.tick - war.startTick} أسبوع`} tone={colors.destructive} />
+            <Line key={`${war.a}-${war.b}`} label={tr(`${nationName(world, war.a)} ضد ${nationName(world, war.b)}`, `${nationName(world, war.a)} vs ${nationName(world, war.b)}`)} value={tr(`${world.tick - war.startTick} أسبوع`, `${world.tick - war.startTick} wk`)} tone={colors.destructive} />
           ))}
         </Card>
       ) : (
-        <Empty icon="globe-outline" title="العالم في سلام حالياً" />
+        <Empty icon="globe-outline" title={tr('العالم في سلام حالياً', 'The world is at peace')} />
       )}
 
-      <SectionTitle title="إعدادات الحملة" />
+      <SectionTitle title={tr('إعدادات الحملة', 'Campaign settings')} />
       <Card>
         <Text style={[ui.small, { color: colors.mutedForeground }]}>
-          الوقت الحقيقي: يتقدم العالم أسبوعاً كل 15 دقيقة حتى والتطبيق مغلق (حتى يوم كامل من الغياب). اليدوي: تتقدم بنفسك.
+          {tr('الوقت الحقيقي: يتقدم العالم أسبوعاً كل 15 دقيقة حتى والتطبيق مغلق (حتى يوم كامل من الغياب). اليدوي: تتقدم بنفسك.', 'Real time: the world advances a week every 15 minutes, even with the app closed (up to a day away). Manual: you advance it yourself.')}
         </Text>
         <View style={ui.wrap}>
-          <Chip label="وقت حقيقي" active={world.clock === 'realtime'} onPress={() => campaign.setClock('realtime')} />
-          <Chip label="يدوي" active={world.clock === 'manual'} onPress={() => campaign.setClock('manual')} />
+          <Chip label={tr('وقت حقيقي', 'Real time')} active={world.clock === 'realtime'} onPress={() => campaign.setClock('realtime')} />
+          <Chip label={tr('يدوي', 'Manual')} active={world.clock === 'manual'} onPress={() => campaign.setClock('manual')} />
         </View>
-        <Line label="مستوى الصعوبة" value={DIFFICULTY_LABEL[world.difficulty]} />
-        <Button tone="secondary" icon="home-outline" label="القائمة الرئيسية" onPress={onExit} />
+        <Line label={tr('مستوى الصعوبة', 'Difficulty')} value={DIFFICULTY_LABEL[world.difficulty]} />
+        <Button tone="secondary" icon="home-outline" label={tr('القائمة الرئيسية', 'Main menu')} onPress={onExit} />
       </Card>
     </View>
   );

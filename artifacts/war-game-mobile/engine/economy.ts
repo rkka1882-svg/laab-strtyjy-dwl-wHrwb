@@ -4,6 +4,7 @@ import { MOBILIZATION_DRAG, isMobilized } from './mobilization';
 import { between } from './rng';
 import {
   PROCUREMENT_SHARE,
+  integration,
   addUnits,
   enemiesOf,
   invalidateAggregates,
@@ -54,9 +55,12 @@ export function economyTick(world: World): void {
     if (nation.alive) growthByNation.set(nation.id, annualGrowth(world, nation));
   }
   for (const territory of Object.values(world.territories)) {
-    const occupied = territory.ownerId !== territory.originalOwnerId;
+    // أرض مضمومة حديثاً تنمو ببطء، ثم تلحق بنمو الدولة المسيطرة بعد اندماجها.
+    const occupied = integration(territory, world.tick) < 1;
     const base = growthByNation.get(territory.ownerId) ?? 0.01;
-    const annual = (occupied ? Math.min(base, 0.01) : base) + between(world, -0.01, 0.01);
+    // خط جبهة داخل الإقليم: نزوح وتعطل مصانع بقدر ما خسر المدافع من السيطرة.
+    const frontDrag = territory.contestedBy ? (1 - territory.control / 100) * 0.15 : 0;
+    const annual = (occupied ? Math.min(base, 0.01) : base) - frontDrag + between(world, -0.01, 0.01);
     territory.gdp *= (1 + annual) ** (1 / WEEKS_PER_YEAR);
     territory.population *= 1.01 ** (1 / WEEKS_PER_YEAR);
     const underAttack = world.operations?.some((op) => op.status === 'active' && op.territoryId === territory.id);
@@ -65,6 +69,7 @@ export function economyTick(world: World): void {
     if (territory.control >= 100) {
       territory.contestedBy = null;
       territory.frontFrom = null;
+      territory.frontPin = null;
     }
   }
   invalidateAggregates(world);

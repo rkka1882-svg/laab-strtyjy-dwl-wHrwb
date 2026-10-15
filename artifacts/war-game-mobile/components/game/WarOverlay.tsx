@@ -9,22 +9,39 @@ import {
   areAllied,
   enemiesOf,
   isAtWar,
+  truceWeeks,
   neighborsOf,
   project,
+  type BattleCondition,
   type BattleLog,
   type CombatOperation,
   type ResourceKind,
+  type Strategy,
   type World,
 } from '@/engine';
 import { BOXES, CENTERS, type Point } from './geometry';
 import { capitalPoint, minePoint, oilPoint, portPoint, targetPoint } from './markers';
+import { borderPoints } from './mapShapes';
+import { occupationShape } from './occupation';
 
 /** How long a fresh battle plays on the map, in milliseconds. */
 /** Flights, interception and ground effects remain visible long enough to read as a battle. */
 const ANIMATION_MS = 12_000;
+/** At most this many battles animate at once; the player's own come first. */
+const MAX_ANIMATED = 3;
+/** Share of the animation loop a strike's flight takes. */
+const RAID_SPAN = 0.75;
+/** ~20 fps is plenty for map markers and keeps the JS thread free during wars. */
+const FRAME_MS = 33;
 const PLANE =
   'M1,0 L0.25,0.12 L-0.05,0.8 L-0.28,0.8 L-0.12,0.12 L-0.65,0.1 L-0.82,0.38 L-0.98,0.38 L-0.88,0 L-0.98,-0.38 L-0.82,-0.38 L-0.65,-0.1 L-0.12,-0.12 L-0.28,-0.8 L-0.05,-0.8 L0.25,-0.12 Z';
-const SITES = RESOURCE_SITES.map((site) => ({ ...site, ...project(site.lon, site.lat) }));
+// Keeps `name` live (a getter on the source) so labels follow the chosen language.
+const SITES = RESOURCE_SITES.map((site) => ({
+  get name() { return site.name; },
+  kind: site.kind,
+  territoryId: site.territoryId,
+  ...project(site.lon, site.lat),
+}));
 
 type Colors = { player: string; ally: string; enemy: string };
 
@@ -67,7 +84,12 @@ function advanceGeometry(targetId: string, from: Point | undefined, depth: numbe
   const at = (s: number, t: number): Point => ({ x: center.x + ux * s + vx * t, y: center.y + uy * s + vy * t });
   const zone = [at(sMin - big, big), at(sFront, big), at(sFront, -big), at(sMin - big, -big)];
   const half = Math.max(box.maxX - box.minX, box.maxY - box.minY) / 2;
-  return { zone, frontA: at(sFront, big), frontB: at(sFront, -big), front: at(sFront, 0), origin, ux, uy, vx, vy, half, center };
+  const across = corners.map(([x, y]) => (x - center.x) * vx + (y - center.y) * vy);
+  const lateral = Math.max(...across.map(Math.abs)) || 1;
+  return {
+    zone, frontA: at(sFront, big), frontB: at(sFront, -big), front: at(sFront, 0), origin, ux, uy, vx, vy, half, center,
+    sMin, sMax, lateral, big, at,
+  };
 }
 
 function pointsAttr(points: Point[]): string {
@@ -85,9 +107,9 @@ function Unit({ at, ux, uy, k, color }: { at: Point; ux: number; uy: number; k: 
   );
 }
 
-function Plane({ at, angle, k, color }: { at: Point; angle: number; k: number; color: string }) {
+function Plane({ at, angle, k, color, opacity = 1 }: { at: Point; angle: number; k: number; color: string; opacity?: number }) {
   return (
-    <G transform={`translate(${at.x} ${at.y}) rotate(${angle}) scale(${9 * k})`}>
+    <G transform={`translate(${at.x} ${at.y}) rotate(${angle}) scale(${9 * k})`} opacity={opacity}>
       <Path d={PLANE} fill={color} stroke="#000000" strokeWidth={0.08} />
     </G>
   );
@@ -238,18 +260,20 @@ export const ResourceLayer = memo(function ResourceLayer({ px, labels, territory
   );
 });
 
-function useAnimations(battles: BattleLog[], tick: number, operations: CombatOperation[], playerId: string | null) {
+function useAnimations(world: World) {
+  const { battles, tick, operations, playerId } = world;
   const started = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now());
   // A fast campaign advances every two seconds. Keep a generous tick window as a safety
   // margin, while the wall-clock animation duration decides when each battle actually fades.
-  const ongoing = operations.filter((op) => op.status === 'active');
+  // جبهة مجمّدة (تثبيت خط أو هدنة) لا تُعرض فيها معركة.
+  const ongoing = operations.filter((op) => op.status === 'active' && !op.halted && truceWeeks(world, op.attackerId, op.defenderId) === 0);
   ongoing.sort((a, b) => Number(b.attackerId === playerId || b.defenderId === playerId) - Number(a.attackerId === playerId || a.defenderId === playerId));
   const ongoingIds = new Set(ongoing.map((op) => op.id));
   const fresh = [
     ...ongoing.map((op) => op.visual),
     ...battles.filter((b) => tick - b.tick <= 6 && !ongoingIds.has(b.operationId ?? '')),
-  ].slice(0, 6);
+  ].slice(0, MAX_ANIMATED);
   for (const battle of fresh) {
     const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
     if (!started.current.has(key)) started.current.set(key, Date.now());
@@ -272,7 +296,7 @@ function useAnimations(battles: BattleLog[], tick: number, operations: CombatOpe
     let last = 0;
     const loop = () => {
       const t = Date.now();
-      if (t - last > 33) {
+      if (t - last > FRAME_MS) {
         last = t;
         setNow(t);
       }
@@ -292,12 +316,13 @@ type Props = {
   labelResources: boolean;
   showFacilities: boolean;
   selectedId: string | null;
+  /** Attack being prepared: its rally pin, the target, and where a pin may go (while picking). */
+  pinPreview?: { point: Point; targetId: string; validIds: string[] } | null;
 };
 
-export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId }: Props) {
+export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId, pinPreview }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
-  const { active, now } = useAnimations(world.battles, world.tick, world.operations, world.playerId);
   const selectedTerritoryIds = useMemo(() => {
     const ownerId = selectedId ? world.territories[selectedId]?.ownerId : null;
     return new Set(ownerId ? Object.values(world.territories).filter((territory) => territory.ownerId === ownerId).map((territory) => territory.id) : []);
@@ -311,16 +336,43 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
     const occupiedZones = Object.values(world.territories)
       .filter((t) => t.contestedBy && t.control < 100 && world.nations[t.contestedBy]?.alive)
       .map((t) => {
-        const from = t.frontFrom ? CENTERS.get(t.frontFrom) : homeCenter(world, t.contestedBy!);
+        const from = t.frontPin ?? (t.frontFrom ? CENTERS.get(t.frontFrom) : homeCenter(world, t.contestedBy!));
+        // The plan of the assault holding this front, or of its last battle.
+        const op = world.operations.find((row) => row.status === 'active' && row.territoryId === t.id && row.attackerId === t.contestedBy);
+        const lastBattle = world.battles.find((b) => b.territoryId === t.id && b.attackerId === t.contestedBy);
+        const strategy: Strategy = op?.plan.strategy ?? lastBattle?.strategy ?? 'standard';
+        const pincerFromId = op?.visual.pincerFromId ?? lastBattle?.pincerFromId ?? null;
+        const depth = 1 - t.control / 100;
+        const attackerId = t.contestedBy!;
+        const target = capitalPoint(t.id) ?? CENTERS.get(t.id)!;
+        const box = BOXES.get(t.id);
+        const step = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) / 45 : 1;
+        // The invasion comes across every stretch of border the attacker holds (both arms of a
+        // pincer included); with no land border it comes ashore on the coast nearest the launch.
+        const sourceIds = neighborsOf(t.id).filter((n) => world.territories[n]?.ownerId === attackerId || n === pincerFromId);
+        let sources = borderPoints(t.id, (n) => sourceIds.includes(n), sourceIds.join(','), step);
+        if (!sources.length && from) {
+          const coast = borderPoints(t.id, () => false, '', step, true);
+          const ranked = coast.map((p) => ({ p, d: Math.hypot(p.x - from.x, p.y - from.y) })).sort((x, y) => x.d - y.d);
+          sources = ranked.slice(0, Math.max(3, Math.ceil(ranked.length * 0.15))).map((row) => row.p);
+        }
+        if (!sources.length && from) sources = [from];
+        const objectives = [portPoint(t.id), ...SITES.filter((site) => site.territoryId === t.id)]
+          .filter((p): p is Point => !!p && Math.hypot(p.x - target.x, p.y - target.y) > step * 3);
+        const shape = occupationShape({
+          id: t.id, attackerId, strategy, depth, sources, launch: from ?? null, target, objectives,
+          key: `${sourceIds.join(',')}|${from ? `${Math.round(from.x)},${Math.round(from.y)}` : ''}`,
+        });
         return {
           id: t.id,
-          color: sideColor(world, t.contestedBy!, colors),
-          geometry: advanceGeometry(t.id, from, 1 - t.control / 100),
+          color: sideColor(world, attackerId, colors),
+          geometry: shape,
+          shape,
         };
       })
       .filter((zone) => zone.geometry);
     return { front: frontIds, occupied: occupiedZones };
-  }, [world, playerId, colors]);
+  }, [world, playerId, colors, px]);
 
   const { capitals, facilities } = useMemo(() => {
     const capitalList: { id: string; at: Point; name: string }[] = [];
@@ -328,7 +380,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
     for (const territory of Object.values(world.territories)) {
       const owner = world.nations[territory.ownerId];
       if (!owner?.alive) continue;
-      const isCapital = CAPITALS[territory.id] && territory.originalOwnerId === territory.id;
+      // عاصمة دولة مضمومة لم تعد عاصمة: تختفي مع اسم الدولة.
+      const isCapital = CAPITALS[territory.id] && territory.originalOwnerId === territory.id && territory.ownerId === territory.id;
       const capital = capitalPoint(territory.id);
       if (isCapital && capital) capitalList.push({ id: territory.id, at: capital, name: CAPITALS[territory.id].name });
       if (!selectedTerritoryIds.has(territory.id)) continue;
@@ -369,126 +422,392 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         />
       ))}
 
-      {occupied.map(({ id, color, geometry }) => {
-        const g = geometry!;
-        const spread = g.half * 0.45;
-        return (
-          <G key={`o${id}`} clipPath={`url(#occ-${id})`}>
-            <Polygon points={pointsAttr(g.zone)} fill={color} fillOpacity={0.82} />
-            <Line x1={g.frontA.x} y1={g.frontA.y} x2={g.frontB.x} y2={g.frontB.y} stroke="#FFD166" strokeWidth={3 * k} strokeDasharray={`${6 * k},${4 * k}`} />
-            {[-1, 0, 1].map((i) => (
-              <Unit
-                key={i}
-                at={{ x: g.front.x + g.vx * spread * i - g.ux * 7 * k, y: g.front.y + g.vy * spread * i - g.uy * 7 * k }}
-                ux={g.ux}
-                uy={g.uy}
-                k={k}
-                color={color}
-              />
-            ))}
-          </G>
-        );
-      })}
+      {occupied.map(({ id, color, shape }) => (
+        <G key={`o${id}`} clipPath={`url(#occ-${id})`}>
+          <Path d={shape!.fill} fill={color} fillOpacity={0.78} />
+          {/* The line of contact: an irregular trace following the land, not a ruler line. */}
+          <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
+          <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
+          {shape!.units.map((unit, i) => (
+            <Unit key={i} at={unit.at} ux={unit.ux} uy={unit.uy} k={k} color={color} />
+          ))}
+        </G>
+      ))}
+
+      <FrontMarkers world={world} px={px} />
 
       {showResources && selectedId ? <ResourceLayer px={px} labels={labelResources} territoryIds={selectedTerritoryIds} /> : null}
       <FacilityLayer capitals={capitals} facilities={facilities} px={px} showFacilities={showFacilities && !!selectedId} />
 
+      {pinPreview ? <PinPreview preview={pinPreview} px={px} color={colors.player} /> : null}
+      <BattleLayer world={world} px={px} colors={colors} />
+    </G>
+  );
+});
+
+/** Small V formation: lead aircraft, then wingmen staggered behind on either side. */
+function formationSlot(i: number, k: number): { back: number; side: number } {
+  if (i === 0) return { back: 0, side: 0 };
+  return { back: Math.ceil(i / 2) * 6 * k, side: (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 5 * k };
+}
+
+/**
+ * One straight pass at constant speed and fixed heading: in from the base, over the target,
+ * and on beyond it while fading out. No mid-air U-turns or wobble.
+ */
+function flightPath(base: Point, target: Point, k: number) {
+  let dx = target.x - base.x;
+  let dy = target.y - base.y;
+  let len = Math.hypot(dx, dy);
+  if (len < 1e-6) { dx = 1; dy = 0; len = 1; }
+  const ux = dx / len;
+  const uy = dy / len;
+  // قاعدة ملاصقة للهدف: ابدأ الاقتراب من مسافة معقولة على نفس المحور.
+  const approach = Math.max(len, 70 * k);
+  const start = { x: target.x - ux * approach, y: target.y - uy * approach };
+  const overshoot = 45 * k;
+  const total = approach + overshoot;
+  return { start, ux, uy, total, arrive: approach / total, angle: (Math.atan2(uy, ux) * 180) / Math.PI };
+}
+
+function flightPose(path: ReturnType<typeof flightPath>, t: number, slot: { back: number; side: number }) {
+  if (t <= 0 || t >= 1) return null;
+  const d = path.total * t - slot.back;
+  return {
+    at: { x: path.start.x + path.ux * d - path.uy * slot.side, y: path.start.y + path.uy * d + path.ux * slot.side },
+    opacity: Math.min(1, t / 0.08, (1 - t) / 0.15),
+  };
+}
+
+/** Planes drawn per side: a handful stands for the whole air wing, so big wars stay smooth. */
+function flightSize(count: number | undefined, max: number): number {
+  if (!count || count <= 0) return 0;
+  return Math.min(max, Math.max(1, Math.ceil(Math.log2(count + 1))));
+}
+
+/**
+ * Animated battles live in their own layer: only this component re-renders every frame,
+ * while borders, occupation zones and facilities stay untouched.
+ */
+const BattleLayer = memo(function BattleLayer({ world, px, colors }: { world: World; px: number; colors: Colors }) {
+  const { active, now } = useAnimations(world);
+  const k = px;
+  return (
+    <G>
       {active.map(({ battle, start, looping }) => {
         const p = looping ? ((now - start) % ANIMATION_MS) / ANIMATION_MS : Math.min(1, (now - start) / ANIMATION_MS);
-        const target = targetPoint(battle.territoryId, battle.target) ?? CENTERS.get(battle.territoryId);
-        const from = battle.fromId ? CENTERS.get(battle.fromId) : homeCenter(world, battle.attackerId);
-        if (!target || !from) return null;
-        const color = sideColor(world, battle.attackerId, colors);
-        const dx = target.x - from.x;
-        const dy = target.y - from.y;
-        const length = Math.hypot(dx, dy) || 1;
-        const ux = dx / length;
-        const uy = dy / length;
-        const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-        const box = BOXES.get(battle.territoryId);
-        const reach =
-          battle.target === 'front' && box ? Math.min(box.maxX - box.minX, box.maxY - box.minY) * 0.35 : 9 * k;
-        const depth = battle.captured ? 1 : 1 - battle.controlLeft / 100;
-        const geometry = advanceGeometry(battle.territoryId, from, depth);
-        const end = geometry?.front ?? target;
         const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
-        return (
-          <G key={key}>
-            {battle.air && (battle.attackingAircraft ?? 1) > 0
-              ? (() => {
-                  const planes = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(battle.attackingAircraft ?? 1))));
-                  return Array.from({ length: planes }, (_, i) => {
-                  const t = Math.min(1, Math.max(0, (p - i * 0.035) / 0.72));
-                  if (t <= 0 || t >= 1) return null;
-                  const offset = (i - (planes - 1) / 2) * 3.2 * k;
-                  return <Plane
-                    key={`attacker-plane-${i}`}
-                    at={{ x: from.x + dx * t - uy * offset, y: from.y + dy * t + ux * offset }}
-                    angle={angle} k={k} color="#E8EEF5"
-                  />;
-                  });
-                })()
-              : null}
-            {battle.air && (battle.defendingFighters ?? 0) > 0
-              ? (() => {
-                  const defenseBase = homeCenter(world, battle.defenderId) ?? target;
-                  const interceptX = target.x - dx * 0.18;
-                  const interceptY = target.y - dy * 0.18;
-                  const defenseDx = interceptX - defenseBase.x;
-                  const defenseDy = interceptY - defenseBase.y;
-                  const defenseAngle = (Math.atan2(defenseDy, defenseDx) * 180) / Math.PI;
-                  const planes = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(battle.defendingFighters ?? 0))));
-                  return Array.from({ length: planes }, (_, i) => {
-                    const t = Math.min(1, Math.max(0, (p - 0.12 - i * 0.045) / 0.68));
-                    if (t <= 0 || t >= 1) return null;
-                    const offset = (i - (planes - 1) / 2) * 3.5 * k;
-                    return <Plane
-                      key={`defender-interceptor-${i}`}
-                      at={{ x: defenseBase.x + defenseDx * t - (defenseDy / (Math.hypot(defenseDx, defenseDy) || 1)) * offset,
-                        y: defenseBase.y + defenseDy * t + (defenseDx / (Math.hypot(defenseDx, defenseDy) || 1)) * offset }}
-                      angle={defenseAngle} k={k} color={sideColor(world, battle.defenderId, colors)}
-                    />;
-                  });
-                })()
-              : null}
-            {[0, 1, 2, 3, 4].map((i) => {
-              const t = (p * 2 + i * 0.19) % 1;
-              if (p < 0.04) return null;
-              const ox = Math.cos(i * 2.1) * reach;
-              const oy = Math.sin(i * 2.7) * reach;
-              return (
-                <G key={`x${i}`}>
-                  <Circle cx={target.x + ox} cy={target.y + oy} r={(4 + t * 14) * k} fill="#FF6A1A" opacity={0.75 * (1 - t)} />
-                  <Circle cx={target.x + ox} cy={target.y + oy} r={(2 + t * 5) * k} fill="#FFE29A" opacity={1 - t} />
-                </G>
-              );
-            })}
-            {p > 0.5 ? [0, 1, 2].map((i) => (
-              <Circle key={`smoke-${i}`} cx={target.x + (i - 1) * 9 * k}
-                cy={target.y - (p - 0.5) * (20 + i * 7) * k}
-                r={(4 + (p - 0.5) * 12) * k} fill="#62676C"
-                opacity={0.42 * Math.min(1, (p - 0.5) * 8) * (1 - (p - 0.5) * 1.4)} />
-            )) : null}
-            {battle.target === 'front' && [0, 1, 2].map((i) => {
-              const t = Math.min(1, Math.max(0, (p - 0.25 - i * 0.08) / 0.6));
-              if (t <= 0) return null;
-              const spread = (i - 1) * 8 * k;
-              const at = {
-                x: from.x + (end.x - from.x) * t - uy * spread,
-                y: from.y + (end.y - from.y) * t + ux * spread,
-              };
-              return <Unit key={`u${i}`} at={at} ux={ux} uy={uy} k={k} color={color} />;
-            })}
-            {battle.captured ? (
-              <Path
-                d={COUNTRY_BY_ID.get(battle.territoryId)?.path ?? ''}
-                fill={color}
-                fillOpacity={Math.max(0, (p - 0.7) / 0.3) * 0.8}
-              />
-            ) : null}
-          </G>
-        );
+        // القوات والطائرات تنطلق من الدبوس الذي وضعه القائد، لا من العاصمة.
+        const launch = battle.pin ?? (battle.fromId ? CENTERS.get(battle.fromId) : homeCenter(world, battle.attackerId));
+        const base = battle.pin ?? (battle.fromId ? capitalPoint(battle.fromId) : capitalPoint(world.nations[battle.attackerId]?.homeId ?? '')) ?? launch;
+        const color = sideColor(world, battle.attackerId, colors);
+        const defenderColor = sideColor(world, battle.defenderId, colors);
+        if (!launch || !base) return null;
+        return battle.target === 'front'
+          ? <FrontBattle key={key} clipId={`bat-${key}`} battle={battle} p={p} k={k} launch={launch} base={base} color={color} defenderColor={defenderColor} />
+          : <StrikeBattle key={key} world={world} battle={battle} p={p} k={k} base={base} defenderColor={defenderColor} />;
       })}
     </G>
   );
 });
+
+/**
+ * A ground offensive: the attacker's line advances from the border it crossed to the current
+ * front, facing the defender's line; artillery and impacts fall along the front, not at random.
+ */
+function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor }: {
+  clipId: string; battle: BattleLog; p: number; k: number; launch: Point; base: Point; color: string; defenderColor: string;
+}) {
+  const depth = battle.captured ? 1 : Math.max(0.08, 1 - battle.controlLeft / 100);
+  const entry = advanceGeometry(battle.territoryId, launch, 0.04);
+  const line = advanceGeometry(battle.territoryId, launch, depth);
+  if (!entry || !line) return null;
+  const { ux, uy, vx, vy } = line;
+  const width = Math.min(line.half * 0.9, 34 * k);
+  const ground = battle.armor || !battle.air;
+  // يتقدم الخط من الحدود إلى الجبهة ثم يثبت عليها.
+  const advance = Math.min(1, Math.max(0, (p - 0.08) / 0.5));
+  const progress = battle.progress;
+  // تقدم: من الحدود إلى الجبهة. جمود: الخط ثابت على الجبهة. صدّ: يتراجع الخط للخلف.
+  const ease = progress === undefined || progress > 0.05
+    ? 1 - (1 - advance) ** 2
+    : progress < -0.05
+      ? 1 - 0.45 * (1 - (1 - advance) ** 2)
+      : 1;
+  const lineAt = {
+    x: entry.front.x + (line.front.x - entry.front.x) * ease,
+    y: entry.front.y + (line.front.y - entry.front.y) * ease,
+  };
+  const along = (point: Point, lateral: number, forward: number): Point => ({
+    x: point.x + vx * lateral + ux * forward,
+    y: point.y + vy * lateral + uy * forward,
+  });
+  const slots = [-1, -0.5, 0, 0.5, 1];
+  const firing = p > 0.3 && p < 0.92;
+  const passes = flightSize(battle.attackingAircraft, 3);
+  const casHit = flightPath(base, along(line.front, 0, 14 * k), k).arrive * 0.7;
+  return (
+    <G>
+      <Defs>
+        <ClipPath id={clipId}>
+          <Path d={COUNTRY_BY_ID.get(battle.territoryId)?.path ?? ''} />
+        </ClipPath>
+      </Defs>
+      <G clipPath={`url(#${clipId})`}>
+      {ground ? (
+        <>
+          {/* خط المدافع قبالة الجبهة */}
+          {[-0.75, 0, 0.75].map((s, i) => (
+            <Unit key={`d${i}`} at={along(line.front, s * width, 11 * k)} ux={-ux} uy={-uy} k={k * 0.9} color={defenderColor} />
+          ))}
+          {/* النسق الأول للمهاجم، ثم نسق ثانٍ خلفه */}
+          {slots.map((s, i) => (
+            <Unit key={`a${i}`} at={along(lineAt, s * width, -6 * k)} ux={ux} uy={uy} k={k * 0.9} color={color} />
+          ))}
+          {[-0.5, 0.5].map((s, i) => (
+            <Unit key={`r${i}`} at={along(lineAt, s * width, -20 * k)} ux={ux} uy={uy} k={k * 0.75} color={color} />
+          ))}
+        </>
+      ) : null}
+      {firing
+        ? [0, 1, 2].map((i) => {
+            // قذائف مدفعية متتابعة من خلف الخط على مواقع المدافع.
+            const t = ((p - 0.3) * 3.2 + i / 3) % 1;
+            const s = slots[(i * 2 + Math.floor((p - 0.3) * 3.2)) % slots.length];
+            const from = along(lineAt, s * width * 0.8, -24 * k);
+            const to = along(line.front, s * width * 0.9, 12 * k);
+            const x = from.x + (to.x - from.x) * t;
+            const y = from.y + (to.y - from.y) * t - Math.sin(Math.PI * t) * 10 * k;
+            return (
+              <G key={`shell${i}`}>
+                {t < 0.85 ? <Circle cx={x} cy={y} r={1.3 * k} fill="#FFE29A" /> : null}
+                {t >= 0.85 ? (
+                  <Circle cx={to.x} cy={to.y} r={(3 + (t - 0.85) * 40) * k} fill="#FF6A1A" opacity={0.85 * (1 - (t - 0.85) / 0.15)} />
+                ) : null}
+              </G>
+            );
+          })
+        : null}
+      {p > 0.35 ? (
+        <Line
+          x1={along(line.front, -width * 1.2, 4 * k).x} y1={along(line.front, -width * 1.2, 4 * k).y}
+          x2={along(line.front, width * 1.2, 4 * k).x} y2={along(line.front, width * 1.2, 4 * k).y}
+          stroke="#62676C" strokeWidth={6 * k} strokeLinecap="round" opacity={0.35 * Math.min(1, (p - 0.35) * 5)}
+        />
+      ) : null}
+      {passes && p > casHit && p < casHit + 0.16
+        ? [-0.4, 0.4].map((s, i) => {
+            const t = (p - casHit) / 0.16;
+            const at = along(line.front, s * width, 14 * k);
+            return <Circle key={`bomb${i}`} cx={at.x} cy={at.y} r={(4 + t * 10) * k} fill="#FF8A2A" opacity={0.8 * (1 - t)} />;
+          })
+        : null}
+      </G>
+      {passes
+        ? (() => {
+            // إسناد جوي قريب: تشكيل صغير يمر فوق الجبهة في خط مستقيم ويكمل طريقه.
+            const path = flightPath(base, along(line.front, 0, 14 * k), k);
+            const t = p / 0.7;
+            return Array.from({ length: passes }, (_, i) => {
+              const pose = flightPose(path, t, formationSlot(i, k));
+              return pose ? <Plane key={`cas${i}`} at={pose.at} angle={path.angle} k={k} color="#E8EEF5" opacity={pose.opacity} /> : null;
+            });
+          })()
+        : null}
+      {battle.captured ? (
+        <Path d={COUNTRY_BY_ID.get(battle.territoryId)?.path ?? ''} fill={color} fillOpacity={Math.max(0, (p - 0.7) / 0.3) * 0.8} />
+      ) : null}
+    </G>
+  );
+}
+
+/** An air or missile strike on a city, airport, port, oil field or mine. */
+function StrikeBattle({ world, battle, p, k, base, defenderColor }: {
+  world: World; battle: BattleLog; p: number; k: number; base: Point; defenderColor: string;
+}) {
+  const target = targetPoint(battle.territoryId, battle.target) ?? CENTERS.get(battle.territoryId);
+  if (!target) return null;
+  const dx = target.x - base.x;
+  const dy = target.y - base.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length;
+  const uy = dy / length;
+  const boom = battle.target === 'capital' ? 1.4 : 1;
+  const raiders = battle.air ? flightSize(battle.attackingAircraft, 3) : 0;
+  const interceptors = battle.air ? flightSize(battle.defendingFighters, 2) : 0;
+  const flakGuns = battle.air ? Math.min(3, Math.ceil(Math.sqrt((battle.defendingAirDefense ?? 0) / 2))) : 0;
+  const raid = flightPath(base, target, k);
+  // نقطة الاعتراض على مسار الطائرات المهاجمة قبيل الهدف.
+  const ix = target.x - raid.ux * 18 * k;
+  const iy = target.y - raid.uy * 18 * k;
+  // بلا طائرات (صواريخ فقط) تقع الضربة في منتصف المشهد.
+  const hit = raiders ? raid.arrive * RAID_SPAN : 0.48;
+  return (
+    <G>
+      {Array.from({ length: raiders }, (_, i) => {
+        // تشكيل V يتجه إلى الهدف في خط مستقيم، يطلق ذخائره فوقه ثم يكمل ويخرج.
+        const pose = flightPose(raid, p / RAID_SPAN, formationSlot(i, k));
+        return pose ? <Plane key={`raid${i}`} at={pose.at} angle={raid.angle} k={k} color="#E8EEF5" opacity={pose.opacity} /> : null;
+      })}
+      {interceptors
+        ? (() => {
+            const home = capitalPoint(world.nations[battle.defenderId]?.homeId ?? '') ?? target;
+            const ddx = ix - home.x;
+            const ddy = iy - home.y;
+            const dLen = Math.hypot(ddx, ddy) || 1;
+            const dAngle = (Math.atan2(ddy, ddx) * 180) / Math.PI;
+            const t = Math.min(1, Math.max(0, (p - 0.12) / 0.3));
+            if (t <= 0 || p > 0.7) return null;
+            return Array.from({ length: interceptors }, (_, i) => {
+              const slot = formationSlot(i, k);
+              return <Plane key={`int${i}`}
+                at={{ x: home.x + ddx * t - (ddx / dLen) * slot.back - (ddy / dLen) * slot.side,
+                  y: home.y + ddy * t - (ddy / dLen) * slot.back + (ddx / dLen) * slot.side }}
+                angle={dAngle} k={k} color={defenderColor} />;
+            });
+          })()
+        : null}
+      {interceptors && raiders && p > 0.38 && p < 0.5 ? (
+        <Circle cx={ix} cy={iy} r={(3 + (p - 0.38) * 40) * k} fill="#FFF6D8" opacity={0.6 * (1 - (p - 0.38) / 0.12)} />
+      ) : null}
+      {Array.from({ length: flakGuns }, (_, i) => {
+        const phase = 0.25 + i * 0.07;
+        const t = (p - phase) / 0.1;
+        if (t <= 0 || t >= 1) return null;
+        const s = 0.7 + i * 0.08;
+        const fx = base.x + dx * s + (i - 1) * 9 * k * -uy;
+        const fy = base.y + dy * s + (i - 1) * 9 * k * ux;
+        return <Circle key={`flak${i}`} cx={fx} cy={fy} r={(2 + t * 4) * k} fill="#3A3F44" opacity={0.7 * (1 - t)} />;
+      })}
+      {p > hit - 0.08 && p < hit + 0.02 ? (
+        <Line x1={target.x - ux * 10 * k} y1={target.y - uy * 10 * k} x2={target.x} y2={target.y}
+          stroke="#FFB84D" strokeWidth={1.4 * k} opacity={0.9} />
+      ) : null}
+      {p > hit && p < hit + 0.18 ? (
+        <Circle cx={target.x} cy={target.y} r={(6 + (p - hit) * 120) * boom * k} fill="#FF6A1A" opacity={0.8 * (1 - (p - hit) / 0.18)} />
+      ) : null}
+      {p > hit && p < hit + 0.45 ? (
+        <Circle cx={target.x} cy={target.y} r={(8 + (p - hit) * 70) * boom * k} stroke="#FFD166"
+          strokeWidth={2 * k} fill="none" opacity={0.6 * Math.max(0, 1 - (p - hit) / 0.45)} />
+      ) : null}
+      {p > hit + 0.05 ? (
+        <>
+          <Circle cx={target.x} cy={target.y} r={4 * boom * k} fill="#FF6A1A" opacity={0.55} />
+          <Circle cx={target.x + 3 * k} cy={target.y - (p - hit) * 30 * k} r={(4 + (p - hit) * 12) * k}
+            fill="#62676C" opacity={0.4 * (1 - (p - hit) / (1 - hit))} />
+        </>
+      ) : null}
+    </G>
+  );
+}
+
+/**
+ * Quiet markers on each active front, no arrows: condition pictograms (winter, city fighting…),
+ * a pause sign while the line is held or under truce, and a dotted noose round cut-off ground.
+ */
+const FrontMarkers = memo(function FrontMarkers({ world, px }: { world: World; px: number }) {
+  const k = px;
+  const fronts = useMemo(() => (world.operations ?? [])
+    .filter((op) => op.status === 'active')
+    .flatMap((op) => {
+      const territory = world.territories[op.territoryId];
+      const from = territory?.frontPin ?? op.visual.pin ?? (op.visual.fromId ? CENTERS.get(op.visual.fromId) : homeCenter(world, op.attackerId));
+      if (!territory || !from) return [];
+      const holds = territory.contestedBy === op.attackerId;
+      const line = advanceGeometry(op.territoryId, from, holds ? Math.max(0.06, 1 - territory.control / 100) : 0.05);
+      if (!line) return [];
+      const frozen = !!op.halted || truceWeeks(world, op.attackerId, op.defenderId) > 0;
+      return [{ op, tip: line.front, center: line.center, radius: line.half * 0.6, frozen }];
+    }), [world]);
+  return (
+    <G>
+      {fronts.map((f) => (
+        <G key={f.op.id}>
+          {f.frozen ? (
+            <G transform={`translate(${f.tip.x} ${f.tip.y}) scale(${k * 1.1})`}>
+              <Circle r={7} fill="#5D6D7E" stroke="#FFFFFF" strokeWidth={0.9} />
+              <Rect x={-3} y={-3.5} width={2.2} height={7} fill="#FFFFFF" />
+              <Rect x={0.8} y={-3.5} width={2.2} height={7} fill="#FFFFFF" />
+            </G>
+          ) : (
+            <ConditionBadges at={{ x: f.tip.x + 12 * k, y: f.tip.y - 12 * k }} conditions={f.op.visual.conditions} k={k} />
+          )}
+          {f.op.visual.encircled ? (
+            <Circle cx={f.center.x} cy={f.center.y} r={Math.max(f.radius, 18 * k)} stroke="#FF4D4D" strokeWidth={2 * k}
+              strokeDasharray={`${1 * k},${3 * k}`} fill="none" />
+          ) : null}
+        </G>
+      ))}
+    </G>
+  );
+});
+
+const BADGE_ORDER: BattleCondition[] = ['collapse', 'urban', 'winter', 'mud', 'supply', 'entrenched', 'fatigue'];
+const BADGE_COLORS: Partial<Record<BattleCondition, string>> = {
+  collapse: '#2E7D32', urban: '#6B5B95', winter: '#2F80ED', mud: '#7A5230', supply: '#C0392B', entrenched: '#5D6D7E', fatigue: '#B9770E',
+};
+
+/** Tiny pictogram for a battlefield condition, drawn in a unit box (−5…5). */
+function ConditionSymbol({ kind }: { kind: BattleCondition }) {
+  const w = { stroke: '#FFFFFF', strokeWidth: 1.2, fill: 'none' as const, strokeLinecap: 'round' as const };
+  if (kind === 'winter') {
+    return <G {...w}><Line x1={0} y1={-4} x2={0} y2={4} /><Line x1={-3.5} y1={-2} x2={3.5} y2={2} /><Line x1={-3.5} y1={2} x2={3.5} y2={-2} /></G>;
+  }
+  if (kind === 'urban') {
+    return <G fill="#FFFFFF"><Rect x={-4} y={-1} width={2.4} height={5} /><Rect x={-1.2} y={-4} width={2.4} height={8} /><Rect x={1.6} y={-2} width={2.4} height={6} /></G>;
+  }
+  if (kind === 'entrenched') {
+    return <G {...w}><Rect x={-4} y={-3} width={8} height={6} /><Line x1={-4} y1={0} x2={4} y2={0} /><Line x1={0} y1={-3} x2={0} y2={0} /><Line x1={-2} y1={0} x2={-2} y2={3} /><Line x1={2} y1={0} x2={2} y2={3} /></G>;
+  }
+  if (kind === 'collapse') {
+    return <G><Line x1={-3} y1={-4} x2={-3} y2={4.5} stroke="#FFFFFF" strokeWidth={1.2} /><Path d="M-3,-4 L4,-2.5 L-3,-0.5 Z" fill="#FFFFFF" /></G>;
+  }
+  if (kind === 'fatigue') {
+    return <G><Rect x={-4} y={-2.2} width={7} height={4.4} stroke="#FFFFFF" strokeWidth={1} fill="none" /><Rect x={3} y={-1} width={1.2} height={2} fill="#FFFFFF" /><Rect x={-3.2} y={-1.4} width={1.8} height={2.8} fill="#FFFFFF" /></G>;
+  }
+  if (kind === 'mud') {
+    return <G {...w}><Path d="M-4,-1 Q-2,-3 0,-1 T4,-1" /><Path d="M-4,2.5 Q-2,0.5 0,2.5 T4,2.5" /></G>;
+  }
+  if (kind === 'supply') {
+    return <G {...w}><Line x1={-4} y1={0} x2={-1.2} y2={0} /><Line x1={1.2} y1={0} x2={4} y2={0} /><Line x1={-1.5} y1={-2.5} x2={1.5} y2={2.5} /></G>;
+  }
+  return null;
+}
+
+function ConditionBadges({ at, conditions, k }: { at: Point; conditions: BattleCondition[] | undefined; k: number }) {
+  const shown = BADGE_ORDER.filter((c) => conditions?.includes(c)).slice(0, 2);
+  return (
+    <>
+      {shown.map((kind, i) => (
+        <G key={kind} transform={`translate(${at.x + i * 16 * k} ${at.y}) scale(${k * 1.1})`}>
+          <Circle r={7} fill={BADGE_COLORS[kind]} stroke="#FFFFFF" strokeWidth={0.9} />
+          <ConditionSymbol kind={kind} />
+        </G>
+      ))}
+    </>
+  );
+}
+
+/** The rally pin of the attack being prepared, its route to the target, and (while picking) the land it may go on. */
+function PinPreview({ preview, px, color }: { preview: { point: Point; targetId: string; validIds: string[] }; px: number; color: string }) {
+  const k = px;
+  const target = CENTERS.get(preview.targetId);
+  const { x, y } = preview.point;
+  return (
+    <G>
+      {preview.validIds.map((id) => (
+        <Path key={id} d={COUNTRY_BY_ID.get(id)?.path ?? ''} fill={color} fillOpacity={0.18} stroke="#FFD166"
+          strokeWidth={2.2} strokeDasharray="5,4" vectorEffect="non-scaling-stroke" />
+      ))}
+      {target ? (
+        <Line x1={x} y1={y} x2={target.x} y2={target.y} stroke="#FFD166" strokeWidth={2 * k} strokeDasharray={`${5 * k},${4 * k}`} opacity={0.85} />
+      ) : null}
+      {target ? <Circle cx={target.x} cy={target.y} r={6 * k} stroke="#FF4D4D" strokeWidth={2 * k} fill="none" /> : null}
+      <G transform={`translate(${x} ${y}) scale(${k})`}>
+        <Circle r={3} fill="#000000" opacity={0.35} />
+        <Path d="M0,0 C-2,-6 -8,-9 -8,-15 A8,8 0 1 1 8,-15 C8,-9 2,-6 0,0 Z" fill="#FFD166" stroke="#3A2A00" strokeWidth={1.2} />
+        <Circle cy={-15} r={3.2} fill="#3A2A00" />
+      </G>
+    </G>
+  );
+}

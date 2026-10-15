@@ -1,9 +1,10 @@
+import { pair } from '../i18n';
 import type { Alliance } from '../types';
 
 export const ALLIANCES_2020: Alliance[] = [
   {
     id: 'nato',
-    name: 'حلف الناتو',
+    name: pair('حلف الناتو', 'NATO'),
     kind: 'bloc',
     members: [
       '840', '124', '826', '250', '276', '380', '724', '620', '528', '056',
@@ -13,22 +14,22 @@ export const ALLIANCES_2020: Alliance[] = [
   },
   {
     id: 'csto',
-    name: 'منظمة معاهدة الأمن الجماعي',
+    name: pair('منظمة معاهدة الأمن الجماعي', 'CSTO'),
     kind: 'bloc',
     members: ['643', '112', '051', '398', '417', '762'],
   },
   {
     id: 'gcc',
-    name: 'مجلس التعاون الخليجي',
+    name: pair('مجلس التعاون الخليجي', 'Gulf Cooperation Council'),
     kind: 'bloc',
     members: ['682', '784', '414', '634', '048', '512'],
   },
-  { id: 'us-jp', name: 'معاهدة الأمن الأمريكية اليابانية', kind: 'pact', members: ['840', '392'] },
-  { id: 'us-kr', name: 'معاهدة الدفاع الأمريكية الكورية', kind: 'pact', members: ['840', '410'] },
-  { id: 'anzus', name: 'معاهدة أنزوس', kind: 'pact', members: ['840', '036'] },
-  { id: 'us-ph', name: 'معاهدة الدفاع الأمريكية الفلبينية', kind: 'pact', members: ['840', '608'] },
-  { id: 'cn-kp', name: 'معاهدة الصداقة الصينية الكورية', kind: 'pact', members: ['156', '408'] },
-  { id: 'ir-sy', name: 'اتفاق الدفاع الإيراني السوري', kind: 'pact', members: ['364', '760'] },
+  { id: 'us-jp', name: pair('معاهدة الأمن الأمريكية اليابانية', 'US–Japan Security Treaty'), kind: 'pact', members: ['840', '392'] },
+  { id: 'us-kr', name: pair('معاهدة الدفاع الأمريكية الكورية', 'US–Korea Defense Treaty'), kind: 'pact', members: ['840', '410'] },
+  { id: 'anzus', name: pair('معاهدة أنزوس', 'ANZUS Treaty'), kind: 'pact', members: ['840', '036'] },
+  { id: 'us-ph', name: pair('معاهدة الدفاع الأمريكية الفلبينية', 'US–Philippines Defense Treaty'), kind: 'pact', members: ['840', '608'] },
+  { id: 'cn-kp', name: pair('معاهدة الصداقة الصينية الكورية', 'Sino–North Korean Friendship Treaty'), kind: 'pact', members: ['156', '408'] },
+  { id: 'ir-sy', name: pair('اتفاق الدفاع الإيراني السوري', 'Iran–Syria Defence Pact'), kind: 'pact', members: ['364', '760'] },
 ];
 
 /** Non-default 2020 bilateral relations on a −100…100 scale. */

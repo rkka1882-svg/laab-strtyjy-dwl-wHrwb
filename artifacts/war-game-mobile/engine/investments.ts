@@ -1,3 +1,4 @@
+import { labels, tr } from './i18n';
 import { CHOKEPOINTS, HUBS, LANDLOCKED } from './data/assets';
 import { miningBase } from './data/resources';
 import { chance, between, pick } from './rng';
@@ -6,6 +7,7 @@ import {
   enemiesOf,
   invalidateAggregates,
   logEvent,
+  placeName,
   territoriesOf,
 } from './world';
 import type { ActionResult, Territory, World } from './types';
@@ -22,12 +24,12 @@ const COST_GROWTH: Record<InvestmentKind, number> = { airport: 1.7, port: 1.7, e
 /** Producers whose wars move the oil market. */
 const MAJOR_PRODUCERS = ['682', '643', '840', '368', '364', '784', '414', '124'];
 
-export const INVESTMENT_LABELS: Record<InvestmentKind, string> = {
-  airport: 'المطارات',
-  port: 'الموانئ والممرات المائية',
-  extraction: 'استخراج النفط',
-  mining: 'المناجم (ذهب ومعادن)',
-};
+export const INVESTMENT_LABELS: Record<InvestmentKind, string> = labels({
+  airport: ['المطارات', 'Airports'],
+  port: ['الموانئ والممرات المائية', 'Ports & waterways'],
+  extraction: ['استخراج النفط', 'Oil extraction'],
+  mining: ['المناجم (ذهب ومعادن)', 'Mines (gold & minerals)'],
+});
 
 export function investmentCost(territory: Territory, kind: InvestmentKind): number {
   const level = territory[kind];
@@ -36,10 +38,10 @@ export function investmentCost(territory: Territory, kind: InvestmentKind): numb
 }
 
 export function investmentBlocker(territory: Territory, kind: InvestmentKind): string | null {
-  if (territory[kind] >= MAX_LEVEL) return 'بلغ أعلى مستوى.';
-  if (kind === 'port' && LANDLOCKED.has(territory.id)) return 'دولة حبيسة بلا سواحل.';
-  if (kind === 'extraction' && territory.reserves <= 0) return 'لا احتياطيات نفطية هنا.';
-  if (kind === 'mining' && miningBase(territory.id) <= 0) return 'لا مناجم ذهب أو معادن هنا.';
+  if (territory[kind] >= MAX_LEVEL) return tr('بلغ أعلى مستوى.', 'Maximum level reached.');
+  if (kind === 'port' && LANDLOCKED.has(territory.id)) return tr('دولة حبيسة بلا سواحل.', 'Landlocked: no coastline.');
+  if (kind === 'extraction' && territory.reserves <= 0) return tr('لا احتياطيات نفطية هنا.', 'No oil reserves here.');
+  if (kind === 'mining' && miningBase(territory.id) <= 0) return tr('لا مناجم ذهب أو معادن هنا.', 'No gold or mineral mines here.');
   return null;
 }
 
@@ -78,9 +80,9 @@ function applyInvestment(world: World, nationId: string, territory: Territory, k
   const nation = world.nations[nationId];
   const blocker = investmentBlocker(territory, kind);
   if (blocker) return blocker;
-  if (territory.ownerId !== nationId) return 'الإقليم ليس تحت سيطرتك.';
+  if (territory.ownerId !== nationId) return tr('الإقليم ليس تحت سيطرتك.', 'This territory is not under your control.');
   const cost = investmentCost(territory, kind);
-  if (nation.treasury < cost) return 'الخزينة لا تكفي لهذا الاستثمار.';
+  if (nation.treasury < cost) return tr('الخزينة لا تكفي لهذا الاستثمار.', 'Not enough treasury for this investment.');
   nation.treasury -= cost;
   territory[kind] += 1;
   territory.gdp += cost * 0.5;
@@ -93,9 +95,12 @@ export function invest(world: World, nationId: string, territoryId: string, kind
   const territory = next.territories[territoryId];
   const error = applyInvestment(next, nationId, territory, kind);
   if (error) return { world, ok: false, message: error };
-  const message = `${INVESTMENT_LABELS[kind]} في ${territory.name} ارتفعت إلى المستوى ${territory[kind]}.`;
+  const message = () => tr(
+    `${INVESTMENT_LABELS[kind]} في ${placeName(next, territory.id)} ارتفعت إلى المستوى ${territory[kind]}.`,
+    `${INVESTMENT_LABELS[kind]} in ${placeName(next, territory.id)} raised to level ${territory[kind]}.`,
+  );
   logEvent(next, 'economy', message, [nationId]);
-  return { world: next, ok: true, message };
+  return { world: next, ok: true, message: message() };
 }
 
 function updateOilPrice(world: World): void {
@@ -117,7 +122,7 @@ export function assetsTick(world: World): void {
       const before = territory.reserves;
       territory.reserves = Math.max(0, territory.reserves - (oilOutput(territory) * 7) / 1000);
       if (before > 0 && territory.reserves === 0) {
-        logEvent(world, 'economy', `نضبت احتياطيات النفط في ${territory.name}.`, [owner.id]);
+        logEvent(world, 'economy', () => tr(`نضبت احتياطيات النفط في ${placeName(world, territory.id)}.`, `Oil reserves in ${placeName(world, territory.id)} have run dry.`), [owner.id]);
       }
     }
   }

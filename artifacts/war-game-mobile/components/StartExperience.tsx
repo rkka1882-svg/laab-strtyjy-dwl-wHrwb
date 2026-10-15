@@ -28,7 +28,8 @@ import type {
   QueueInputMode,
   QueueStatus,
 } from '@workspace/api-client-react';
-import { countryPrice } from '@/engine';
+import { countryPrice, isArabic, say, tr, type Lang } from '@/engine';
+import { useLanguage } from '@/hooks/useLanguage';
 import type { Wallet } from '@/hooks/useWallet';
 import { WorldMap } from '@/components/WorldMap';
 import { WarGlobe } from '@/components/WarGlobe';
@@ -41,6 +42,11 @@ import {
 } from '@/constants/game';
 
 const PLAYER_KEY = 'war-game-online-player-v1';
+/** Each language is named in itself, so either reader finds theirs. */
+const LANGS: { key: Lang; label: string }[] = [
+  { key: 'en', label: 'English' },
+  { key: 'ar', label: 'العربية' },
+];
 type Difficulty = 'easy' | 'normal' | 'hard';
 type Page = 'home' | 'modes' | 'ai' | 'queue' | 'match';
 
@@ -59,11 +65,11 @@ function createPlayerId(): string {
 function apiMessage(error: unknown): string {
   if (error instanceof Error) {
     if (/404|network|fetch/i.test(error.message)) {
-      return 'تعذر الاتصال بخادم المباراة. حاول مرة أخرى.';
+      return tr('تعذر الاتصال بخادم المباراة. حاول مرة أخرى.', 'Could not reach the match server. Try again.');
     }
-    if (/409/.test(error.message)) return 'اختار لاعب آخر هذه الدولة قبلك.';
+    if (/409/.test(error.message)) return tr('اختار لاعب آخر هذه الدولة قبلك.', 'Another player picked this nation first.');
   }
-  return 'تعذر إكمال العملية الآن.';
+  return tr('تعذر إكمال العملية الآن.', 'Could not complete that right now.');
 }
 
 export function StartExperience({
@@ -74,6 +80,7 @@ export function StartExperience({
   wallet,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { lang, setLang } = useLanguage();
   const { width, height } = useWindowDimensions();
   const safeTop = Platform.OS === 'web' ? Math.max(54, insets.top) : insets.top;
   const safeBottom = Platform.OS === 'web' ? 28 : insets.bottom;
@@ -160,7 +167,7 @@ export function StartExperience({
   async function enterQueue(selectedMode: QueueInputMode) {
     const cleanName = displayName.trim();
     if (cleanName.length < 2) {
-      setError('اكتب اسماً من حرفين على الأقل قبل البحث.');
+      setError(tr('اكتب اسماً من حرفين على الأقل قبل البحث.', 'Enter a name of at least two letters before searching.'));
       return;
     }
     setBusy(true);
@@ -242,21 +249,21 @@ export function StartExperience({
               <Ionicons name="radio-outline" size={34} color="#FFFFFF" />
             </View>
           </View>
-          <Text style={styles.queueTitle}>جارٍ البحث عن القادة</Text>
+          <Text style={styles.queueTitle}>{tr('جارٍ البحث عن القادة', 'Searching for commanders')}</Text>
           <Text style={styles.queueSub}>
             {mode === 'random-alliance'
-              ? 'نكوّن فريقين عشوائيين، لاعبان في كل تحالف'
-              : 'نبحث عن خصم حقيقي لمباراة فردية'}
+              ? tr('نكوّن فريقين عشوائيين، لاعبان في كل تحالف', 'Building two random teams, two players per alliance')
+              : tr('نبحث عن خصم حقيقي لمباراة فردية', 'Looking for a real opponent for a 1v1')}
           </Text>
           <View style={styles.queueCount}>
             <Text style={styles.queueCountValue}>
               {current?.playersWaiting ?? 1} / {current?.requiredPlayers ?? (mode === 'random-alliance' ? 4 : 2)}
             </Text>
-            <Text style={styles.queueCountLabel}>لاعبون جاهزون</Text>
+            <Text style={styles.queueCountLabel}>{tr('لاعبون جاهزون', 'Players ready')}</Text>
           </View>
           <View style={styles.searchLine}>
             <ActivityIndicator color="#FFFFFF" />
-            <Text style={styles.searchText}>البحث مستمر تلقائياً...</Text>
+            <Text style={styles.searchText}>{tr('البحث مستمر تلقائياً...', 'Still searching...')}</Text>
           </View>
           {!!error && <Text style={styles.error}>{error}</Text>}
           <Pressable
@@ -267,7 +274,7 @@ export function StartExperience({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.outlineButtonText}>إلغاء البحث</Text>
+            <Text style={styles.outlineButtonText}>{tr('إلغاء البحث', 'Cancel search')}</Text>
           </Pressable>
         </View>
       </LinearGradient>
@@ -297,7 +304,7 @@ export function StartExperience({
         <View style={styles.topBar}>
           <View style={styles.onlineBadge}>
             <View style={styles.onlineDot} />
-            <Text style={styles.onlineText}>الخوادم متصلة</Text>
+            <Text style={styles.onlineText}>{tr('الخوادم متصلة', 'Servers online')}</Text>
           </View>
           <Pressable
             onPress={() => {
@@ -306,14 +313,34 @@ export function StartExperience({
             }}
             style={styles.backButton}
           >
-            <Ionicons name="arrow-forward" size={19} color="#E1E2E4" />
+            <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={19} color="#E1E2E4" />
           </Pressable>
         </View>
         )}
 
         {page === 'home' && (
           <View style={styles.brandHome}>
-            <Text style={styles.brandName}>Apex</Text>
+            <View>
+              {/* Language choice, first thing on the first screen. English is the default. */}
+              <View style={styles.langBar} accessibilityRole="radiogroup">
+                {LANGS.map((option) => (
+                  <Pressable
+                    key={option.key}
+                    onPress={() => {
+                      if (option.key !== lang) setLang(option.key);
+                      void Haptics.selectionAsync();
+                    }}
+                    style={[styles.langOption, lang === option.key && styles.langOptionActive]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: lang === option.key }}
+                  >
+                    <Ionicons name="language" size={14} color={lang === option.key ? '#111111' : '#ADAEB4'} />
+                    <Text style={[styles.langText, lang === option.key && styles.langTextActive]}>{option.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.brandName}>Apex</Text>
+            </View>
             <Pressable
               onPress={() => {
                 setPage('modes');
@@ -325,25 +352,25 @@ export function StartExperience({
               ]}
             >
               <Ionicons name="play" size={19} color="#111111" />
-              <Text style={styles.playButtonText}>ابدأ اللعب</Text>
+              <Text style={styles.playButtonText}>{tr('ابدأ اللعب', 'Play')}</Text>
             </Pressable>
           </View>
         )}
 
         {page === 'modes' && (
           <View style={styles.section}>
-            <Text style={styles.sectionKicker}>اختر ساحة الصراع</Text>
-            <Text style={styles.sectionTitle}>كيف تريد أن تقود الحرب؟</Text>
+            <Text style={styles.sectionKicker}>{tr('اختر ساحة الصراع', 'Choose your battlefield')}</Text>
+            <Text style={styles.sectionTitle}>{tr('كيف تريد أن تقود الحرب؟', 'How do you want to lead the war?')}</Text>
             <Text style={styles.sectionDescription}>
-              كل طور يملك قواعد مطابقة مختلفة، لكن الحدود والتضاريس تؤثر في جميع المعارك.
+              {tr('كل طور يملك قواعد مطابقة مختلفة، لكن الحدود والتضاريس تؤثر في جميع المعارك.', 'Each mode has its own matchmaking, but borders and terrain shape every battle.')}
             </Text>
             <ModeCard
               icon="people"
-              label="تحالف عشوائي"
-              title="فريقان · 2 ضد 2"
-              description="تدخل مع حليف عشوائي ضد تحالف من لاعبين حقيقيين."
+              label={tr('تحالف عشوائي', 'Random alliance')}
+              title={tr('فريقان · 2 ضد 2', 'Teams · 2 v 2')}
+              description={tr('تدخل مع حليف عشوائي ضد تحالف من لاعبين حقيقيين.', 'Team up with a random ally against an alliance of real players.')}
               accent="#5ECF9A"
-              badge="أونلاين"
+              badge={tr('أونلاين', 'Online')}
               onPress={() => {
                 setMode('random-alliance');
                 setError('');
@@ -356,18 +383,18 @@ export function StartExperience({
                     error={error}
                     busy={busy}
                     onStart={() => void enterQueue('random-alliance')}
-                    button="ابحث عن فريق"
+                    button={tr('ابحث عن فريق', 'Find a team')}
                   />
                 ) : undefined
               }
             />
             <ModeCard
               icon="person"
-              label="مواجهة مباشرة"
-              title="فردي · 1 ضد 1"
-              description="لا حلفاء. أنت وخصم حقيقي على خريطة واحدة."
+              label={tr('مواجهة مباشرة', 'Head to head')}
+              title={tr('فردي · 1 ضد 1', 'Solo · 1 v 1')}
+              description={tr('لا حلفاء. أنت وخصم حقيقي على خريطة واحدة.', 'No allies. You and a real opponent on one map.')}
               accent="#FFFFFF"
-              badge="أونلاين"
+              badge={tr('أونلاين', 'Online')}
               onPress={() => {
                 setMode('solo-pvp');
                 setError('');
@@ -380,7 +407,7 @@ export function StartExperience({
                     error={error}
                     busy={busy}
                     onStart={() => void enterQueue('solo-pvp')}
-                    button="ابحث عن خصم"
+                    button={tr('ابحث عن خصم', 'Find an opponent')}
                   />
                 ) : undefined
               }
@@ -388,18 +415,18 @@ export function StartExperience({
             {hasCampaign && (
               <ModeCard
                 icon="return-up-back"
-                label="حملة محفوظة"
-                title="استكمال الحملة"
-                description="العودة إلى آخر دور محفوظ"
+                label={tr('حملة محفوظة', 'Saved campaign')}
+                title={tr('استكمال الحملة', 'Continue campaign')}
+                description={tr('العودة إلى آخر دور محفوظ', 'Return to your last saved turn')}
                 accent="#FFFFFF"
                 onPress={onContinue}
               />
             )}
             <ModeCard
               icon="hardware-chip"
-              label="حملة فردية"
-              title="ضد الكمبيوتر"
-              description="اختبر خططك في حملة محفوظة واختر مستوى ذكاء الخصم."
+              label={tr('حملة فردية', 'Single player')}
+              title={tr('ضد الكمبيوتر', 'Versus computer')}
+              description={tr('اختبر خططك في حملة محفوظة واختر مستوى ذكاء الخصم.', 'Test your plans in a saved campaign and pick the AI difficulty.')}
               accent="#7FA8FF"
               onPress={() => {
                 setPage('ai');
@@ -411,25 +438,25 @@ export function StartExperience({
 
         {page === 'ai' && (
           <View style={styles.section}>
-            <Text style={styles.sectionKicker}>الحملة الفردية</Text>
-            <Text style={styles.sectionTitle}>حدد درجة الصعوبة</Text>
+            <Text style={styles.sectionKicker}>{tr('الحملة الفردية', 'Single player')}</Text>
+            <Text style={styles.sectionTitle}>{tr('حدد درجة الصعوبة', 'Choose difficulty')}</Text>
             <Text style={styles.sectionDescription}>
-              الصعوبة تغيّر عدوانية الخصوم وقوة الهجمات وسرعة توسعهم.
+              {tr('الصعوبة تغيّر عدوانية الخصوم وقوة الهجمات وسرعة توسعهم.', 'Difficulty changes how aggressive rivals are, how hard they hit and how fast they expand.')}
             </Text>
             <View style={styles.difficultyList}>
               <DifficultyCard
                 active={difficulty === 'easy'}
                 icon="leaf-outline"
-                title="سهلة"
-                description="خصم حذر · هجمات أقل · وقت أكبر للتعلم"
+                title={tr('سهلة', 'Easy')}
+                description={tr('خصم حذر · هجمات أقل · وقت أكبر للتعلم', 'Cautious rivals · fewer attacks · more time to learn')}
                 color="#68D5A2"
                 onPress={() => setDifficulty('easy')}
               />
               <DifficultyCard
                 active={difficulty === 'normal'}
                 icon="shield-half-outline"
-                title="متوازنة"
-                description="قرارات محسوبة · ضغط عسكري متوسط"
+                title={tr('متوازنة', 'Balanced')}
+                description={tr('قرارات محسوبة · ضغط عسكري متوسط', 'Measured decisions · moderate military pressure')}
                 color="#FFFFFF"
                 recommended
                 onPress={() => setDifficulty('normal')}
@@ -437,8 +464,8 @@ export function StartExperience({
               <DifficultyCard
                 active={difficulty === 'hard'}
                 icon="flame-outline"
-                title="صعبة"
-                description="خصم عدواني · قوات أكبر · أخطاءك مكلفة"
+                title={tr('صعبة', 'Hard')}
+                description={tr('خصم عدواني · قوات أكبر · أخطاءك مكلفة', 'Aggressive rivals · bigger forces · mistakes cost you')}
                 color="#F17870"
                 onPress={() => setDifficulty('hard')}
               />
@@ -452,7 +479,7 @@ export function StartExperience({
               ]}
             >
               <Ionicons name="map" size={18} color="#111111" />
-              <Text style={styles.goldButtonText}>اختيار الدولة</Text>
+              <Text style={styles.goldButtonText}>{tr('اختيار الدولة', 'Choose nation')}</Text>
             </Pressable>
           </View>
         )}
@@ -548,10 +575,10 @@ function OnlineForm({
         value={name}
         onChangeText={setName}
         maxLength={24}
-        placeholder="اسم القائد"
+        placeholder={tr('اسم القائد', 'Commander name')}
         placeholderTextColor="#6E6F77"
         style={styles.nameInput}
-        textAlign="right"
+        textAlign={isArabic() ? 'right' : 'left'}
         autoCapitalize="none"
       />
       {!!error && <Text style={styles.formError}>{error}</Text>}
@@ -605,7 +632,7 @@ function DifficultyCard({
       </View>
       <View style={styles.difficultyCopy}>
         <View style={styles.difficultyTitleRow}>
-          {recommended && <Text style={styles.recommended}>موصى بها</Text>}
+          {recommended && <Text style={styles.recommended}>{tr('موصى بها', 'Recommended')}</Text>}
           <Text style={styles.difficultyTitle}>{title}</Text>
         </View>
         <Text style={styles.difficultyDescription}>{description}</Text>
@@ -686,7 +713,7 @@ function OnlineMatch({
     kind: 'choose-country' | 'auto-country' | 'attack' | 'pass',
   ) {
     if (kind === 'choose-country' && wallet.points < price) {
-      onError('رصيد النقاط لا يكفي لهذه الدولة.');
+      onError(tr('رصيد النقاط لا يكفي لهذه الدولة.', 'Not enough points for this nation.'));
       return;
     }
     setBusy(true);
@@ -712,7 +739,7 @@ function OnlineMatch({
       );
     } catch (actionError) {
       onError(apiMessage(actionError));
-      Alert.alert('تعذر تنفيذ الأمر', apiMessage(actionError));
+      Alert.alert(tr('تعذر تنفيذ الأمر', 'Order failed'), apiMessage(actionError));
     } finally {
       setBusy(false);
     }
@@ -730,14 +757,14 @@ function OnlineMatch({
           </Pressable>
           <View>
             <Text style={styles.matchEyebrow}>
-              {match.mode === 'random-alliance' ? 'تحالف عشوائي · 2 ضد 2' : 'مواجهة · 1 ضد 1'}
+              {match.mode === 'random-alliance' ? tr('تحالف عشوائي · 2 ضد 2', 'Random alliance · 2 v 2') : tr('مواجهة · 1 ضد 1', 'Head to head · 1 v 1')}
             </Text>
             <Text style={styles.matchTitle}>
               {match.phase === 'choosing'
-                ? 'اختيار الدولة'
+                ? tr('اختيار الدولة', 'Choose nation')
                 : match.phase === 'finished'
-                  ? `الفريق ${Number(match.winnerTeam) + 1} انتصر`
-                  : `الدور ${match.round}`}
+                  ? tr(`الفريق ${Number(match.winnerTeam) + 1} انتصر`, `Team ${Number(match.winnerTeam) + 1} wins`)
+                  : tr(`الدور ${match.round}`, `Round ${match.round}`)}
             </Text>
           </View>
         </View>
@@ -761,7 +788,7 @@ function OnlineMatch({
                 ]}
               />
               <Text style={styles.playerName} numberOfLines={1}>
-                {player.id === playerId ? 'أنت' : player.displayName}
+                {player.id === playerId ? tr('أنت', 'You') : player.displayName}
               </Text>
               {player.submitted && (
                 <Ionicons name="checkmark-circle" size={13} color="#5ECF9A" />
@@ -772,11 +799,11 @@ function OnlineMatch({
 
         <View style={styles.onlineMapCard}>
           <View style={styles.mapTopline}>
-            <Text style={styles.mapAccuracy}>حدود Natural Earth · 1:50M</Text>
+            <Text style={styles.mapAccuracy}>{tr('حدود Natural Earth · 1:50M', 'Natural Earth borders · 1:50M')}</Text>
             <Text style={styles.mapInstruction}>
               {match.phase === 'choosing'
-                ? 'اضغط لاختيار دولتك'
-                : 'اختر دولة على حدودك'}
+                ? tr('اضغط لاختيار دولتك', 'Tap to choose your nation')
+                : tr('اختر دولة على حدودك', 'Pick a country on your border')}
             </Text>
           </View>
           <WorldMap
@@ -800,9 +827,9 @@ function OnlineMatch({
               <Text style={styles.terrainPillText}>{terrain.label}</Text>
             </View>
             <View>
-              <Text style={styles.orderCountry}>{selected?.name ?? 'الدولة'}</Text>
+              <Text style={styles.orderCountry}>{selected ? tr(selected.name, selected.nameEn) : tr('الدولة', 'Nation')}</Text>
               <Text style={styles.orderMeta}>
-                دفاع +{terrain.defense}٪ · حامية {formatUnits(getGarrison(selectedId))}
+                {tr(`دفاع +${terrain.defense}٪ · حامية ${formatUnits(getGarrison(selectedId))}`, `Defence +${terrain.defense}% · garrison ${formatUnits(getGarrison(selectedId))}`)}
               </Text>
             </View>
           </View>
@@ -810,7 +837,7 @@ function OnlineMatch({
           {match.phase === 'choosing' ? (
             <>
               <Text style={styles.priceLine}>
-                {price ? `${price} نقطة` : 'مجانية'} · رصيدك {wallet.points} نقطة
+                {price ? tr(`${price} نقطة`, `${price} pts`) : tr('مجانية', 'Free')} · {tr(`رصيدك ${wallet.points} نقطة`, `you have ${wallet.points} pts`)}
               </Text>
               <Pressable
                 onPress={() => void act('choose-country')}
@@ -824,15 +851,15 @@ function OnlineMatch({
                 {busy ? <ActivityIndicator color="#111111" /> : <Ionicons name="flag" size={18} color="#111111" />}
                 <Text style={styles.goldButtonText}>
                   {me?.countryId === selectedId
-                    ? 'تم اختيار هذه الدولة'
-                    : 'اعتماد الدولة'}
+                    ? tr('تم اختيار هذه الدولة', 'Nation chosen')
+                    : tr('اعتماد الدولة', 'Confirm nation')}
                 </Text>
               </Pressable>
               {!hasChosen && (
                 <View style={styles.randomEntry}>
-                  <Text style={styles.randomTitle}>دخول عشوائي</Text>
+                  <Text style={styles.randomTitle}>{tr('دخول عشوائي', 'Random entry')}</Text>
                   <Text style={styles.randomHint}>
-                    بلا نقاط تحصل على دولة لا يطلبها أحد، وبالنقاط تحصل على أقوى دولة لم يحجزها لاعب آخر ويغطيها مبلغك.
+                    {tr('بلا نقاط تحصل على دولة لا يطلبها أحد، وبالنقاط تحصل على أقوى دولة لم يحجزها لاعب آخر ويغطيها مبلغك.', 'With no points you get a nation nobody wants; with points you get the strongest unclaimed nation they cover.')}
                   </Text>
                   <View style={styles.forceRow}>
                     {[0, 10, 25, 50, 100, 150].filter((n) => n <= wallet.points).map((n) => (
@@ -841,7 +868,7 @@ function OnlineMatch({
                         onPress={() => setBid(n)}
                         style={[styles.forceOption, bid === n && styles.forceOptionActive]}
                       >
-                        <Text style={styles.forceOptionText}>{n ? n : 'مجاناً'}</Text>
+                        <Text style={styles.forceOptionText}>{n ? n : tr('مجاناً', 'Free')}</Text>
                       </Pressable>
                     ))}
                   </View>
@@ -850,7 +877,7 @@ function OnlineMatch({
                     disabled={busy}
                     style={({ pressed }) => [styles.passButton, styles.randomButton, (pressed || busy) && styles.disabled]}
                   >
-                    <Text style={styles.passText}>اختر لي دولة</Text>
+                    <Text style={styles.passText}>{tr('اختر لي دولة', 'Pick for me')}</Text>
                   </Pressable>
                 </View>
               )}
@@ -859,7 +886,7 @@ function OnlineMatch({
             me?.submitted ? (
               <View style={styles.waitingOrder}>
                 <ActivityIndicator color="#FFFFFF" />
-                <Text style={styles.waitingOrderText}>تم إرسال أمرك · ننتظر بقية القادة</Text>
+                <Text style={styles.waitingOrderText}>{tr('تم إرسال أمرك · ننتظر بقية القادة', 'Order sent · waiting for the other commanders')}</Text>
               </View>
             ) : (
               <>
@@ -885,7 +912,7 @@ function OnlineMatch({
                     disabled={busy}
                     style={styles.passButton}
                   >
-                    <Text style={styles.passText}>تمرير الدور</Text>
+                    <Text style={styles.passText}>{tr('تمرير الدور', 'Pass turn')}</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => void act('attack')}
@@ -898,19 +925,19 @@ function OnlineMatch({
                     <Ionicons name="flash" size={16} color="#FFF5F2" />
                     <Text style={styles.attackText}>
                       {owned
-                        ? 'تحت سيطرتك'
+                        ? tr('تحت سيطرتك', 'Under your control')
                         : allied
-                          ? 'أرض حليف'
+                          ? tr('أرض حليف', 'Allied land')
                           : adjacent
-                            ? 'إصدار الهجوم'
-                            : 'ليست على حدودك'}
+                            ? tr('إصدار الهجوم', 'Order attack')
+                            : tr('ليست على حدودك', 'Not on your border')}
                     </Text>
                   </Pressable>
                 </View>
               </>
             )
           ) : (
-            <Text style={styles.finishedText}>انتهت هذه المباراة.</Text>
+            <Text style={styles.finishedText}>{tr('انتهت هذه المباراة.', 'This match is over.')}</Text>
           )}
         </View>
 
@@ -918,8 +945,8 @@ function OnlineMatch({
           <View style={styles.latestEvent}>
             <Ionicons name="radio-outline" size={18} color="#FFFFFF" />
             <View style={{ flex: 1 }}>
-              <Text style={styles.latestLabel}>آخر التطورات</Text>
-              <Text style={styles.latestText}>{match.events[0].text}</Text>
+              <Text style={styles.latestLabel}>{tr('آخر التطورات', 'Latest')}</Text>
+              <Text style={styles.latestText}>{say(match.events[0].text)}</Text>
             </View>
           </View>
         )}
@@ -933,12 +960,12 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, paddingHorizontal: 20 },
   topBar: {
     minHeight: 42,
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   onlineBadge: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
     borderWidth: 1,
@@ -969,6 +996,21 @@ const styles = StyleSheet.create({
     backgroundColor: '#1D1D1F',
   },
   brandHome: { flex: 1, alignItems: 'center', justifyContent: 'space-between' },
+  langBar: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    gap: 4,
+    padding: 4,
+    marginBottom: 18,
+    borderRadius: 14,
+    backgroundColor: 'rgba(29, 29, 31, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  langOption: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
+  langOptionActive: { backgroundColor: '#FFFFFF' },
+  langText: { color: '#ADAEB4', fontSize: 13, fontWeight: '700' },
+  langTextActive: { color: '#111111' },
   brandName: {
     color: '#EEEEEF',
     fontSize: 34,
@@ -985,13 +1027,13 @@ const styles = StyleSheet.create({
     minHeight: 55,
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 9,
     marginBottom: 12,
   },
-  playButtonText: { color: '#111111', fontSize: 15, fontWeight: '800', writingDirection: 'rtl' },
+  playButtonText: { color: '#111111', fontSize: 15, fontWeight: '800' },
   home: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 14 },
   heroVisual: {
     width: 220,
@@ -1052,14 +1094,12 @@ const styles = StyleSheet.create({
     lineHeight: 52,
     fontWeight: '800',
     textAlign: 'center',
-    writingDirection: 'rtl',
   },
   tagline: {
     color: '#9D9EA4',
     fontSize: 13,
     lineHeight: 22,
     textAlign: 'center',
-    writingDirection: 'rtl',
     marginBottom: 24,
   },
   goldButton: {
@@ -1067,7 +1107,7 @@ const styles = StyleSheet.create({
     minHeight: 55,
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 9,
@@ -1075,7 +1115,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 16,
   },
-  goldButtonText: { color: '#111111', fontSize: 15, fontWeight: '800', writingDirection: 'rtl' },
+  goldButtonText: { color: '#111111', fontSize: 15, fontWeight: '800' },
   continueButton: {
     width: '100%',
     minHeight: 61,
@@ -1084,16 +1124,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#35363A',
     backgroundColor: '#19191B',
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
   },
-  continueCopy: { alignItems: 'flex-end' },
-  continueTitle: { color: '#EAEAEC', fontSize: 13, fontWeight: '700', writingDirection: 'rtl' },
-  continueSub: { color: '#777880', fontSize: 9, marginTop: 3, writingDirection: 'rtl' },
+  continueCopy: { alignItems: 'flex-start' },
+  continueTitle: { color: '#EAEAEC', fontSize: 13, fontWeight: '700' },
+  continueSub: { color: '#777880', fontSize: 9, marginTop: 3 },
   featureRow: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     width: '100%',
     justifyContent: 'space-around',
     marginTop: 22,
@@ -1102,35 +1142,35 @@ const styles = StyleSheet.create({
     borderColor: '#26272A',
   },
   feature: { alignItems: 'center', gap: 6 },
-  featureText: { color: '#74757D', fontSize: 9, writingDirection: 'rtl' },
+  featureText: { color: '#74757D', fontSize: 9 },
   section: { paddingTop: 30 },
-  sectionKicker: { color: '#E4E4E7', fontSize: 10, fontWeight: '700', textAlign: 'right', letterSpacing: 1.2 },
-  sectionTitle: { color: '#EDEEEF', fontSize: 28, lineHeight: 39, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' },
-  sectionDescription: { color: '#95969D', fontSize: 12, lineHeight: 20, textAlign: 'right', writingDirection: 'rtl', marginBottom: 20 },
+  sectionKicker: { color: '#E4E4E7', fontSize: 10, fontWeight: '700', textAlign: 'auto', letterSpacing: 1.2 },
+  sectionTitle: { color: '#EDEEEF', fontSize: 28, lineHeight: 39, fontWeight: '800', textAlign: 'auto' },
+  sectionDescription: { color: '#95969D', fontSize: 12, lineHeight: 20, textAlign: 'auto', marginBottom: 20 },
   modeCard: { borderRadius: 19, borderWidth: 1, borderColor: '#2F2F32', backgroundColor: '#18191B', marginBottom: 12, overflow: 'hidden' },
-  modeMain: { minHeight: 116, padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 },
+  modeMain: { minHeight: 116, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   modeIcon: { width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  modeCopy: { flex: 1, alignItems: 'flex-end' },
-  modeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  modeLabel: { fontSize: 9, fontWeight: '800', writingDirection: 'rtl' },
-  badge: { borderWidth: 1, borderRadius: 9, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row', gap: 4, alignItems: 'center' },
+  modeCopy: { flex: 1, alignItems: 'flex-start' },
+  modeLabelRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 7 },
+  modeLabel: { fontSize: 9, fontWeight: '800' },
+  badge: { borderWidth: 1, borderRadius: 9, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row-reverse', gap: 4, alignItems: 'center' },
   badgeDot: { width: 4, height: 4, borderRadius: 3 },
   badgeText: { fontSize: 7, fontWeight: '700' },
-  modeTitle: { color: '#EFF0F1', fontSize: 17, fontWeight: '800', writingDirection: 'rtl', marginTop: 4 },
-  modeDescription: { color: '#888991', fontSize: 10, lineHeight: 16, textAlign: 'right', writingDirection: 'rtl', marginTop: 4 },
+  modeTitle: { color: '#EFF0F1', fontSize: 17, fontWeight: '800', marginTop: 4 },
+  modeDescription: { color: '#888991', fontSize: 10, lineHeight: 16, textAlign: 'auto', marginTop: 4 },
   onlineForm: { borderTopWidth: 1, borderColor: '#333437', padding: 13, gap: 9 },
-  nameInput: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#3B3B3F', backgroundColor: '#0F1011', color: '#EFF0F1', paddingHorizontal: 13, fontSize: 12, writingDirection: 'rtl' },
-  formError: { color: '#F28A83', fontSize: 9, textAlign: 'right', writingDirection: 'rtl' },
-  compactButton: { minHeight: 43, borderRadius: 12, backgroundColor: '#FFFFFF', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  compactButtonText: { color: '#111111', fontSize: 12, fontWeight: '800', writingDirection: 'rtl' },
+  nameInput: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#3B3B3F', backgroundColor: '#0F1011', color: '#EFF0F1', paddingHorizontal: 13, fontSize: 12 },
+  formError: { color: '#F28A83', fontSize: 9, textAlign: 'auto' },
+  compactButton: { minHeight: 43, borderRadius: 12, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  compactButtonText: { color: '#111111', fontSize: 12, fontWeight: '800' },
   difficultyList: { gap: 11 },
-  difficultyCard: { minHeight: 91, borderRadius: 18, borderWidth: 1, borderColor: '#313235', backgroundColor: '#18191B', padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 },
+  difficultyCard: { minHeight: 91, borderRadius: 18, borderWidth: 1, borderColor: '#313235', backgroundColor: '#18191B', padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   radio: { width: 20, height: 20, borderRadius: 11, borderWidth: 1.5, borderColor: '#505157', alignItems: 'center', justifyContent: 'center' },
   radioInner: { width: 10, height: 10, borderRadius: 6 },
-  difficultyCopy: { flex: 1, alignItems: 'flex-end' },
-  difficultyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  difficultyTitle: { color: '#EFF0F1', fontSize: 15, fontWeight: '800', writingDirection: 'rtl' },
-  difficultyDescription: { color: '#85878F', fontSize: 10, lineHeight: 16, textAlign: 'right', writingDirection: 'rtl', marginTop: 5 },
+  difficultyCopy: { flex: 1, alignItems: 'flex-start' },
+  difficultyTitleRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 7 },
+  difficultyTitle: { color: '#EFF0F1', fontSize: 15, fontWeight: '800' },
+  difficultyDescription: { color: '#85878F', fontSize: 10, lineHeight: 16, textAlign: 'auto', marginTop: 5 },
   difficultyIcon: { width: 43, height: 43, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   recommended: { color: '#FFFFFF', fontSize: 8, fontWeight: '700', backgroundColor: '#27282B', borderRadius: 7, paddingHorizontal: 6, paddingVertical: 3 },
   setupButton: { marginTop: 20 },
@@ -1140,55 +1180,55 @@ const styles = StyleSheet.create({
   radarRingSmall: { position: 'absolute', width: 125, height: 125, borderRadius: 65, borderWidth: 1, borderColor: '#3E3F44' },
   radarSweep: { position: 'absolute', width: 100, height: 1, backgroundColor: '#FFFFFF', transform: [{ translateX: 50 }, { rotate: '-28deg' }] },
   radarCore: { width: 72, height: 72, borderRadius: 40, backgroundColor: '#232325', alignItems: 'center', justifyContent: 'center' },
-  queueTitle: { color: '#EDEEEF', fontSize: 26, fontWeight: '800', writingDirection: 'rtl' },
-  queueSub: { color: '#93959C', fontSize: 12, lineHeight: 20, textAlign: 'center', writingDirection: 'rtl', marginTop: 8 },
+  queueTitle: { color: '#EDEEEF', fontSize: 26, fontWeight: '800' },
+  queueSub: { color: '#93959C', fontSize: 12, lineHeight: 20, textAlign: 'center', marginTop: 8 },
   queueCount: { marginTop: 25, alignItems: 'center' },
   queueCountValue: { color: '#FFFFFF', fontSize: 28, fontWeight: '800' },
-  queueCountLabel: { color: '#787981', fontSize: 10, marginTop: 3, writingDirection: 'rtl' },
-  searchLine: { flexDirection: 'row-reverse', gap: 8, alignItems: 'center', marginTop: 22 },
-  searchText: { color: '#A9AAB0', fontSize: 11, writingDirection: 'rtl' },
-  error: { color: '#F28A83', fontSize: 10, textAlign: 'center', marginTop: 12, writingDirection: 'rtl' },
+  queueCountLabel: { color: '#787981', fontSize: 10, marginTop: 3 },
+  searchLine: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 22 },
+  searchText: { color: '#A9AAB0', fontSize: 11 },
+  error: { color: '#F28A83', fontSize: 10, textAlign: 'center', marginTop: 12 },
   outlineButton: { minHeight: 48, width: '100%', borderWidth: 1, borderColor: '#434448', borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 28 },
-  outlineButtonText: { color: '#C3C4C8', fontSize: 12, fontWeight: '700', writingDirection: 'rtl' },
+  outlineButtonText: { color: '#C3C4C8', fontSize: 12, fontWeight: '700' },
   matchPage: { flex: 1, backgroundColor: '#0C0C0C', paddingHorizontal: 15 },
-  matchHeader: { minHeight: 69, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  matchHeader: { minHeight: 69, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
   matchExit: { width: 38, height: 38, borderRadius: 13, backgroundColor: '#1B1B1D', alignItems: 'center', justifyContent: 'center' },
-  matchEyebrow: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'right', writingDirection: 'rtl' },
-  matchTitle: { color: '#EFEFF0', fontSize: 21, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl', marginTop: 2 },
-  playerStrip: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
-  playerPill: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, borderRadius: 10, borderWidth: 1, borderColor: '#303033', backgroundColor: '#171719', paddingHorizontal: 8, paddingVertical: 6 },
+  matchEyebrow: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'auto' },
+  matchTitle: { color: '#EFEFF0', fontSize: 21, fontWeight: '800', textAlign: 'auto', marginTop: 2 },
+  playerStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
+  playerPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, borderWidth: 1, borderColor: '#303033', backgroundColor: '#171719', paddingHorizontal: 8, paddingVertical: 6 },
   playerPillMe: { borderColor: '#E4E4E7' },
   teamDot: { width: 6, height: 6, borderRadius: 4 },
-  playerName: { color: '#BCBDC2', fontSize: 8, maxWidth: 75, writingDirection: 'rtl' },
+  playerName: { color: '#BCBDC2', fontSize: 8, maxWidth: 75 },
   onlineMapCard: { borderWidth: 1, borderColor: '#303134', borderRadius: 19, padding: 9, backgroundColor: '#141416' },
-  mapTopline: { flexDirection: 'row', justifyContent: 'space-between', padding: 3, marginBottom: 7 },
+  mapTopline: { flexDirection: 'row-reverse', justifyContent: 'space-between', padding: 3, marginBottom: 7 },
   mapAccuracy: { color: '#66676E', fontSize: 7 },
-  mapInstruction: { color: '#C4C4C8', fontSize: 9, fontWeight: '700', writingDirection: 'rtl' },
+  mapInstruction: { color: '#C4C4C8', fontSize: 9, fontWeight: '700' },
   orderCard: { marginTop: 11, borderRadius: 18, borderWidth: 1, borderColor: '#323336', padding: 14, backgroundColor: '#181819' },
-  orderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  terrainPill: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, backgroundColor: '#242528' },
-  terrainPillText: { color: '#FFFFFF', fontSize: 8, writingDirection: 'rtl' },
-  orderCountry: { color: '#EDEEEF', fontSize: 18, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' },
-  orderMeta: { color: '#83858D', fontSize: 8, textAlign: 'right', writingDirection: 'rtl', marginTop: 3 },
-  forceRow: { flexDirection: 'row-reverse', gap: 6, marginTop: 13 },
+  orderHeader: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
+  terrainPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, backgroundColor: '#242528' },
+  terrainPillText: { color: '#FFFFFF', fontSize: 8 },
+  orderCountry: { color: '#EDEEEF', fontSize: 18, fontWeight: '800', textAlign: 'auto' },
+  orderMeta: { color: '#83858D', fontSize: 8, textAlign: 'auto', marginTop: 3 },
+  forceRow: { flexDirection: 'row', gap: 6, marginTop: 13 },
   forceOption: { flex: 1, minHeight: 34, borderRadius: 9, backgroundColor: '#1F2022', borderWidth: 1, borderColor: '#353639', alignItems: 'center', justifyContent: 'center' },
   forceOptionActive: { borderColor: '#FFFFFF', backgroundColor: '#232426' },
   forceOptionText: { color: '#E0E0E2', fontSize: 10, fontWeight: '700' },
-  orderButtons: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  orderButtons: { flexDirection: 'row-reverse', gap: 8, marginTop: 10 },
   passButton: { minHeight: 43, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: '#434448', alignItems: 'center', justifyContent: 'center' },
-  passText: { color: '#ACADB3', fontSize: 10, fontWeight: '700', writingDirection: 'rtl' },
-  attackButton: { flex: 1, minHeight: 43, borderRadius: 11, backgroundColor: '#B94E47', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  attackText: { color: '#FFF5F2', fontSize: 10, fontWeight: '800', writingDirection: 'rtl' },
-  waitingOrder: { minHeight: 48, marginTop: 13, borderRadius: 11, backgroundColor: '#202022', flexDirection: 'row-reverse', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  waitingOrderText: { color: '#B9BABF', fontSize: 10, writingDirection: 'rtl' },
-  finishedText: { color: '#FFFFFF', textAlign: 'center', marginTop: 15, fontSize: 12, fontWeight: '700', writingDirection: 'rtl' },
-  latestEvent: { marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: '#161618', flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 9 },
-  latestLabel: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'right', writingDirection: 'rtl' },
-  latestText: { color: '#ABACB2', fontSize: 10, lineHeight: 17, textAlign: 'right', writingDirection: 'rtl', marginTop: 3 },
-  priceLine: { color: '#ADAEB4', fontSize: 10, textAlign: 'right', writingDirection: 'rtl', marginTop: 12, marginBottom: 8 },
+  passText: { color: '#ACADB3', fontSize: 10, fontWeight: '700' },
+  attackButton: { flex: 1, minHeight: 43, borderRadius: 11, backgroundColor: '#B94E47', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  attackText: { color: '#FFF5F2', fontSize: 10, fontWeight: '800' },
+  waitingOrder: { minHeight: 48, marginTop: 13, borderRadius: 11, backgroundColor: '#202022', flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
+  waitingOrderText: { color: '#B9BABF', fontSize: 10 },
+  finishedText: { color: '#FFFFFF', textAlign: 'center', marginTop: 15, fontSize: 12, fontWeight: '700' },
+  latestEvent: { marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: '#161618', flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
+  latestLabel: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'auto' },
+  latestText: { color: '#ABACB2', fontSize: 10, lineHeight: 17, textAlign: 'auto', marginTop: 3 },
+  priceLine: { color: '#ADAEB4', fontSize: 10, textAlign: 'auto', marginTop: 12, marginBottom: 8 },
   randomEntry: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderColor: '#2A2A2E' },
-  randomTitle: { color: '#EDEEEF', fontSize: 12, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' },
-  randomHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'right', writingDirection: 'rtl', marginTop: 3 },
+  randomTitle: { color: '#EDEEEF', fontSize: 12, fontWeight: '800', textAlign: 'auto' },
+  randomHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'auto', marginTop: 3 },
   randomButton: { marginTop: 10 },
   pressed: { opacity: 0.78, transform: [{ scale: 0.985 }] },
   disabled: { opacity: 0.42 },

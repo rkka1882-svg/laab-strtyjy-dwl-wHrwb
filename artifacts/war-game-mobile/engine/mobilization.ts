@@ -1,9 +1,11 @@
+import { tr } from './i18n';
 import { UNITS } from './data/units';
 import {
   addUnits,
   cloneWorld,
   enemiesOf,
   logEvent,
+  nationName,
   nationPopulation,
 } from './world';
 import type { ActionResult, Nation, UnitId, World } from './types';
@@ -35,10 +37,10 @@ export function isMobilized(world: World, nation: Nation): boolean {
 }
 
 export function mobilizationBlocker(world: World, nation: Nation): string | null {
-  if (!enemiesOf(world, nation.id).length) return 'التعبئة العامة متاحة فقط أثناء الحرب.';
+  if (!enemiesOf(world, nation.id).length) return tr('التعبئة العامة متاحة فقط أثناء الحرب.', 'General mobilization is only available in wartime.');
   if (nation.lastMobilized != null && world.tick - nation.lastMobilized < MOBILIZATION_COOLDOWN) {
     const weeks = MOBILIZATION_COOLDOWN - (world.tick - nation.lastMobilized);
-    return `استُنفدت التعبئة؛ تتاح مجدداً بعد ${weeks} أسبوع.`;
+    return tr(`استُنفدت التعبئة؛ تتاح مجدداً بعد ${weeks} أسبوع.`, `Mobilization used up; available again in ${weeks} weeks.`);
   }
   return null;
 }
@@ -54,7 +56,10 @@ export function mobilizeInPlace(world: World, nation: Nation): number | string {
   logEvent(
     world,
     'war',
-    `${nation.name} أعلنت التعبئة العامة وجنّدت ${size.toLocaleString('en-US')} مواطن إجبارياً.`,
+    () => tr(
+      `${nationName(world, nation.id)} أعلنت التعبئة العامة وجنّدت ${size.toLocaleString('en-US')} مواطن إجبارياً.`,
+      `${nationName(world, nation.id)} declared general mobilization, conscripting ${size.toLocaleString('en-US')} citizens.`,
+    ),
     [nation.id, ...enemiesOf(world, nation.id)],
   );
   return size;
@@ -67,6 +72,9 @@ export function mobilize(world: World, nationId: string): ActionResult {
   return {
     world: next,
     ok: true,
-    message: `جُنّد ${result.toLocaleString('en-US')} مواطن. سيتباطأ الاقتصاد ${MOBILIZATION_WEEKS} أسبوعاً.`,
+    message: tr(
+      `جُنّد ${result.toLocaleString('en-US')} مواطن. سيتباطأ الاقتصاد ${MOBILIZATION_WEEKS} أسبوعاً.`,
+      `${result.toLocaleString('en-US')} citizens conscripted. The economy slows for ${MOBILIZATION_WEEKS} weeks.`,
+    ),
   };
 }

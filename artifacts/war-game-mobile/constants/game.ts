@@ -1,3 +1,4 @@
+import { tr } from '@/engine/i18n';
 import rawCountries from '@/data/world-map.json';
 import { terrainFor } from '@/engine/terrain';
 import type { Terrain, TerrainKey } from '@/engine/types';
@@ -41,7 +42,7 @@ export function getGarrison(id: string): number {
 }
 
 export function formatUnits(amount: number): string {
-  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(1)}م`;
-  if (amount >= 1_000) return `${Math.round(amount / 1_000)}أ`;
-  return amount.toLocaleString('ar-SA');
+  if (amount >= 1_000_000) return tr(`${(amount / 1_000_000).toFixed(1)}م`, `${(amount / 1_000_000).toFixed(1)}M`);
+  if (amount >= 1_000) return tr(`${Math.round(amount / 1_000)}أ`, `${Math.round(amount / 1_000)}K`);
+  return amount.toLocaleString(tr('ar-SA', 'en-US'));
 }

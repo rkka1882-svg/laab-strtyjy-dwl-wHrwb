@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { TECHS, doctrineCost, type TechDef } from './data/techs';
 import { UNITS } from './data/units';
 import { areAllied, cloneWorld, getRelation, logEvent, nationGdp, nationName } from './world';
@@ -19,14 +20,14 @@ function isDone(nation: Nation, tech: TechDef): boolean {
 }
 
 export function researchBlocker(world: World, nation: Nation, tech: TechDef): string | null {
-  if (isDone(nation, tech)) return 'اكتمل هذا البرنامج.';
-  if (nation.research.some((project) => project.techId === tech.id)) return 'البرنامج قيد التطوير.';
-  if (nation.research.length >= MAX_PROJECTS) return 'تعمل على ثلاثة برامج بالفعل.';
+  if (isDone(nation, tech)) return tr('اكتمل هذا البرنامج.', 'Programme complete.');
+  if (nation.research.some((project) => project.techId === tech.id)) return tr('البرنامج قيد التطوير.', 'Programme in progress.');
+  if (nation.research.length >= MAX_PROJECTS) return tr('تعمل على ثلاثة برامج بالفعل.', 'Already running three programmes.');
   if (tech.ownerId && tech.ownerId !== nation.id) {
-    return `برنامج خاص بـ ${nationName(world, tech.ownerId)}؛ يمكنك الانضمام إليه كشريك.`;
+    return tr(`برنامج خاص بـ ${nationName(world, tech.ownerId)}؛ يمكنك الانضمام إليه كشريك.`, `A ${nationName(world, tech.ownerId)} programme; you can join it as a partner.`);
   }
   if (tech.minGdp && nationGdp(world, nation.id) < tech.minGdp) {
-    return 'الاقتصاد أصغر من أن يحمل هذا البرنامج.';
+    return tr('الاقتصاد أصغر من أن يحمل هذا البرنامج.', 'Your economy is too small to carry this programme.');
   }
   return null;
 }
@@ -45,18 +46,18 @@ export function startResearch(
   if (blocker) return { world, ok: false, message: blocker };
   if (partnerId) {
     const partner = next.nations[partnerId];
-    if (!partner?.alive) return { world, ok: false, message: 'الشريك غير متاح.' };
-    if (tech.doctrine) return { world, ok: false, message: 'العقيدة القتالية تُطوَّر وطنياً فقط.' };
+    if (!partner?.alive) return { world, ok: false, message: tr('الشريك غير متاح.', 'Partner unavailable.') };
+    if (tech.doctrine) return { world, ok: false, message: tr('العقيدة القتالية تُطوَّر وطنياً فقط.', 'Combat doctrine can only be developed nationally.') };
     if (!areAllied(next, nationId, partnerId) && getRelation(next, nationId, partnerId) < 60) {
-      return { world, ok: false, message: `${partner.name} ترفض الشراكة: العلاقات ليست وثيقة بما يكفي.` };
+      return { world, ok: false, message: tr(`${nationName(next, partnerId)} ترفض الشراكة: العلاقات ليست وثيقة بما يكفي.`, `${nationName(next, partnerId)} declines: relations are not close enough.`) };
     }
   }
   nation.research.push({ techId, progress: 0, partnerId });
-  const message = partnerId
-    ? `بدأ تطوير ${tech.name} بالشراكة مع ${nationName(next, partnerId)}.`
-    : `بدأ تطوير ${tech.name}.`;
+  const message = () => partnerId
+    ? tr(`بدأ تطوير ${tech.name} بالشراكة مع ${nationName(next, partnerId)}.`, `Development of ${tech.name} started with ${nationName(next, partnerId)}.`)
+    : tr(`بدأ تطوير ${tech.name}.`, `Development of ${tech.name} started.`);
   logEvent(next, 'research', message, [nationId, ...(partnerId ? [partnerId] : [])]);
-  return { world: next, ok: true, message };
+  return { world: next, ok: true, message: message() };
 }
 
 /** Joins a programme another nation owns, e.g. KAAN with Turkey. */
@@ -64,15 +65,18 @@ export function joinProgramme(world: World, nationId: string, ownerId: string, t
   const next = cloneWorld(world);
   const owner = next.nations[ownerId];
   const project = owner?.research.find((p) => p.techId === techId);
-  if (!project) return { world, ok: false, message: 'البرنامج غير جارٍ حالياً.' };
-  if (project.partnerId) return { world, ok: false, message: 'للبرنامج شريك بالفعل.' };
+  if (!project) return { world, ok: false, message: tr('البرنامج غير جارٍ حالياً.', 'The programme is not running.') };
+  if (project.partnerId) return { world, ok: false, message: tr('للبرنامج شريك بالفعل.', 'The programme already has a partner.') };
   if (!areAllied(next, nationId, ownerId) && getRelation(next, nationId, ownerId) < 50) {
-    return { world, ok: false, message: `${owner.name} ترفض مشاركة تقنيتها.` };
+    return { world, ok: false, message: tr(`${nationName(next, ownerId)} ترفض مشاركة تقنيتها.`, `${nationName(next, ownerId)} refuses to share its technology.`) };
   }
   project.partnerId = nationId;
-  const message = `انضمت ${nationName(next, nationId)} إلى ${TECHS[techId].name} مع ${owner.name}.`;
+  const message = () => tr(
+    `انضمت ${nationName(next, nationId)} إلى ${TECHS[techId].name} مع ${nationName(next, ownerId)}.`,
+    `${nationName(next, nationId)} joined ${TECHS[techId].name} with ${nationName(next, ownerId)}.`,
+  );
   logEvent(next, 'research', message, [nationId, ownerId]);
-  return { world: next, ok: true, message };
+  return { world: next, ok: true, message: message() };
 }
 
 function complete(world: World, nation: Nation, project: ResearchProject): void {
@@ -87,11 +91,13 @@ function complete(world: World, nation: Nation, project: ResearchProject): void 
       recipient.makers[tech.unlocks.unitId] = current + tech.unlocks.capacity;
     }
   }
-  const unlock = tech.unlocks ? `، وبدأ إنتاج ${UNITS[tech.unlocks.unitId].name}` : '';
   logEvent(
     world,
     'research',
-    `${nation.name} أكملت ${tech.name}${unlock}.`,
+    () => tr(
+      `${nationName(world, nation.id)} أكملت ${tech.name}${tech.unlocks ? `، وبدأ إنتاج ${UNITS[tech.unlocks.unitId].name}` : ''}.`,
+      `${nationName(world, nation.id)} completed ${tech.name}${tech.unlocks ? `; ${UNITS[tech.unlocks.unitId].name} production begins` : ''}.`,
+    ),
     recipients.map((r) => r.id),
   );
 }

@@ -1,13 +1,14 @@
+import { tr } from './i18n';
 import { TECHS, doctrineCost } from './data/techs';
 import { UNIT_IDS, UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
-import { attackMode, availableTargets, previewBattle } from './combat';
+import { STRATEGIES, attackMode, availableTargets, committedForce, previewBattle, strategyFit } from './combat';
 import { queueOperation } from './operations';
-import { allianceScore, endWar, formPact, peaceAcceptable } from './diplomacy';
+import { allianceScore, capitulate, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
 import { aiInvest } from './investments';
 import { mobilizationBlocker, mobilizeInPlace } from './mobilization';
-import { neighborsOf, terrainOf } from './geography';
+import { neighborsOf } from './geography';
 import { exportDecision, sellersOf, submitOffer } from './market';
 import { militaryPower, unitPower } from './power';
 import { annualCapacity, placeOrder } from './production';
@@ -20,9 +21,11 @@ import {
   getRelation,
   isAtWar,
   logEvent,
+  nationName,
   nationGdp,
   newId,
   territoriesOf,
+  truceWeeks,
 } from './world';
 import type { Difficulty, Inventory, Nation, Strategy, StrikeTarget, UnitCategory, UnitId, World } from './types';
 
@@ -127,19 +130,21 @@ function pursueResearch(world: World, nation: Nation): void {
   if (gdp < 50_000 || nation.treasury < tech.cost * 0.3) return;
   if (researchBlocker(world, nation, tech)) return;
   nation.research.push({ techId: programme, progress: 0 });
-  logEvent(world, 'research', `${nation.name} أطلقت ${tech.name}.`, [nation.id]);
+  logEvent(world, 'research', () => tr(`${nationName(world, nation.id)} أطلقت ${tech.name}.`, `${nationName(world, nation.id)} launched ${tech.name}.`), [nation.id]);
 }
 
 /** Commits half the mobile army; overseas strikes can only use air power and commandos. */
 function strikeForce(world: World, nation: Nation, territoryId: string): Inventory {
   const overseas = attackMode(world, nation.id, territoryId) === 'overseas';
+  const reserved = committedForce(world, nation.id);
   const force: Inventory = {};
   for (const [unitId, count] of Object.entries(nation.inventory) as [UnitId, number][]) {
     if (UNITS[unitId].category === 'airDefense') continue;
     if (overseas && !canDeployOverseas(unitId)) continue;
+    const free = count - (reserved[unitId] ?? 0);
     const share = isAirUnit(unitId) ? 0.5 : overseas ? 0.3 : 0.5;
-    const committed = Math.floor(count * share);
-    if (committed > 0) force[unitId] = committed;
+    const send = Math.floor(free * share);
+    if (send > 0) force[unitId] = send;
   }
   return force;
 }
@@ -152,19 +157,21 @@ function chooseTarget(world: World, territoryId: string): StrikeTarget {
 }
 
 /** Generals fit the plan to the ground: armour dashes across open land, guns grind down mountains. */
-function chooseStrategy(world: World, territoryId: string, force: Inventory): Strategy {
-  const terrain = terrainOf(territoryId);
-  const air = Object.entries(force).reduce(
-    (sum, [unitId, n]) => sum + (isAirUnit(unitId as UnitId) ? UNITS[unitId as UnitId].ground * (n ?? 0) : 0),
-    0,
-  );
-  const armor = (Object.entries(force) as [UnitId, number][])
-    .filter(([unitId]) => UNITS[unitId].category === 'armor')
-    .reduce((sum, [unitId, n]) => sum + UNITS[unitId].ground * n, 0);
-  if (terrain.key === 'mountain' || terrain.key === 'jungle') return terrain.defense > 24 ? 'flank' : 'siege';
-  if (air > armor * 1.5) return 'air';
-  if (terrain.key === 'plain' || terrain.key === 'desert') return 'blitz';
-  return 'standard';
+/** Picks the plan that moves the front fastest for the losses it costs, given this ground and these borders. */
+function chooseStrategy(world: World, attackerId: string, territoryId: string, force: Inventory): Strategy {
+  let best: Strategy = 'standard';
+  let bestScore = -Infinity;
+  for (const key of Object.keys(STRATEGIES) as Strategy[]) {
+    const { ratio } = previewBattle(world, attackerId, territoryId, force, { strategy: key });
+    const plan = STRATEGIES[key];
+    const fit = strategyFit(world, attackerId, territoryId, key);
+    const score = ratio ** 1.4 * plan.controlMult / Math.sqrt(plan.attackerLossMult) * (fit === 'poor' ? 0.6 : 1);
+    if (score > bestScore) {
+      best = key;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 function frontline(world: World, nation: Nation, enemyId: string): string[] {
@@ -176,6 +183,7 @@ function frontline(world: World, nation: Nation, enemyId: string): string[] {
 function wageWar(world: World, nation: Nation): void {
   for (const enemyId of enemiesOf(world, nation.id)) {
     if (!nation.alive) return;
+    if (truceWeeks(world, nation.id, enemyId) > 0) continue;
     const war = world.wars.find(
       (w) => (w.a === nation.id && w.b === enemyId) || (w.a === enemyId && w.b === nation.id),
     );
@@ -183,15 +191,35 @@ function wageWar(world: World, nation: Nation): void {
     const weeks = world.tick - war.startTick;
 
     if (enemyId === world.playerId) {
-      const losing = militaryPower(world, nation.id) < militaryPower(world, enemyId) * 0.7;
+      const losing = militaryPower(world, nation.id) < militaryPower(world, enemyId) * 0.65;
       const pending = world.proposals.some((p) => p.fromId === nation.id && p.toId === enemyId);
-      if (losing && weeks >= 4 && !pending && chance(world, 0.1)) {
+      if (losing && weeks >= 3 && !pending && chance(world, 0.18)) {
         world.proposals.push({ id: newId(world, 'peace'), kind: 'peace', fromId: nation.id, toId: enemyId, createdTick: world.tick });
-        logEvent(world, 'diplomacy', `${nation.name} تعرض عليك السلام.`, [nation.id, enemyId]);
+        logEvent(world, 'diplomacy', () => tr(`${nationName(world, nation.id)} تعرض عليك السلام.`, `${nationName(world, nation.id)} offers you peace.`), [nation.id, enemyId]);
         continue;
       }
-    } else if (weeks > 12 && chance(world, 0.03) && peaceAcceptable(world, enemyId, nation.id)) {
-      if (endWar(world, nation.id, enemyId)) continue;
+    } else if (weeks > 8) {
+      // AI-vs-AI: peace odds follow the balance of power, not just the calendar.
+      const losingBadly = militaryPower(world, nation.id) < militaryPower(world, enemyId) * 0.6;
+      const peaceChance = losingBadly ? 0.12 : weeks > 26 ? 0.04 : 0.006;
+      if (chance(world, peaceChance) && peaceAcceptable(world, nation.id, enemyId) && endWar(world, nation.id, enemyId)) {
+        continue;
+      }
+    }
+
+    // انهيار حاسم: جيش معدوم وأرض مفقودة تعني استسلاماً رسمياً ينهي الحرب فوراً.
+    if (nation.id !== world.playerId && weeks >= 4) {
+      const myPower = militaryPower(world, nation.id);
+      const theirPower = militaryPower(world, enemyId);
+      if (theirPower > 50 && myPower < theirPower * 0.22) {
+        const lostHomeland = Object.values(world.territories).some(
+          (territory) => territory.originalOwnerId === nation.id && territory.ownerId !== nation.id,
+        );
+        if ((lostHomeland || myPower < theirPower * 0.1) && chance(world, 0.25)) {
+          capitulate(world, nation.id, enemyId);
+          continue;
+        }
+      }
     }
 
     if (
@@ -231,7 +259,7 @@ function wageWar(world: World, nation: Nation): void {
     const hasOccupier = Object.keys(force).some((id) => isOccupyingUnit(id as UnitId));
     const hasAirStrike = Object.keys(force).some((id) => isAirUnit(id as UnitId));
     if (!hasOccupier && !hasAirStrike) continue;
-    const plan = { strategy: chooseStrategy(world, targetId, force), target: chooseTarget(world, targetId) };
+    const plan = { strategy: chooseStrategy(world, nation.id, targetId, force), target: chooseTarget(world, targetId) };
     const preview = previewBattle(world, nation.id, targetId, force, plan);
     const threshold = enemyId === world.playerId ? 0.5 : 0.6;
     const airStrikeReady =
@@ -268,8 +296,11 @@ const VS_PLAYER: Record<Difficulty, { relation: number; edge: number }> = {
   hard: { relation: -30, edge: 1.1 },
 };
 
+/** The AI may fight this many countries at once; a great power can open several fronts. */
+const MAX_CONCURRENT_WARS = 3;
+
 function considerWar(world: World, nation: Nation): void {
-  if (enemiesOf(world, nation.id).length >= 2) return;
+  if (enemiesOf(world, nation.id).length >= MAX_CONCURRENT_WARS) return;
   const mine = militaryPower(world, nation.id);
   const targets = neighboringNations(world, nation.id).sort(
     (a, b) => getRelation(world, nation.id, a) - getRelation(world, nation.id, b),
@@ -286,7 +317,7 @@ function considerWar(world: World, nation: Nation): void {
     const targetTerritory = pick(world, frontline(world, nation, targetId));
     if (!targetTerritory) continue;
     const force = strikeForce(world, nation, targetTerritory);
-    queueOperation(world, nation.id, targetTerritory, force, { strategy: chooseStrategy(world, targetTerritory, force) });
+    queueOperation(world, nation.id, targetTerritory, force, { strategy: chooseStrategy(world, nation.id, targetTerritory, force) });
     return;
   }
 }

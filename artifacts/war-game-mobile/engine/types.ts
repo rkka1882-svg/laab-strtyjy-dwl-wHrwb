@@ -110,6 +110,10 @@ export type Territory = {
   /** Nation pushing into this territory, and the neighbour its advance comes from. */
   contestedBy?: string | null;
   frontFrom?: string | null;
+  /** Week the current owner annexed this land; its economy integrates over the following months. */
+  annexedTick?: number;
+  /** Rally point of the assault holding this front; sets the axis of advance on the map. */
+  frontPin?: MapPoint | null;
   /** Weeks of oil output lost to strikes on the fields. */
   outage?: number;
   /** Proven oil reserves left, billions of barrels. */
@@ -198,10 +202,22 @@ export type BattleLog = {
   /** Aircraft committed to the assault and fighters scrambled by the defending coalition. */
   attackingAircraft?: number;
   defendingFighters?: number;
+  /** Air-defence systems the defence fires at the raiders. */
+  defendingAirDefense?: number;
   armor: boolean;
   civilians: number;
   /** GDP destroyed in the territory, millions of USD. */
   damage: number;
+  /** Signed control change this engagement: positive = attacker advanced, negative = pushed back. */
+  progress?: number;
+  /** Battlefield conditions in force this engagement (season, city fighting, fatigue…). */
+  conditions?: import('./combat').BattleCondition[];
+  /** The territory had no land link to the rest of its owner's country (cut-off supply). */
+  encircled?: boolean;
+  /** Pinned rally point the assault set out from. */
+  pin?: MapPoint | null;
+  /** Launch territory used for the second arm of a pincer (flank from two sides). */
+  pincerFromId?: string | null;
 };
 
 export type CombatOperation = {
@@ -218,6 +234,8 @@ export type CombatOperation = {
   reason?: string;
   visual: BattleLog;
   report?: import('./combat').BattleReport;
+  /** The player ordered the troops to hold the ground taken instead of pushing on. */
+  halted?: boolean;
 };
 
 /** What the assault aims at: the enemy army on the front, the capital, or economic infrastructure. */
@@ -225,9 +243,14 @@ export type StrikeTarget = 'front' | 'capital' | 'airport' | 'port' | 'oil' | 'm
 
 export type Strategy = 'standard' | 'blitz' | 'siege' | 'air' | 'flank';
 
+/** A spot on the map, in map coordinates. */
+export type MapPoint = { x: number; y: number };
+
 export type AttackPlan = {
   /** Neighbouring territory (own or allied) to launch from; omitted picks one automatically. */
   fromId?: string | null;
+  /** Rally point the player pinned inside the launch territory: troops and aircraft set out from here. */
+  pin?: MapPoint | null;
   strategy?: Strategy;
   target?: StrikeTarget;
 };
@@ -306,6 +329,10 @@ export type World = {
   difficulty: Difficulty;
   lastTickAt: number;
   nextId: number;
+  /** "ai|other" → tick until which a refused ceasefire is not reconsidered by chance. */
+  peaceCooldowns?: Record<string, number>;
+  /** Temporary ceasefires: the war stands, but fronts freeze until `untilTick`. */
+  truces?: { a: string; b: string; untilTick: number }[];
 };
 
 export type CountryInput = {

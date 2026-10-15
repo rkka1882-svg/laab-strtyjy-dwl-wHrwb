@@ -5,11 +5,14 @@ import {
   advanceWeeks,
   answerPeace,
   answerRepairClaim,
+  capitulate,
   catchUp,
   createWorld,
   launchAttack,
   militaryPower,
   nationGdp,
+  peaceAcceptable,
+  peaceDecision,
   placeArmsOffer,
   powerStandings,
   previewBattle,
@@ -40,6 +43,7 @@ import {
   enemiesOf,
   isAtWar,
   peaceReparations,
+  surrender,
 } from '../index';
 import { attackModifier, defenseModifier, terrainFor } from '../terrain';
 import { aiTick } from '../ai';
@@ -199,6 +203,83 @@ test('alliances depend on relations', () => {
   const world = fresh('682');
   assert.equal(proposeAlliance(world, '682', '364').ok, false, 'Iran refuses Saudi Arabia');
   assert.ok(proposeAlliance(world, '682', '818').ok, 'Egypt accepts Saudi Arabia');
+});
+
+test('peace depends on the balance of power: the crushed accept, the crusher refuses', () => {
+  const world = fresh('682');
+  declareWar(world, '682', '887');
+  assert.equal(
+    peaceAcceptable(world, '887', '682'),
+    true,
+    'a nation whose army is far weaker accepts peace at once',
+  );
+  assert.equal(
+    peaceAcceptable(world, '682', '887'),
+    false,
+    'the far stronger side refuses and fights on',
+  );
+  const stalemate = fresh('682');
+  declareWar(stalemate, '682', '887');
+  stalemate.tick = 60;
+  stalemate.nations['887'].inventory = { ...stalemate.nations['682'].inventory };
+  let opened = false;
+  for (let i = 0; i < 50 && !opened; i += 1) opened = peaceAcceptable(stalemate, '887', '682');
+  assert.ok(opened, 'a long war between equals stays open to peace');
+});
+
+test('the attacked side accepts peace unless clearly winning; refusals give a reason and a cooldown', () => {
+  const world = fresh('682');
+  declareWar(world, '682', '887');
+  world.tick += 2;
+  world.nations['887'].inventory = { ...world.nations['682'].inventory };
+  assert.equal(peaceDecision(world, '887', '682').accept, true, 'the attacked peer accepts a ceasefire');
+  const aggressor = peaceDecision(world, '682', '887');
+  assert.equal(aggressor.accept, false, 'the aggressor at parity early in the war fights on');
+  assert.ok(aggressor.reason.length > 0);
+});
+
+test('capitulation ends the war immediately and pays spoils to the winner', () => {
+  const world = fresh('682');
+  declareWar(world, '682', '887');
+  world.nations['887'].treasury = 1000;
+  world.proposals.push({ id: 'p9', kind: 'peace', fromId: '887', toId: '682', createdTick: world.tick });
+  const winnerBefore = world.nations['682'].treasury;
+  capitulate(world, '887', '682');
+  assert.equal(isAtWar(world, '682', '887'), false);
+  assert.equal(world.nations['682'].treasury, winnerBefore + 500);
+  assert.equal(world.nations['887'].treasury, 500);
+  assert.equal(world.proposals.length, 0, 'outstanding peace offers are wiped with the surrender');
+});
+
+test('the player can surrender a losing war: half the treasury goes as spoils and the war ends', () => {
+  const world = fresh('682');
+  declareWar(world, '682', '887');
+  world.nations['682'].treasury = 800;
+  const winnerBefore = world.nations['887'].treasury;
+  const result = surrender(world, '682', '887');
+  assert.ok(result.ok, result.message);
+  assert.equal(isAtWar(result.world, '682', '887'), false);
+  assert.equal(result.world.nations['682'].treasury, 400);
+  assert.equal(result.world.nations['887'].treasury, winnerBefore + 400);
+  assert.equal(world.nations['682'].treasury, 800, 'the original world is untouched until applied');
+  const again = surrender(result.world, '682', '887');
+  assert.equal(again.ok, false, 'no surrender once the war has ended');
+});
+
+test('a collapsing AI at war sues for peace or surrenders instead of fighting forever', () => {
+  const world = fresh('682');
+  declareWar(world, '682', '887');
+  world.tick = 10;
+  // دمر جيش اليمن بالكامل: القوة الصفر تستدعي طلب استسلام خلال أسابيع قليلة
+  world.nations['887'].inventory = {};
+  let ended = false;
+  for (let week = 0; week < 40 && !ended; week += 1) {
+    world.tick += 1;
+    advanceOperations(world);
+    aiTick(world);
+    ended = !isAtWar(world, '682', '887');
+  }
+  assert.ok(ended, 'the hopeless war does not drag on once the army is gone');
 });
 
 test('peace offers from the AI end the bilateral war without deleting allied wars', () => {

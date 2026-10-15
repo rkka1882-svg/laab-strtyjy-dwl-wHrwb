@@ -1,12 +1,15 @@
+import { bi, labels, say, tr } from './i18n';
 import { CHOKEPOINTS } from './data/assets';
 import { CAPITALS } from './data/cities';
 import { miningBase } from './data/resources';
 import { UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
+import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
-import { combatMultiplier, militaryPower } from './power';
+import { combatMultiplier, militaryPower, powerStandings } from './power';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
+import { oilOutput } from './investments';
 import {
   addUnits,
   adjustRelation,
@@ -19,6 +22,7 @@ import {
   landAccess,
   logEvent,
   nationName,
+  placeName,
   territoriesOf,
 } from './world';
 import type {
@@ -64,6 +68,8 @@ export type BattleReport = {
   attackerWon: boolean;
   captured: boolean;
   controlDamage: number;
+  /** Signed control change: positive = ground taken, negative = ground lost to a counterattack. */
+  progress?: number;
   controlLeft: number;
   strikeOnly: boolean;
   alliedDefenders: string[];
@@ -74,6 +80,7 @@ export type BattleReport = {
 };
 
 export type BattlePreview = {
+  conditions: BattleCondition[];
   mode: AttackMode;
   ratio: number;
   airSuperiority: number;
@@ -86,7 +93,9 @@ const CONTROL_AFTER_CAPTURE = 35;
 
 type StrategyDef = {
   name: string;
+  nameEn?: string;
   description: string;
+  descriptionEn?: string;
   /** Multiplier on attacking ground power per unit category. */
   attack: Partial<Record<UnitCategory, number>>;
   airBoost: number;
@@ -95,60 +104,116 @@ type StrategyDef = {
   defenderLossMult: number;
   /** Share of the defender's terrain advantage that still applies. */
   terrainExposure: number;
+  /** Multiplier on the defender's aircraft and air-defence losses (suppression campaign). */
+  airSuppression: number;
 };
 
 export const STRATEGIES: Record<Strategy, StrategyDef> = {
   standard: {
-    name: 'هجوم متوازن',
+    name: 'متوازن',
+    nameEn: 'Balanced',
     description: 'كل الأسلحة بقوتها المعتادة.',
+    descriptionEn: 'All arms at their usual strength.',
     attack: {},
     airBoost: 1,
     controlMult: 1,
     attackerLossMult: 1,
     defenderLossMult: 1,
     terrainExposure: 1,
+    airSuppression: 1,
   },
   blitz: {
-    name: 'حرب خاطفة',
-    description: 'المدرعات والمسيّرات +25٪ وتقدم أسرع، لكن خسائرك أعلى 30٪.',
-    attack: { armor: 1.25, drone: 1.25, special: 1.1 },
+    name: 'خاطفة',
+    nameEn: 'Blitz',
+    description: 'مدرعات ومسيّرات تندفع بسرعة. تحتاج أرضاً مفتوحة وتفوقاً جوياً، وإلا تتعثر بخسائر كبيرة.',
+    descriptionEn: 'Armour and drones surge ahead. Needs open ground and air superiority, or it stalls with heavy losses.',
+    attack: { armor: 1.3, drone: 1.2, special: 1.1 },
     airBoost: 1,
-    controlMult: 1.35,
+    controlMult: 1.5,
     attackerLossMult: 1.3,
     defenderLossMult: 1.1,
     terrainExposure: 1,
+    airSuppression: 1,
   },
   siege: {
-    name: 'حصار واستنزاف',
-    description: 'المدفعية والهاون +40٪ وخسائرك أقل 30٪، لكن التقدم أبطأ.',
+    name: 'حصار',
+    nameEn: 'Siege',
+    description: 'مدفعية وهاون تستنزف المدافع ببطء وبخسائر أقل لك. الأفضل في الجبال والغابات.',
+    descriptionEn: 'Artillery and mortars grind the defender down slowly with fewer losses for you. Best in mountains and forests.',
     attack: { artillery: 1.4, mortar: 1.4 },
     airBoost: 1,
-    controlMult: 0.7,
-    attackerLossMult: 0.7,
-    defenderLossMult: 1.2,
+    controlMult: 0.6,
+    attackerLossMult: 0.6,
+    defenderLossMult: 1.4,
     terrainExposure: 1,
+    airSuppression: 1,
   },
   air: {
-    name: 'ضربات جوية أولاً',
-    description: 'الطيران +30٪ وتفوق جوي أسهل، والقوات البرية −20٪.',
-    attack: { fighter: 1.3, bomber: 1.3, drone: 1.3, infantry: 0.8, heavyInfantry: 0.8, armor: 0.8, special: 0.8 },
-    airBoost: 1.4,
-    controlMult: 1,
+    name: 'جوية',
+    nameEn: 'Air campaign',
+    description: 'تدمير الطيران والدفاع الجوي أولاً. الأرض تتقدم ببطء.',
+    descriptionEn: 'Destroy the air force and air defences first. Ground moves slowly.',
+    attack: { fighter: 1.35, bomber: 1.35, drone: 1.3, infantry: 0.8, heavyInfantry: 0.8, armor: 0.8, special: 0.8 },
+    airBoost: 1.5,
+    controlMult: 0.8,
     attackerLossMult: 0.9,
     defenderLossMult: 1,
     terrainExposure: 1,
+    airSuppression: 2,
   },
   flank: {
-    name: 'التفاف',
-    description: 'تتجاوز نصف ميزة التضاريس والكمائن عند المدافع، وخسائرك +10٪.',
+    name: 'كمّاشة',
+    nameEn: 'Pincer',
+    description: 'هجوم من اتجاهين يلتف على التضاريس. يحتاج حدوداً من جهتين، وإلا يصبح التفافاً ضعيفاً.',
+    descriptionEn: 'A two-pronged attack that bypasses terrain. Needs borders on two sides, otherwise it is a weak flank.',
     attack: { special: 1.15 },
     airBoost: 1,
-    controlMult: 1,
+    controlMult: 1.2,
     attackerLossMult: 1.1,
-    defenderLossMult: 1,
-    terrainExposure: 0.5,
+    defenderLossMult: 1.1,
+    terrainExposure: 0.45,
+    airSuppression: 1,
   },
 };
+
+// Plan names and descriptions follow the chosen language.
+for (const plan of Object.values(STRATEGIES)) {
+  const name = plan.name;
+  const description = plan.description;
+  Object.defineProperty(plan, 'name', { enumerable: true, get: () => tr(name, plan.nameEn ?? name) });
+  Object.defineProperty(plan, 'description', { enumerable: true, get: () => tr(description, plan.descriptionEn ?? description) });
+}
+
+export type StrategyFit = 'good' | 'normal' | 'poor';
+
+const OPEN_GROUND = new Set(['desert', 'plain']);
+const ROUGH_GROUND = new Set(['mountain', 'jungle', 'forest']);
+
+/** Whether the ground and the borders suit a plan: blitz needs open land, a pincer two borders. */
+export function strategyFit(world: World, attackerId: string, territoryId: string, key: Strategy): StrategyFit {
+  const terrain = terrainOf(territoryId);
+  if (key === 'blitz') {
+    if (ROUGH_GROUND.has(terrain.key) || terrain.river) return 'poor';
+    return OPEN_GROUND.has(terrain.key) ? 'good' : 'normal';
+  }
+  if (key === 'flank') return launchOptions(world, attackerId, territoryId).length >= 2 ? 'good' : 'poor';
+  if (key === 'siege') return ROUGH_GROUND.has(terrain.key) || !!CAPITALS[territoryId] ? 'good' : 'normal';
+  return 'normal';
+}
+
+/** The plan as it actually plays out on this ground. */
+function effectiveStrategy(world: World, attackerId: string, territoryId: string, key: Strategy): StrategyDef {
+  const base = STRATEGIES[key];
+  const fit = strategyFit(world, attackerId, territoryId, key);
+  if (key === 'blitz' && fit === 'poor') {
+    return { ...base, attack: { armor: 0.9, drone: 1, special: 1 }, controlMult: 0.9, attackerLossMult: 1.5 };
+  }
+  if (key === 'blitz' && fit === 'good') return { ...base, controlMult: 1.7 };
+  if (key === 'flank' && fit === 'poor') return { ...base, terrainExposure: 0.85, controlMult: 0.9 };
+  if (key === 'siege' && fit === 'good') return { ...base, attack: { artillery: 1.6, mortar: 1.6 } };
+  return base;
+}
+
 const MODE_LAND_MOD: Record<AttackMode, number> = { direct: 1, allied: 0.9, overseas: 0.6 };
 
 function entries(force: Inventory): [UnitId, number][] {
@@ -203,39 +268,165 @@ export function resolveLaunch(
   const options = launchOptions(world, attackerId, territoryId);
   if (plan.fromId) {
     const chosen = options.find((option) => option.id === plan.fromId);
-    if (!chosen) return 'نقطة الانطلاق لا تحد الهدف أو ليست تحت سيطرتك أو سيطرة حليف.';
+    if (!chosen) return tr('نقطة الانطلاق لا تحد الهدف أو ليست تحت سيطرتك أو سيطرة حليف.', 'The launch point does not border the target or is not held by you or an ally.');
     return { fromId: chosen.id, mode: chosen.mode };
   }
   const best = options[0];
   return best ? { fromId: best.id, mode: best.mode } : { fromId: null, mode: 'overseas' };
 }
 
-/** The garrison defending a territory, plus air and border units from the owner's allies. */
+/** Territories of a nation currently under assault, the given one included. */
+export function frontsAgainst(world: World, nationId: string, territoryId?: string): number {
+  const ids = new Set<string>(territoryId ? [territoryId] : []);
+  for (const op of world.operations ?? []) {
+    if (op.status === 'active' && world.territories[op.territoryId]?.ownerId === nationId) ids.add(op.territoryId);
+  }
+  return ids.size;
+}
+
+/** A conquered territory with no land link back to its holder: supplies cannot reach it. */
+export function isEncircled(world: World, territoryId: string): boolean {
+  const territory = world.territories[territoryId];
+  const owner = world.nations[territory?.ownerId ?? ''];
+  if (!territory || !owner || owner.homeId === territoryId) return false;
+  const neighbors = neighborsOf(territoryId);
+  return neighbors.length > 0 && !neighbors.some((id) => world.territories[id]?.ownerId === owner.id);
+}
+
+/**
+ * The garrison defending a territory, plus air and border units from the owner's allies.
+ * An army is in one place at a time: every extra front under attack thins each garrison.
+ */
 export function defenders(world: World, territoryId: string, attackerId: string): Contributor[] {
   const territory = world.territories[territoryId];
   const owner = world.nations[territory.ownerId];
   if (!owner?.alive) return [];
   const home = owner.homeId === territoryId;
+  const fronts = Math.max(1, frontsAgainst(world, owner.id, territoryId));
+  const groundSplit = 1 / (1 + 0.75 * (fronts - 1));
+  const airSplit = 1 / (1 + 0.4 * (fronts - 1));
+  const supply = isEncircled(world, territoryId) ? 0.6 : 1;
   const garrison = scale(owner.inventory, (unitId) => {
     const category = UNITS[unitId].category;
     if (category === 'airDefense') return home ? 0.6 : 0.25;
-    if (isAirUnit(unitId)) return home ? 0.5 : 0.25;
-    return home ? 0.5 : 0.2;
+    if (isAirUnit(unitId)) return (home ? 0.5 : 0.25) * airSplit;
+    return (home ? 0.5 : 0.2) * groundSplit * supply;
   });
   const contributors: Contributor[] = [{ nationId: owner.id, force: garrison }];
   for (const allyId of alliesOf(world, owner.id)) {
     if (allyId === attackerId || areAllied(world, allyId, attackerId)) continue;
     const ally = world.nations[allyId];
     const borders = landAccess(world, allyId, territoryId) === 'direct';
+    // A partner already defending its own land has little to spare.
+    const busy = 1 / (1 + 0.75 * frontsAgainst(world, allyId));
     const support = scale(ally.inventory, (unitId) => {
       const category = UNITS[unitId].category;
-      if (category === 'fighter' || category === 'drone') return 0.1;
-      if (borders && isOccupyingUnit(unitId)) return 0.08;
+      if (category === 'fighter' || category === 'drone') return 0.1 * busy;
+      if (borders && isOccupyingUnit(unitId)) return 0.08 * busy;
       return 0;
     });
     if (Object.keys(support).length) contributors.push({ nationId: allyId, force: support });
   }
   return contributors;
+}
+
+/** Battlefield conditions shown on the map as icons and folded into every engagement. */
+export type BattleCondition = 'combined' | 'unbalanced' | 'entrenched' | 'fatigue' | 'urban' | 'winter' | 'mud' | 'supply' | 'collapse';
+
+export type Conditions = {
+  list: BattleCondition[];
+  attack: number;
+  defense: number;
+  /** Multiplier on ground gained (never on ground lost). */
+  progress: number;
+  /** Multiplier on the defender's land losses. */
+  defenderLosses: number;
+};
+
+const INFANTRY = new Set<UnitCategory>(['infantry', 'heavyInfantry', 'special']);
+const FIRES = new Set<UnitCategory>(['artillery', 'mortar']);
+const AIR = new Set<UnitCategory>(['fighter', 'bomber', 'drone']);
+
+/**
+ * Real-war friction: arms that work together, prepared defences, exhausted offensives,
+ * city fighting, the season, and a threatened rear. Previews use the same rules (week 0).
+ */
+export function battleConditions(
+  world: World, attackerId: string, territoryId: string, force: Inventory, fromId: string | null, operationId?: string,
+): Conditions {
+  const out: Conditions = { list: [], attack: 1, defense: 1, progress: 1, defenderLosses: 1 };
+  const territory = world.territories[territoryId];
+  const defender = world.nations[territory?.ownerId ?? ''];
+  if (!territory || !defender) return out;
+  const units = entries(force);
+  const has = (set: Set<UnitCategory>) => units.some(([id]) => set.has(UNITS[id].category));
+  const infantry = has(INFANTRY);
+  const armor = units.some(([id]) => UNITS[id].category === 'armor');
+  const ground = infantry || armor || has(FIRES);
+
+  // الأسلحة المشتركة: مشاة تمسك الأرض، مدرعات تخترق، مدفعية تمهّد، وطيران يغطي.
+  if (ground) {
+    const arms = [infantry, armor, has(FIRES), has(AIR)].filter(Boolean).length;
+    if (armor && !infantry) {
+      out.attack *= 0.8;
+      out.list.push('unbalanced');
+    } else if (arms === 1) {
+      out.attack *= 0.85;
+      out.list.push('unbalanced');
+    } else if (arms >= 3) {
+      out.attack *= 1 + 0.06 * arms;
+      out.list.push('combined');
+    }
+  }
+
+  const op = operationId ? world.operations?.find((row) => row.id === operationId) : undefined;
+  const weeks = op ? world.tick - op.startedTick : 0;
+  // خطوط محصّنة: أول أسابيع الهجوم تصطدم بدفاعات مجهزة مسبقاً.
+  const fortified = Math.max(0, 0.25 - weeks * 0.05);
+  if (fortified > 0 && territory.control >= 90) {
+    out.defense *= 1 + fortified;
+    out.list.push('entrenched');
+  }
+  // نقطة الذروة: كل هجوم يفقد زخمه مع طول الأسابيع وتراكم الخسائر.
+  if (op) {
+    const lost = Object.values(op.report?.attackerLosses ?? {}).reduce((n, v) => n + (v ?? 0), 0);
+    const left = Object.values(op.force).reduce((n, v) => n + (v ?? 0), 0);
+    const share = lost / Math.max(1, lost + left);
+    const fatigue = clamp(1 - weeks * 0.003, 0.75, 1) * clamp(1 - share * 0.6, 0.65, 1);
+    if (fatigue < 0.9) out.list.push('fatigue');
+    out.attack *= fatigue;
+  }
+  // حرب المدن: آخر ثلث من أرض الدولة الأم يُنتزع شارعاً شارعاً.
+  if (defender.homeId === territoryId && territory.control < 35 && ground) {
+    out.progress *= 0.5;
+    out.defense *= 1.15;
+    out.list.push('urban');
+  }
+  // الطقس: شتاء الشمال يجمّد المدرعات، وموحل الربيع يبطئ كل شيء.
+  const lat = CAPITALS[territoryId]?.lat ?? 0;
+  const month = tickDate(world.tick).getUTCMonth();
+  const winter = (lat > 38 && (month === 11 || month <= 1)) || (lat < -38 && month >= 5 && month <= 7);
+  const mud = lat > 46 && (month === 2 || month === 3);
+  if (winter && ground) {
+    out.attack *= armor ? 0.8 : 0.9;
+    out.progress *= 0.7;
+    out.list.push('winter');
+  } else if (mud && ground) {
+    out.progress *= 0.75;
+    out.list.push('mud');
+  }
+  // خط إمداد مهدد: قاعدة الانطلاق نفسها تحت الهجوم.
+  const base = fromId ? world.territories[fromId] : undefined;
+  if (base && base.contestedBy && base.control < 70) {
+    out.attack *= 0.85;
+    out.list.push('supply');
+  }
+  // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
+  if (territory.contestedBy === attackerId && territory.control < 25) {
+    out.defenderLosses *= 1.5;
+    out.list.push('collapse');
+  }
+  return out;
 }
 
 type Evaluation = {
@@ -254,6 +445,7 @@ function evaluate(
   mode: AttackMode,
   noise: [number, number],
   strategy: StrategyDef = STRATEGIES.standard,
+  conditions?: Conditions,
 ): Evaluation {
   let airA = 0;
   let strikeA = 0;
@@ -304,8 +496,8 @@ function evaluate(
       }
     }
   }
-  attackPower *= noise[0];
-  defensePower *= noise[1];
+  attackPower *= noise[0] * (conditions?.attack ?? 1);
+  defensePower *= noise[1] * (conditions?.defense ?? 1);
   return {
     attackPower,
     defensePower,
@@ -315,29 +507,49 @@ function evaluate(
   };
 }
 
+/** Units tied up in a nation's active operations; unavailable for new fronts unless excluded. */
+export function committedForce(world: World, nationId: string, excludeOperationId?: string): Inventory {
+  const committed: Inventory = {};
+  for (const op of world.operations ?? []) {
+    if (op.status !== 'active' || op.attackerId !== nationId) continue;
+    if (excludeOperationId && op.id === excludeOperationId) continue;
+    for (const [unitId, count] of Object.entries(op.force) as [UnitId, number][]) {
+      if (count > 0) committed[unitId] = (committed[unitId] ?? 0) + count;
+    }
+  }
+  return committed;
+}
+
 export function validateForce(
   world: World,
   attackerId: string,
   territoryId: string,
   force: Inventory,
   mode: AttackMode,
+  excludeOperationId?: string,
 ): string | null {
   const attacker = world.nations[attackerId];
   const territory = world.territories[territoryId];
-  if (!attacker?.alive) return 'الدولة المهاجمة خارج اللعبة.';
-  if (!territory) return 'الإقليم غير موجود.';
-  if (territory.ownerId === attackerId) return 'هذا الإقليم تحت سيطرتك.';
-  if (areAllied(world, attackerId, territory.ownerId)) return 'لا يمكن مهاجمة حليف. انسحب من التحالف أولاً.';
-  if (!world.nations[territory.ownerId]?.alive) return 'الإقليم بلا حكومة قائمة.';
+  if (!attacker?.alive) return tr('الدولة المهاجمة خارج اللعبة.', 'The attacking nation is out of the game.');
+  if (!territory) return tr('الإقليم غير موجود.', 'Territory not found.');
+  if (territory.ownerId === attackerId) return tr('هذا الإقليم تحت سيطرتك.', 'You already control this territory.');
+  if (areAllied(world, attackerId, territory.ownerId)) return tr('لا يمكن مهاجمة حليف. انسحب من التحالف أولاً.', 'You cannot attack an ally. Leave the alliance first.');
+  if (!world.nations[territory.ownerId]?.alive) return tr('الإقليم بلا حكومة قائمة.', 'The territory has no standing government.');
   const units = entries(force);
-  if (!units.length) return 'اختر وحدات للمعركة.';
+  if (!units.length) return tr('اختر وحدات للمعركة.', 'Choose units for the battle.');
+  const committed = committedForce(world, attackerId, excludeOperationId);
   for (const [unitId, count] of units) {
-    if (count > (attacker.inventory[unitId] ?? 0)) return `لا تملك هذا العدد من ${UNITS[unitId].name}.`;
+    const available = (attacker.inventory[unitId] ?? 0) - (committed[unitId] ?? 0);
+    if (count > available) {
+      return (committed[unitId] ?? 0) > 0
+        ? tr(`المتاح من ${UNITS[unitId].name} للجبهة الجديدة ${available} فقط؛ الباقي ملتزم بعمليات قائمة.`, `Only ${available} ${UNITS[unitId].name} are free for a new front; the rest are committed.`)
+        : tr(`لا تملك هذا العدد من ${UNITS[unitId].name}.`, `You don't have that many ${UNITS[unitId].name}.`);
+    }
   }
   if (mode === 'overseas') {
     const blocked = units.find(([unitId]) => !canDeployOverseas(unitId));
     if (blocked) {
-      return `${UNITS[blocked[0]].name} لا تصل: الإقليم ليس على حدودك ولا حدود حليف. استخدم الطيران والكوماندوز فقط.`;
+      return tr(`${UNITS[blocked[0]].name} لا تصل: الإقليم ليس على حدودك ولا حدود حليف. استخدم الطيران والكوماندوز فقط.`, `${UNITS[blocked[0]].name} cannot reach: the territory borders neither you nor an ally. Use aircraft and commandos only.`);
     }
   }
   return null;
@@ -364,10 +576,12 @@ export function previewBattle(
     terrainOf(territoryId),
     mode,
     [1, 1],
-    STRATEGIES[plan.strategy ?? 'standard'],
+    effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'),
+    battleConditions(world, attackerId, territoryId, force, typeof launch === 'string' ? null : launch.fromId),
   );
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   return {
+    conditions: battleConditions(world, attackerId, territoryId, force, typeof launch === 'string' ? null : launch.fromId).list,
     mode,
     ratio: evaluation.ratio,
     airSuperiority: evaluation.airSuperiority,
@@ -411,23 +625,23 @@ function recordBattle(world: World, battle: BattleLog): void {
   if (world.battles.length > MAX_BATTLE_LOG) world.battles.length = MAX_BATTLE_LOG;
 }
 
-export const TARGET_LABELS: Record<StrikeTarget, string> = {
-  front: 'الجيش على الجبهة',
-  capital: 'العاصمة',
-  airport: 'المطارات',
-  port: 'الموانئ',
-  oil: 'حقول النفط',
-  mines: 'المناجم',
-};
+export const TARGET_LABELS: Record<StrikeTarget, string> = labels({
+  front: ['الجيش على الجبهة', 'The army at the front'],
+  capital: ['العاصمة', 'The capital'],
+  airport: ['المطارات', 'Airports'],
+  port: ['الموانئ', 'Ports'],
+  oil: ['حقول النفط', 'Oil fields'],
+  mines: ['المناجم', 'Mines'],
+});
 
-export const TARGET_HINTS: Record<StrikeTarget, string> = {
-  front: 'تدمير قوات العدو والتقدم في أرضه. أضرار اقتصادية محدودة.',
-  capital: 'ضربة للعاصمة: انهيار اقتصادي أكبر وتقدم أسرع، لكن ضحايا مدنيين وإدانة دولية.',
-  airport: 'يُسقط مستوى من المطارات ويقطع دخل الطيران.',
-  port: 'يُسقط مستوى من الموانئ ويعطل الملاحة ورسوم العبور.',
-  oil: 'يوقف إنتاج النفط أسابيع ويُسقط مستوى استخراج، ويرفع سعر النفط عالمياً.',
-  mines: 'يُسقط مستوى من المناجم ويقطع دخل الذهب والمعادن.',
-};
+export const TARGET_HINTS: Record<StrikeTarget, string> = labels({
+  front: ['تدمير قوات العدو والتقدم في أرضه. أضرار اقتصادية محدودة.', 'Destroy enemy forces and advance into their land. Limited economic damage.'],
+  capital: ['ضربة للعاصمة: انهيار اقتصادي أكبر وتقدم أسرع، لكن ضحايا مدنيين وإدانة دولية.', 'Strike the capital: bigger economic collapse and faster gains, but civilian casualties and condemnation.'],
+  airport: ['يُسقط مستوى من المطارات ويقطع دخل الطيران.', 'Knocks out an airport level and cuts aviation income.'],
+  port: ['يُسقط مستوى من الموانئ ويعطل الملاحة ورسوم العبور.', 'Knocks out a port level and disrupts shipping and transit fees.'],
+  oil: ['يوقف إنتاج النفط أسابيع ويُسقط مستوى استخراج، ويرفع سعر النفط عالمياً.', 'Halts oil output for weeks, knocks out an extraction level and lifts world oil prices.'],
+  mines: ['يُسقط مستوى من المناجم ويقطع دخل الذهب والمعادن.', 'Knocks out a mining level and cuts gold and mineral income.'],
+});
 
 /** Targets that exist in a territory: infrastructure can only be hit once it has been built. */
 export function availableTargets(world: World, territoryId: string): StrikeTarget[] {
@@ -476,22 +690,25 @@ function applyWarDamage(
   const assets: RepairClaim['assets'] = {};
   const levels = battle.ratio > 3 ? 2 : 1;
   if (battle.success) {
-    const knock = (key: 'airport' | 'port' | 'mining' | 'extraction', label: string) => {
+    const knock = (key: 'airport' | 'port' | 'mining' | 'extraction') => {
       const lost = Math.min(territory[key], levels);
       territory[key] -= lost;
       if (key === 'mining') assets.mining = lost;
       else if (key === 'extraction') assets.extraction = lost;
       else assets[key] = lost;
-      destroyed = lost ? `${label}: −${lost} مستوى` : label;
+      const label = () => TARGET_LABELS[battle.target];
+      const outage = key === 'extraction'
+        ? () => tr(` · توقف الإنتاج ${territory.outage} أسبوع`, ` · output halted ${territory.outage} weeks`)
+        : () => '';
+      destroyed = bi(() => (lost ? `${label()}: −${lost} ${tr('مستوى', lost === 1 ? 'level' : 'levels')}` : label()) + outage());
     };
-    if (battle.target === 'airport') knock('airport', 'المطارات');
-    if (battle.target === 'port') knock('port', 'الموانئ');
-    if (battle.target === 'mines') knock('mining', 'المناجم');
+    if (battle.target === 'airport') knock('airport');
+    if (battle.target === 'port') knock('port');
+    if (battle.target === 'mines') knock('mining');
     if (battle.target === 'oil') {
-      knock('extraction', 'حقول النفط');
       territory.outage = Math.max(territory.outage ?? 0, battle.ratio > 3 ? 12 : 8);
+      knock('extraction');
       world.oilPrice = Math.min(150, world.oilPrice + 3);
-      destroyed = `${destroyed} · توقف الإنتاج ${territory.outage} أسبوع`;
     }
   }
 
@@ -505,15 +722,21 @@ function applyWarDamage(
     for (const nation of Object.values(world.nations)) {
       if (nation.alive && nation.id !== battle.attackerId) adjustRelation(world, battle.attackerId, nation.id, -2);
     }
-    const city = CAPITALS[battle.territoryId]?.name ?? territory.name;
+    const city = () => CAPITALS[battle.territoryId]?.name ?? placeName(world, battle.territoryId);
     logEvent(
       world,
       'war',
-      `${attacker.name} قصفت ${city}: ${civilians.toLocaleString('en-US')} ضحية مدنية وخسائر اقتصادية ${Math.round(damage).toLocaleString('en-US')} مليون $. إدانة دولية واسعة.`,
+      () => tr(
+        `${nationName(world, attacker.id)} قصفت ${city()}: ${civilians.toLocaleString('en-US')} ضحية مدنية وخسائر اقتصادية ${Math.round(damage).toLocaleString('en-US')} مليون $. إدانة دولية واسعة.`,
+        `${nationName(world, attacker.id)} bombed ${city()}: ${civilians.toLocaleString('en-US')} civilian casualties and $${Math.round(damage).toLocaleString('en-US')}M in economic losses. Widespread international condemnation.`,
+      ),
       [battle.attackerId, territory.ownerId],
     );
   } else if (battle.target !== 'front' && battle.success) {
-    logEvent(world, 'war', `${attacker.name} ضربت ${TARGET_LABELS[battle.target]} في ${territory.name} (${destroyed}).`, [
+    logEvent(world, 'war', () => tr(
+      `${nationName(world, attacker.id)} ضربت ${TARGET_LABELS[battle.target]} في ${placeName(world, battle.territoryId)} (${say(destroyed)}).`,
+      `${nationName(world, attacker.id)} struck ${TARGET_LABELS[battle.target]} in ${placeName(world, battle.territoryId)} (${say(destroyed)}).`,
+    ), [
       battle.attackerId,
       territory.ownerId,
     ]);
@@ -525,12 +748,23 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
   if (isAtWar(world, attackerId, targetId)) return;
   world.wars.push({ a: attackerId, b: targetId, startTick: world.tick, initiatorId: attackerId });
   adjustRelation(world, attackerId, targetId, -40);
+  const standings = powerStandings(world);
+  const rankOf = (id: string) => standings.findIndex((row) => row.id === id);
+  const attackerRank = rankOf(attackerId);
+  const targetRank = rankOf(targetId);
+  const greatPowerWar = attackerRank !== -1 && targetRank !== -1 && attackerRank < 8 && targetRank < 8;
   logEvent(
     world,
     'war',
-    `${nationName(world, attackerId)} أعلنت الحرب على ${nationName(world, targetId)}.`,
+    () => greatPowerWar
+      ? tr(
+        `حرب كبرى: ${nationName(world, attackerId)} تنخرط في مواجهة مباشرة مع ${nationName(world, targetId)}. أسواق النفط ترتجف وأنظار العالم مشدودة إلى الجبهات.`,
+        `Major war: ${nationName(world, attackerId)} enters direct confrontation with ${nationName(world, targetId)}. Oil markets tremble and the world watches the fronts.`,
+      )
+      : tr(`${nationName(world, attackerId)} أعلنت الحرب على ${nationName(world, targetId)}.`, `${nationName(world, attackerId)} declared war on ${nationName(world, targetId)}.`),
     [attackerId, targetId],
   );
+  if (greatPowerWar) world.oilPrice = Math.min(150, world.oilPrice + 2);
 
   const joined: string[] = [];
   for (const allyId of alliesOf(world, targetId)) {
@@ -549,7 +783,10 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
     logEvent(
       world,
       'war',
-      `${joined.length} دولة من حلف ${nationName(world, targetId)} دخلت الحرب دفاعاً عنه.`,
+      () => tr(
+        `${joined.length} دولة من حلف ${nationName(world, targetId)} دخلت الحرب دفاعاً عنه.`,
+        `${joined.length} ${joined.length === 1 ? 'ally' : 'allies'} of ${nationName(world, targetId)} entered the war in its defence.`,
+      ),
       [attackerId, targetId, ...joined],
     );
   }
@@ -571,17 +808,41 @@ function eliminate(world: World, loserId: string, victorId: string): void {
   for (const offer of world.offers) {
     if (offer.status === 'pending' && (offer.buyerId === loserId || offer.sellerId === loserId)) {
       offer.status = 'rejected';
-      offer.reason = 'سقطت حكومة أحد الطرفين.';
+      offer.reason = bi(() => tr('سقطت حكومة أحد الطرفين.', 'One side\'s government fell.'));
       offer.resolvedTick = world.tick;
       if (offer.buyerId !== loserId) world.nations[offer.buyerId].treasury += offer.total;
     }
   }
+  // رعب سياسي: سقوط دولة كاملة يخيف الجميع من المنتصر.
+  for (const nation of Object.values(world.nations)) {
+    if (nation.alive && nation.id !== victorId) adjustRelation(world, victorId, nation.id, -12);
+  }
   logEvent(
     world,
     'war',
-    `سقطت ${loser.name} بالكامل في يد ${nationName(world, victorId)}.`,
+    () => tr(
+      `سقطت ${nationName(world, loserId)} بالكامل في يد ${nationName(world, victorId)}، والعالم يراقب المنتصر بقلق متزايد.`,
+      `${nationName(world, loserId)} has fallen entirely to ${nationName(world, victorId)}; the world watches the victor with growing unease.`,
+    ),
     [loserId, victorId],
   );
+}
+
+/**
+ * How far the front moves. Gains start below parity (a 0.6:1 push still bites into the line);
+ * a clearly beaten assault lets the defender counterattack and retake ground it had lost.
+ */
+function frontProgress(
+  ratio: number, ongoing: boolean, strategy: StrategyDef, hasOccupier: boolean, control: number, holdsGround: boolean,
+): number {
+  const bite = ratio >= 1 ? 1 : clamp((ratio - 0.6) / 0.4, 0, 1);
+  const full = ongoing
+    ? clamp((100 / Math.max(1, 104 / ratio ** 1.4)) * strategy.controlMult, 0.1, 100)
+    : clamp(18 * Math.sqrt(ratio) * strategy.controlMult, 8, 36);
+  if (!hasOccupier) return ratio > 1 ? Math.max(0, Math.min(Math.round(full / 3), control - 1)) : 0;
+  if (bite > 0) return full * bite;
+  if (!holdsGround) return 0;
+  return -clamp((0.6 - ratio) * (ongoing ? 8 : 25), 0.5, ongoing ? 5 : 20);
 }
 
 /** Resolves a battle in place. Returns a report, or an error message when the order is invalid. */
@@ -592,14 +853,15 @@ export function performAttack(
   force: Inventory,
   plan: AttackPlan = {},
   ongoing = false,
+  operationId?: string,
 ): BattleReport | string {
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   if (typeof launch === 'string') return launch;
   const { mode, fromId } = launch;
-  const error = validateForce(world, attackerId, territoryId, force, mode);
+  const error = validateForce(world, attackerId, territoryId, force, mode, operationId);
   if (error) return error;
   const strategyKey = plan.strategy ?? 'standard';
-  const strategy = STRATEGIES[strategyKey];
+  const strategy = effectiveStrategy(world, attackerId, territoryId, strategyKey);
   const territory = world.territories[territoryId];
   const defenderId = territory.ownerId;
   const defenderPowerBefore = militaryPower(world, defenderId);
@@ -611,6 +873,7 @@ export function performAttack(
   const attackers: Contributor[] = [{ nationId: attackerId, force }];
   const defending = defenders(world, territoryId, attackerId);
   for (const ally of defending.slice(1)) adjustRelation(world, attackerId, ally.nationId, -5);
+  const conditions = battleConditions(world, attackerId, territoryId, force, fromId, operationId);
   const evaluation = evaluate(
     world,
     attackers,
@@ -619,29 +882,32 @@ export function performAttack(
     mode,
     [between(world, 0.9, 1.1), between(world, 0.9, 1.1)],
     strategy,
+    conditions,
   );
   const { ratio, airSuperiority, aaFactor } = evaluation;
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   const attackerWon = ratio > 1;
-  let controlDamage = 0;
-  if (attackerWon) {
-    // A decisive battle still takes several assaults to occupy a territory, leaving
-    // defenders time to rally and counterattack instead of ending a front in one blow.
-    const damage = ongoing
-      ? clamp(100 / Math.max(1, 104 / ratio ** 1.4) * strategy.controlMult, 0.1, 100)
-      : clamp(Math.round(18 * Math.sqrt(ratio) * strategy.controlMult), 8, 36);
-    controlDamage = hasOccupier ? damage : Math.min(Math.round(damage / 3), territory.control - 1);
-    territory.control -= controlDamage;
-  }
+  const rawProgress = frontProgress(ratio, ongoing, strategy, hasOccupier, territory.control, territory.contestedBy === attackerId);
+  const progress = rawProgress > 0 ? rawProgress * conditions.progress : rawProgress;
+  territory.control = clamp(territory.control - progress, 0, 100);
+  const controlDamage = Math.max(0, progress);
   const captured = hasOccupier && territory.control <= 0;
-  if (attackerWon && hasOccupier && !captured) {
+  if (hasOccupier && !captured && progress > 0) {
     territory.contestedBy = attackerId;
     territory.frontFrom = fromId;
+    territory.frontPin = plan.pin ?? null;
+  } else if (territory.contestedBy === attackerId && territory.control >= 100) {
+    // صُدّ الهجوم بالكامل: عاد الخط إلى الحدود.
+    territory.contestedBy = null;
+    territory.frontFrom = null;
+    territory.frontPin = null;
   }
+  // تكتيك خاطف بلا غطاء جوي: الأرتال المكشوفة تُستهدف من الجو.
+  const exposed = strategyKey === 'blitz' && airSuperiority < 0.5 ? 1.35 : 1;
 
   const landAttackLoss = ongoing
-    ? clamp((0.03 / ratio ** 0.4) * strategy.attackerLossMult, 0.005, 0.3)
-    : clamp((0.12 / ratio ** 0.7) * strategy.attackerLossMult, 0.02, 0.7);
+    ? clamp((0.03 / ratio ** 0.4) * strategy.attackerLossMult * exposed, 0.005, 0.3)
+    : clamp((0.12 / ratio ** 0.7) * strategy.attackerLossMult * exposed, 0.02, 0.7);
   const landDefenseLoss = ongoing
     ? clamp(0.03 * ratio ** 0.4 * strategy.defenderLossMult, 0.005, 0.4)
     : clamp((0.12 * ratio ** 0.7 + (attackerWon ? 0.1 : 0)) * strategy.defenderLossMult, 0.02, 0.95);
@@ -654,10 +920,10 @@ export function performAttack(
   const defenderLosses = applyLosses(world, defending, (unitId) => {
     const def = UNITS[unitId];
     if (def.category === 'airDefense') {
-      return clamp(airSuperiority * (ongoing ? 0.02 : 0.08) + (captured ? 0.3 : 0), 0, 0.6);
+      return clamp(airSuperiority * (ongoing ? 0.02 : 0.08) * strategy.airSuppression + (captured ? 0.3 : 0), 0, 0.6);
     }
-    if (isAirUnit(unitId)) return clamp(airSuperiority * (ongoing ? 0.04 : 0.15) * (1 - def.stealth), 0.003, 0.6);
-    return landDefenseLoss;
+    if (isAirUnit(unitId)) return clamp(airSuperiority * (ongoing ? 0.04 : 0.15) * (1 - def.stealth) * strategy.airSuppression, 0.003, 0.6);
+    return landDefenseLoss * conditions.defenderLosses;
   });
 
   const target = plan.target ?? 'front';
@@ -699,7 +965,21 @@ export function performAttack(
       ),
       0,
     ),
+    defendingAirDefense: defending.reduce(
+      (sum, contributor) => sum + entries(contributor.force).reduce(
+        (guns, [unitId, count]) => guns + (UNITS[unitId].category === 'airDefense' ? count : 0),
+        0,
+      ),
+      0,
+    ),
     armor: entries(force).some(([unitId]) => UNITS[unitId].category === 'armor'),
+    progress,
+    pin: plan.pin ?? null,
+    conditions: conditions.list,
+    encircled: isEncircled(world, territoryId),
+    pincerFromId: strategyKey === 'flank'
+      ? launchOptions(world, attackerId, territoryId).find((option) => option.id !== fromId)?.id ?? null
+      : null,
   };
   recordBattle(world, battleLog);
   if (harm.damage > 0 || Object.values(harm.assets).some((levels) => (levels ?? 0) > 0)) {
@@ -715,18 +995,37 @@ export function performAttack(
   }
 
   let eliminated = false;
-  const name = territory.name;
-  const attackerName = nationName(world, attackerId);
-  const defenderName = nationName(world, defenderId);
+  // Builders, not fixed strings: the log is rendered once per language.
+  const name = () => placeName(world, territoryId);
+  const attackerName = () => nationName(world, attackerId);
+  const defenderName = () => nationName(world, defenderId);
   if (captured) {
     territory.ownerId = attackerId;
     territory.control = CONTROL_AFTER_CAPTURE;
     territory.contestedBy = null;
     territory.frontFrom = null;
+    territory.frontPin = null;
     territory.gdp *= 0.85;
-    invalidateAggregates(world);
+    territory.annexedTick = world.tick;
     const defender = world.nations[defenderId];
-    logEvent(world, 'war', `${attackerName} سيطرت على ${name} بعد معركة مع ${defenderName}.`, [attackerId, defenderId]);
+    // ضم حقيقي: كل مرافق الإقليم (نفط، موانئ، مطارات، مناجم) صارت تدرّ على المحتل،
+    // والدولة الخاسرة تتلقى صدمة في بقية اقتصادها بقدر ما كان الإقليم يمثله.
+    const lostShare = territory.gdp / Math.max(1, territory.gdp + territoriesOf(world, defenderId).reduce((n, t) => n + t.gdp, 0));
+    for (const rest of territoriesOf(world, defenderId)) rest.gdp *= 1 - 0.25 * lostShare;
+    invalidateAggregates(world);
+    const gains = () => [
+      oilOutput(territory) > 0 ? tr(`نفط ${oilOutput(territory).toFixed(1)} مليون برميل/يوم`, `oil ${oilOutput(territory).toFixed(1)}M barrels/day`) : '',
+      territory.port > 0 || CHOKEPOINTS[territoryId] ? tr('الموانئ', 'ports') : '',
+      territory.airport > 0 ? tr('المطارات', 'airports') : '',
+      miningBase(territoryId) > 0 ? tr('المناجم', 'mines') : '',
+    ].filter(Boolean);
+    if (gains().length) {
+      logEvent(world, 'economy', () => tr(
+        `${attackerName()} ضمّت مرافق ${name()}: ${gains().join('، ')}. عائداتها صارت لها، وخسرتها ${defenderName()}.`,
+        `${attackerName()} annexed the assets of ${name()}: ${gains().join(', ')}. Their revenue is now its own; ${defenderName()} lost it.`,
+      ), [attackerId, defenderId]);
+    }
+    logEvent(world, 'war', () => tr(`${attackerName()} سيطرت على ${name()} بعد معركة مع ${defenderName()}.`, `${attackerName()} took ${name()} after a battle with ${defenderName()}.`), [attackerId, defenderId]);
     const remaining = territoriesOf(world, defenderId);
     if (!remaining.length) {
       eliminate(world, defenderId, attackerId);
@@ -738,16 +1037,29 @@ export function performAttack(
       defender.homeId = fallback.id;
     }
   } else if (!hasOccupier) {
-    logEvent(world, 'war', `${attackerName} نفذت ضربات جوية على ${name}.`, [attackerId, defenderId]);
-  } else if (attackerWon) {
+    logEvent(world, 'war', () => tr(`${attackerName()} نفذت ضربات جوية على ${name()}.`, `${attackerName()} carried out air strikes on ${name()}.`), [attackerId, defenderId]);
+  } else if (progress > 0) {
     logEvent(
       world,
       'war',
-      `${attackerName} تتقدم في ${name}؛ سيطرة ${defenderName} تراجعت إلى ${territory.control}٪.`,
+      () => ratio >= 3
+        ? tr(
+          `انتصار ساحق لـ${attackerName()} في ${name()} بميزان قوى ${ratio.toFixed(1)}:1؛ انهيار واسع في صفوف ${defenderName()} وسيطرته تراجعت إلى ${Math.round(territory.control)}٪.`,
+          `Crushing victory for ${attackerName()} in ${name()} at ${ratio.toFixed(1)}:1; ${defenderName()}'s lines collapse and its control falls to ${Math.round(territory.control)}%.`,
+        )
+        : tr(
+          `${attackerName()} تتقدم في ${name()}؛ سيطرة ${defenderName()} تراجعت إلى ${Math.round(territory.control)}٪.`,
+          `${attackerName()} advances in ${name()}; ${defenderName()}'s control falls to ${Math.round(territory.control)}%.`,
+        ),
       [attackerId, defenderId],
     );
   } else {
-    logEvent(world, 'war', `${defenderName} صدّت هجوم ${attackerName} على ${name}.`, [attackerId, defenderId]);
+    logEvent(world, 'war', () => progress < 0
+      ? tr(
+        `هجوم مضاد: ${defenderName()} تستعيد أرضاً في ${name()} (السيطرة ${Math.round(territory.control)}٪).`,
+        `Counterattack: ${defenderName()} retakes ground in ${name()} (control ${Math.round(territory.control)}%).`,
+      )
+      : tr(`${defenderName()} صدّت هجوم ${attackerName()} على ${name()}.`, `${defenderName()} repelled ${attackerName()}'s assault on ${name()}.`), [attackerId, defenderId]);
   }
 
   return {
@@ -771,6 +1083,7 @@ export function performAttack(
     attackerWon,
     captured,
     controlDamage,
+    progress,
     controlLeft: Math.max(0, territory.control),
     strikeOnly: !hasOccupier,
     alliedDefenders: defending.slice(1).map((c) => c.nationId),

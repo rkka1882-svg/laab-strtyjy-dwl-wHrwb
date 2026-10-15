@@ -26,13 +26,21 @@ export const COUNTRY_PRICES: Record<string, number> = Object.fromEntries(
 /** Priced nations from strongest to weakest. */
 export const PRICE_ORDER: string[] = TIERS.flatMap(([, ids]) => ids);
 
-/** Free nations big enough to play, handed out to players who enter at random without points. */
-export const FREE_POOL: string[] = Object.entries(NATION_TABLE)
-  .filter(
-    ([id, [gdpB, , , , personnelK]]) =>
-      !COUNTRY_PRICES[id] && !DEPENDENCIES[id] && gdpB >= 10 && personnelK != null,
-  )
-  .map(([id]) => id)
+/**
+ * Whether a nation is big enough to be fun to lead: every priced power, plus free nations
+ * with a real economy (≥ $40B) and army (≥ 20k troops). Micro-states like Brunei are out.
+ */
+export function isPlayable(id: string): boolean {
+  if (COUNTRY_PRICES[id]) return true;
+  const row = NATION_TABLE[id];
+  if (!row || DEPENDENCIES[id]) return false;
+  const [gdpB, , , , personnelK] = row;
+  return gdpB >= 40 && (personnelK ?? 0) >= 20;
+}
+
+/** Free playable nations, handed out to players who enter at random without points. */
+export const FREE_POOL: string[] = Object.keys(NATION_TABLE)
+  .filter((id) => !COUNTRY_PRICES[id] && isPlayable(id))
   .sort();
 
 export function countryPrice(id: string): number {

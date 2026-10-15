@@ -1,13 +1,17 @@
+import { bi, say, tr } from './i18n';
 import { declareWar, performAttack, previewBattle, resolveLaunch, validateForce } from './combat';
 import { UNITS, isAirUnit, isOccupyingUnit } from './data/units';
 import { inventoryPower } from './power';
-import { cloneWorld, isAtWar, logEvent, nationName } from './world';
+import { cloneWorld, isAtWar, logEvent, nationName, placeName, truceWeeks } from './world';
 import type { ActionResult, AttackPlan, CombatOperation, Inventory, UnitId, World } from './types';
 
 /** Estimated campaign weeks, not a timer guaranteeing victory. Similar armies can fight for years. */
 export function operationWeeks(ratio: number, ground: boolean): number {
   return Math.max(1, Math.min(ground ? 260 : 12, Math.ceil((ground ? 104 : 4) / Math.max(0.05, ratio) ** 1.4)));
 }
+
+/** One nation may open this many fronts at the same time, against the same enemy or several. */
+export const MAX_CONCURRENT_OPERATIONS = 3;
 
 function addLosses(a: Inventory, b: Inventory): Inventory {
   const sum = { ...a };
@@ -19,8 +23,16 @@ export function queueOperation(
   world: World, attackerId: string, territoryId: string, force: Inventory, plan: AttackPlan = {},
 ): CombatOperation | string {
   world.operations ??= [];
-  if (world.operations.some((op) => op.attackerId === attackerId && op.status === 'active')) {
-    return 'لديك عملية مستمرة؛ انتظر نتيجتها قبل إرسال قوات إلى عملية أخرى.';
+  const active = world.operations.filter((op) => op.attackerId === attackerId && op.status === 'active');
+  if (active.length >= MAX_CONCURRENT_OPERATIONS) {
+    return tr(`بلغت الحد الأقصى من الجبهات المفتوحة (${MAX_CONCURRENT_OPERATIONS}). انتظر انتهاء إحدى العمليات قبل فتح جبهة جديدة.`, `Front limit reached (${MAX_CONCURRENT_OPERATIONS}). Wait for an operation to end before opening another.`);
+  }
+  if (active.some((op) => op.territoryId === territoryId)) {
+    return tr('توجد عملية قائمة على هذا الإقليم بالفعل؛ عزّزها أو انتظر نتيجتها بدل فتح جبهة مكررة.', 'An operation is already under way here; wait for its outcome instead of opening a duplicate front.');
+  }
+  const defender = world.territories[territoryId]?.ownerId;
+  if (defender && truceWeeks(world, attackerId, defender) > 0) {
+    return tr(`هدنة سارية مع ${nationName(world, defender)} لمدة ${truceWeeks(world, attackerId, defender)} أسبوع.`, `Truce with ${nationName(world, defender)} for another ${truceWeeks(world, attackerId, defender)} weeks.`);
   }
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   if (typeof launch === 'string') return launch;
@@ -35,13 +47,15 @@ export function queueOperation(
     id, attackerId, defenderId, territoryId, force: { ...force }, plan: { ...plan },
     startedTick: world.tick, estimatedWeeks: operationWeeks(preview.ratio, ground), status: 'active',
     visual: {
-      id, operationId: id, tick: world.tick, territoryId, fromId: launch.fromId, attackerId, defenderId,
+      id, operationId: id, tick: world.tick, territoryId, fromId: launch.fromId, pin: plan.pin ?? null, attackerId, defenderId,
       attackerWon: false, captured: false, controlLeft: world.territories[territoryId].control,
       strategy: plan.strategy ?? 'standard', target: plan.target ?? 'front',
       air: entries.some(([unit, count]) => count > 0 && isAirUnit(unit)),
       attackingAircraft: entries.reduce((n, [unit, count]) => n + (isAirUnit(unit) ? count : 0), 0),
       defendingFighters: (Object.entries(preview.defenderForce) as [UnitId, number][]).reduce(
         (n, [unit, count]) => n + (UNITS[unit].category === 'fighter' ? count : 0), 0),
+      defendingAirDefense: (Object.entries(preview.defenderForce) as [UnitId, number][]).reduce(
+        (n, [unit, count]) => n + (UNITS[unit].category === 'airDefense' ? count : 0), 0),
       armor: entries.some(([unit, count]) => count > 0 && UNITS[unit].category === 'armor'),
       civilians: 0, damage: 0,
     },
@@ -50,7 +64,10 @@ export function queueOperation(
   world.operations.unshift(op);
   // Never discard active operations, but bound the archived summaries.
   world.operations = [...world.operations.filter((row) => row.status === 'active'), ...world.operations.filter((row) => row.status !== 'active').slice(0, 40)];
-  logEvent(world, 'war', `بدأت ${nationName(world, attackerId)} عملية في ${world.territories[territoryId].name}؛ المدة المقدرة ${op.estimatedWeeks} أسبوعاً، وتتغير حسب المقاومة والخسائر.`, [attackerId, defenderId]);
+  logEvent(world, 'war', () => tr(
+    `بدأت ${nationName(world, attackerId)} عملية في ${placeName(world, territoryId)}؛ المدة المقدرة ${op.estimatedWeeks} أسبوعاً، وتتغير حسب المقاومة والخسائر.`,
+    `${nationName(world, attackerId)} launched an operation in ${placeName(world, territoryId)}; estimated ${op.estimatedWeeks} weeks, depending on resistance and losses.`,
+  ), [attackerId, defenderId]);
   return op;
 }
 
@@ -70,15 +87,18 @@ function finish(world: World, op: CombatOperation, reason: string, cancelled = f
     op.report.durationWeeks = world.tick - op.startedTick;
     op.report.conclusion = reason;
   }
-  logEvent(world, 'war', `${nationName(world, op.attackerId)}: ${reason} في ${world.territories[op.territoryId]?.name ?? ''} بعد ${world.tick - op.startedTick} أسبوعاً.`, [op.attackerId, op.defenderId]);
+  logEvent(world, 'war', () => tr(
+    `${nationName(world, op.attackerId)}: ${say(reason)} في ${placeName(world, op.territoryId)} بعد ${world.tick - op.startedTick} أسبوعاً.`,
+    `${nationName(world, op.attackerId)}: ${say(reason)} in ${placeName(world, op.territoryId)} after ${world.tick - op.startedTick} weeks.`,
+  ), [op.attackerId, op.defenderId]);
 }
 
 export function withdrawOperation(world: World, operationId: string): ActionResult {
   const next = cloneWorld(world);
   const op = next.operations.find((row) => row.id === operationId && row.attackerId === next.playerId && row.status === 'active');
-  if (!op) return { world, ok: false, message: 'لا توجد عملية مستمرة تخصك بهذا الرقم.' };
-  finish(next, op, 'انسحبت القوات الباقية؛ لم يتحقق نصر نهائي', true);
-  return { world: next, ok: true, message: 'تم سحب القوات الباقية. الحرب لا تنتهي بالانسحاب؛ السلام يحتاج اتفاقاً وتعويضات.' };
+  if (!op) return { world, ok: false, message: tr('لا توجد عملية مستمرة تخصك بهذا الرقم.', 'You have no ongoing operation with that id.') };
+  finish(next, op, bi(() => tr('انسحبت القوات الباقية؛ لم يتحقق نصر نهائي', 'The remaining troops withdrew; no final victory')), true);
+  return { world: next, ok: true, message: tr('تم سحب القوات الباقية. الحرب لا تنتهي بالانسحاب؛ السلام يحتاج اتفاقاً وتعويضات.', 'Remaining troops withdrawn. Withdrawal does not end the war; peace needs an agreement and compensation.') };
 }
 
 /** Weekly engagements use surviving deployed units, never the original force repeatedly. */
@@ -87,14 +107,16 @@ export function advanceOperations(world: World): void {
     if (op.status !== 'active') continue;
     if (!world.nations[op.attackerId]?.alive || !world.nations[op.defenderId]?.alive ||
         world.territories[op.territoryId]?.ownerId !== op.defenderId || !isAtWar(world, op.attackerId, op.defenderId)) {
-      finish(world, op, 'توقفت العملية بسبب انتهاء الحرب أو تغير السيطرة', true);
+      finish(world, op, bi(() => tr('توقفت العملية بسبب انتهاء الحرب أو تغير السيطرة', 'Operation stopped: the war ended or control changed')), true);
       continue;
     }
     for (const [id, count] of Object.entries(op.force) as [UnitId, number][]) {
       op.force[id] = Math.min(count, world.nations[op.attackerId].inventory[id] ?? 0);
     }
-    if (inventoryPower(op.force) < 1) { finish(world, op, 'فشل الهجوم بعد نفاد القوات'); continue; }
-    const report = performAttack(world, op.attackerId, op.territoryId, op.force, op.plan, true);
+    // تثبيت الخط أو هدنة: القوات تبقى في مواقعها دون اشتباك، والأرض المأخوذة لا تُستعاد.
+    if (op.halted || truceWeeks(world, op.attackerId, op.defenderId) > 0) continue;
+    if (inventoryPower(op.force) < 1) { finish(world, op, bi(() => tr('فشل الهجوم بعد نفاد القوات', 'The assault failed: no troops left'))); continue; }
+    const report = performAttack(world, op.attackerId, op.territoryId, op.force, op.plan, true, op.id);
     if (typeof report === 'string') { finish(world, op, report, true); continue; }
     const last = world.battles[0];
     last.operationId = op.id;
@@ -110,17 +132,37 @@ export function advanceOperations(world: World): void {
       economicDamage: (previous?.economicDamage ?? 0) + report.economicDamage,
       civilians: (previous?.civilians ?? 0) + report.civilians,
       controlDamage: (previous?.controlDamage ?? 0) + report.controlDamage,
+      progress: (previous?.progress ?? 0) + (report.progress ?? 0),
       defenderPowerBefore: previous?.defenderPowerBefore ?? report.defenderPowerBefore,
       destroyed: report.destroyed ?? previous?.destroyed ?? null,
     };
     const losses = (Object.entries(report.defenderLosses) as [UnitId, number][]).filter(([, lost]) => lost > 0);
     if (losses.length) logEvent(world, 'war',
-      `خسائر ${nationName(world, op.defenderId)} وحلفائها في آخر اشتباك: ${losses.slice(0, 4).map(([unit, lost]) => `${UNITS[unit].name}: ${lost}`).join('، ')}. قوة الدولة تراجعت من ${Math.round(report.defenderPowerBefore ?? 0)} إلى ${Math.round(report.defenderPowerAfter ?? 0)}.`,
+      () => tr(
+        `خسائر ${nationName(world, op.defenderId)} وحلفائها في آخر اشتباك: ${losses.slice(0, 4).map(([unit, lost]) => `${UNITS[unit].name}: ${lost}`).join('، ')}. قوة الدولة تراجعت من ${Math.round(report.defenderPowerBefore ?? 0)} إلى ${Math.round(report.defenderPowerAfter ?? 0)}.`,
+        `${nationName(world, op.defenderId)} and allies lost in the latest clash: ${losses.slice(0, 4).map(([unit, lost]) => `${UNITS[unit].name}: ${lost}`).join(', ')}. Its strength fell from ${Math.round(report.defenderPowerBefore ?? 0)} to ${Math.round(report.defenderPowerAfter ?? 0)}.`,
+      ),
       [op.attackerId, op.defenderId]);
     const elapsed = world.tick - op.startedTick;
-    if (report.captured) finish(world, op, report.eliminated ? 'انتصار كامل وسقوط حكومة الخصم' : 'انتهت العملية بالسيطرة على الإقليم');
-    else if (report.strikeOnly && elapsed >= op.estimatedWeeks) finish(world, op, 'انتهت الغارات؛ نتيجة الضربات لا تعني احتلال الدولة');
-    else if (elapsed >= 312) finish(world, op, 'انتهت الحملة دون حسم بعد حرب استنزاف طويلة');
-    else if (inventoryPower(op.force) < 1) finish(world, op, 'فشل الهجوم بعد نفاد القوات');
+    if (report.captured) finish(world, op, report.eliminated ? bi(() => tr('انتصار كامل وسقوط حكومة الخصم', 'Total victory: the enemy government fell')) : bi(() => tr('انتهت العملية بالسيطرة على الإقليم', 'Operation ended with the territory taken')));
+    else if (report.strikeOnly && elapsed >= op.estimatedWeeks) finish(world, op, bi(() => tr('انتهت الغارات؛ نتيجة الضربات لا تعني احتلال الدولة', 'Raids over; strikes alone do not occupy a country')));
+    else if (elapsed >= 312) finish(world, op, bi(() => tr('انتهت الحملة دون حسم بعد حرب استنزاف طويلة', 'Campaign ended undecided after a long war of attrition')));
+    else if (inventoryPower(op.force) < 1) finish(world, op, bi(() => tr('فشل الهجوم بعد نفاد القوات', 'The assault failed: no troops left')));
   }
+}
+
+/** Hold the ground taken (or push on again). Troops stay deployed, so the line does not roll back. */
+export function haltOperation(world: World, operationId: string, halted: boolean): ActionResult {
+  const next = cloneWorld(world);
+  const op = next.operations.find((row) => row.id === operationId && row.attackerId === next.playerId && row.status === 'active');
+  if (!op) return { world, ok: false, message: tr('لا توجد عملية مستمرة تخصك هنا.', 'You have no ongoing operation here.') };
+  op.halted = halted;
+  const place = placeName(next, op.territoryId);
+  return {
+    world: next,
+    ok: true,
+    message: halted
+      ? tr(`أوقفت التقدم في ${place}؛ القوات تثبّت الخط الحالي.`, `Advance halted in ${place}; troops hold the current line.`)
+      : tr(`استؤنف الهجوم في ${place}.`, `Assault resumed in ${place}.`),
+  };
 }

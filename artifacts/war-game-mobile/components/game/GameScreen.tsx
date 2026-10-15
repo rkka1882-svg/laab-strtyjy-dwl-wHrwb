@@ -4,15 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChronicleTab } from '@/components/campaign/ChronicleTab';
-import { BattleReportSheet, DeploySheet } from '@/components/campaign/DeploySheet';
+import { BattleReportSheet, DeploySheet, type LaunchPin } from '@/components/campaign/DeploySheet';
 import { ForcesTab } from '@/components/campaign/ForcesTab';
 import { MarketTab } from '@/components/campaign/MarketTab';
 import { WorldTab } from '@/components/campaign/WorldTab';
-import { money, nationColor, percent, power } from '@/components/campaign/format';
-import { Button, Chip, Line, Pill, QuantityInput, Sheet, ui, type IconName } from '@/components/campaign/ui';
+import { count, money, nationColor, percent, power } from '@/components/campaign/format';
+import { Button, Chip, Glyph, Line, Pill, QuantityInput, Sheet, ui, type IconName } from '@/components/campaign/ui';
 import { COUNTRIES, getTerrainColor } from '@/constants/game';
 import {
   VICTORY_SHARE,
+  answerPeace,
+  isPlayable,
+  launchOptions,
+  proposePeace,
   areAllied,
   assignCountry,
   countryPrice,
@@ -25,11 +29,20 @@ import {
   nationName,
   playerDefeated,
   powerStandings,
+  respondToOffer,
   territoriesOf,
+  UNITS,
+  type ArmsOffer,
   type AttackPlan,
   type BattleReport,
   type Inventory,
+  type Proposal,
   type World,
+  isArabic,
+  labels,
+  placeName,
+  say,
+  tr,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign, Speed } from '@/hooks/useCampaign';
@@ -38,27 +51,41 @@ import { CountryPanel } from './CountryPanel';
 import { EconomyPanel } from './EconomyPanel';
 import { GameMap } from './GameMap';
 import { WarOverlay } from './WarOverlay';
+import { borderPoint } from './geometry';
 
 type Menu = 'military' | 'economy' | 'diplomacy' | 'market' | 'log';
-const MENUS: { key: Menu; label: string; icon: IconName }[] = [
-  { key: 'military', label: 'عسكري', icon: 'shield-half' },
-  { key: 'economy', label: 'اقتصاد', icon: 'trending-up' },
-  { key: 'diplomacy', label: 'دبلوماسية', icon: 'globe' },
-  { key: 'market', label: 'السوق', icon: 'cart' },
-  { key: 'log', label: 'السجل', icon: 'time' },
+const MENU_LABELS: Record<Menu, string> = labels({
+  military: ['عسكري', 'Military'],
+  economy: ['اقتصاد', 'Economy'],
+  diplomacy: ['دبلوماسية', 'Diplomacy'],
+  market: ['السوق', 'Market'],
+  log: ['السجل', 'Log'],
+});
+const MENUS: { key: Menu; icon: IconName }[] = [
+  { key: 'military', icon: 'shield-half' },
+  { key: 'economy', icon: 'trending-up' },
+  { key: 'diplomacy', icon: 'globe' },
+  { key: 'market', icon: 'cart' },
+  { key: 'log', icon: 'time' },
 ];
-const MENU_TITLES: Record<Menu, string> = {
-  military: 'القيادة العسكرية',
-  economy: 'الاقتصاد والاستثمار',
-  diplomacy: 'الدبلوماسية والعالم',
-  market: 'سوق السلاح',
-  log: 'سجل الأحداث',
-};
-const SPEEDS: { key: Speed; icon: IconName; label: string }[] = [
-  { key: 'paused', icon: 'pause', label: 'إيقاف' },
-  { key: 'normal', icon: 'play', label: 'عادي' },
-  { key: 'fast', icon: 'play-forward', label: 'سريع' },
-  { key: 'realtime', icon: 'hourglass-outline', label: '15 د' },
+const MENU_TITLES: Record<Menu, string> = labels({
+  military: ['القيادة العسكرية', 'Military command'],
+  economy: ['الاقتصاد والاستثمار', 'Economy & investment'],
+  diplomacy: ['الدبلوماسية والعالم', 'Diplomacy & world'],
+  market: ['سوق السلاح', 'Arms market'],
+  log: ['سجل الأحداث', 'Event log'],
+});
+const SPEED_LABELS: Record<Speed, string> = labels({
+  paused: ['إيقاف', 'Pause'],
+  normal: ['عادي', 'Normal'],
+  fast: ['سريع', 'Fast'],
+  realtime: ['15 د', '15 min'],
+});
+const SPEEDS: { key: Speed; icon: IconName }[] = [
+  { key: 'paused', icon: 'pause' },
+  { key: 'normal', icon: 'play' },
+  { key: 'fast', icon: 'play-forward' },
+  { key: 'realtime', icon: 'hourglass-outline' },
 ];
 const BACKDROP = 'rgba(10, 11, 14, 0.86)';
 
@@ -99,8 +126,8 @@ function useFill(world: World | null, mode: MapMode) {
 function useLabels(world: World | null) {
   return useMapLookup(Object.fromEntries(COUNTRIES.map(({ id }) => {
     const territory = world?.territories[id];
-    const label = !territory ? null : territory.ownerId === territory.originalOwnerId
-      ? territory.name : `${territory.name} ◂ ${world!.nations[territory.ownerId]?.name ?? ''}`;
+    // الأرض المضمومة جزء من كتلة الدولة المسيطرة: لا اسم مستقل لها.
+    const label = !territory || territory.ownerId !== territory.originalOwnerId ? null : placeName(world!, id);
     return [id, label];
   })));
 }
@@ -145,10 +172,10 @@ function FloatingPanel({ children, onClose }: { children: ReactNode; onClose: ()
         { backgroundColor: BACKDROP, borderColor: colors.border },
         layout.landscape
           ? { right: layout.side, top: layout.top + 52, bottom: layout.bottom + 64, width: layout.panelWidth }
-          : { left: 8, right: 8, bottom: layout.bottom + 64, maxHeight: layout.height * 0.46 },
+          : { left: 8, right: 8, bottom: layout.bottom + 62, maxHeight: layout.height * 0.38 },
       ]}
     >
-      <Pressable onPress={onClose} style={styles.panelClose} accessibilityLabel="إغلاق">
+      <Pressable onPress={onClose} style={styles.panelClose} accessibilityLabel={tr('إغلاق', 'Close')}>
         <Ionicons name="close" size={16} color={colors.mutedForeground} />
       </Pressable>
       <ScrollView contentContainerStyle={styles.panelBody} showsVerticalScrollIndicator={false}>
@@ -179,9 +206,38 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const [menu, setMenu] = useState<Menu | null>(null);
   const [mapMode, setMapMode] = useState<MapMode>('political');
   const [attackTarget, setAttackTarget] = useState<string | null>(null);
+  const [pickingPin, setPickingPin] = useState(false);
+  const [chosenPin, setChosenPin] = useState<LaunchPin | null>(null);
+  useEffect(() => {
+    setChosenPin(null);
+    setPickingPin(false);
+  }, [attackTarget]);
+  // Territories a rally point may be pinned in: own or allied land on the target's border,
+  // or (for an overseas airdrop) any territory the player holds.
+  const pinOptions = useMemo(() => {
+    if (!attackTarget) return { ids: [] as string[], overseas: false };
+    const options = launchOptions(world, playerId, attackTarget).map((option) => option.id);
+    return options.length
+      ? { ids: options, overseas: false }
+      : { ids: territoriesOf(world, playerId).map((t) => t.id), overseas: true };
+  }, [world, playerId, attackTarget]);
+  const pin: LaunchPin | null = useMemo(() => {
+    if (!attackTarget) return null;
+    if (chosenPin) return chosenPin;
+    const fromId = pinOptions.ids[0];
+    const point = fromId ? borderPoint(fromId, attackTarget) : null;
+    return point ? { fromId: pinOptions.overseas ? null : fromId, point } : null;
+  }, [attackTarget, chosenPin, pinOptions]);
   const [report, setReport] = useState<BattleReport | null>(null);
   const [sellerFilter, setSellerFilter] = useState<string | null>(null);
-  const [focus, setFocus] = useState({ key: 'start', ids: [playerId] });
+  const [focus, setFocus] = useState(() => ({ key: 'start', ids: territoriesOf(world, playerId).map((t) => t.id) }));
+  // عند بدء اللعب: تكبير على دولة اللاعب وإبراز حدودها كاملة بالأحمر حتى يتعرّف عليها.
+  const [intro, setIntro] = useState(true);
+  const [endDismissed, setEndDismissed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIntro(false), 7000);
+    return () => clearTimeout(timer);
+  }, []);
   const fill = useFill(world, mapMode);
   const sideColors = useMemo(
     () => ({ player: colors.landPlayer, ally: colors.landAlly, enemy: colors.destructive }),
@@ -198,20 +254,29 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const seenIncomingOperations = useRef(new Set(world.battles.filter((b) => b.defenderId === playerId).map((b) => b.operationId ?? b.id)));
   const { notify } = campaign;
   const homeIds = useMemo(() => territoriesOf(world, playerId).map((t) => t.id), [world, playerId]);
-  const operation = world.operations.find((op) => op.attackerId === playerId && op.status === 'active');
+  const selectedOwner = selectedId ? world.territories[selectedId]?.ownerId : null;
+  const selectedGroup = useMemo(
+    () => (selectedOwner ? territoriesOf(world, selectedOwner).map((t) => t.id) : undefined),
+    [world, selectedOwner],
+  );
+  const ownerFor = useCallback((id: string) => world.territories[id]?.ownerId ?? id, [world.territories]);
+  const myOperations = useMemo(
+    () => world.operations.filter((op) => op.attackerId === playerId && op.status === 'active'),
+    [world.operations, playerId],
+  );
   const seenOperations = useRef(new Set(world.operations.filter((op) => op.status !== 'active').map((op) => op.id)));
   useEffect(() => {
     for (const op of world.operations) {
       if (op.attackerId !== playerId || op.status === 'active' || seenOperations.current.has(op.id)) continue;
       seenOperations.current.add(op.id);
       if (op.report) setReport(op.report);
-      else notify(op.reason ?? 'توقفت العملية.', true);
+      else notify(op.reason ? say(op.reason) : tr('توقفت العملية.', 'Operation stopped.'), true);
     }
   }, [world.operations, playerId, notify]);
 
   useEffect(() => {
     if (world.winnerId === playerId && wallet.reward(world.campaignId)) {
-      notify(`انتصار! أُضيفت ${VICTORY_REWARD} نقطة إلى رصيدك.`);
+      notify(tr(`انتصار! أُضيفت ${VICTORY_REWARD} نقطة إلى رصيدك.`, `Victory! ${VICTORY_REWARD} points added to your balance.`));
     }
   }, [world.winnerId, world.campaignId, playerId, wallet, notify]);
 
@@ -223,22 +288,44 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
     const key = latest.operationId ?? latest.id;
     const newOperation = !seenIncomingOperations.current.has(key);
     seenIncomingOperations.current.add(key);
-    const place = world.territories[latest.territoryId].name;
+    const place = placeName(world, latest.territoryId);
     const attacker = nationName(world, latest.attackerId);
     notify(
       latest.captured
-        ? `سقط ${place} في يد ${attacker}!`
+        ? tr(`سقط ${place} في يد ${attacker}!`, `${place} has fallen to ${attacker}!`)
         : latest.attackerWon
-          ? `${attacker} تتقدم في ${place}: سيطرتك ${latest.controlLeft}٪`
-          : `صددت هجوم ${attacker} على ${place}.`,
+          ? tr(`${attacker} تتقدم في ${place}: سيطرتك ${Math.round(latest.controlLeft)}٪`, `${attacker} advances in ${place}: your control ${Math.round(latest.controlLeft)}%`)
+          : tr(`صددت هجوم ${attacker} على ${place}.`, `You repelled ${attacker}'s assault on ${place}.`),
       !latest.attackerWon,
     );
-    if ((newOperation || latest.captured) && !selectedId && !attackTarget && !operation && !menu) {
+    if ((newOperation || latest.captured) && !selectedId && !attackTarget && !myOperations.length && !menu) {
       setSelectedId(latest.territoryId);
       setFocus({ key: `battle-${latest.tick}-${latest.territoryId}`, ids: [latest.territoryId, ...(latest.fromId ? [latest.fromId] : [])] });
     }
     if (newOperation || latest.captured) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-  }, [world, playerId, notify, selectedId, attackTarget, operation, menu]);
+  }, [world, playerId, notify, selectedId, attackTarget, myOperations.length, menu]);
+
+  // تنبيهات فورية لطلبات شراء الأسلحة وعروض السلام الموجهة للاعب.
+  const [dealAlerts, setDealAlerts] = useState<DealAlertItem[]>([]);
+  const seenDealIds = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh: DealAlertItem[] = [];
+    for (const offer of world.offers) {
+      if (offer.sellerId !== playerId || offer.status !== 'pending' || seenDealIds.current.has(offer.id)) continue;
+      seenDealIds.current.add(offer.id);
+      fresh.push({ kind: 'deal', offer });
+    }
+    for (const proposal of world.proposals) {
+      if (proposal.toId !== playerId || seenDealIds.current.has(proposal.id)) continue;
+      seenDealIds.current.add(proposal.id);
+      fresh.push({ kind: 'peace', proposal });
+    }
+    if (fresh.length) {
+      setDealAlerts((queue) => [...queue, ...fresh]);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    }
+  }, [world.offers, world.proposals, playerId]);
+  const dismissDealAlert = useCallback(() => setDealAlerts((queue) => queue.slice(1)), []);
 
   function launch(force: Inventory, plan: AttackPlan) {
     if (!attackTarget) return;
@@ -257,13 +344,25 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       <GameMap
         fillFor={fill}
         selectedId={selectedId}
-        onSelect={(id) => {
+        onSelect={(id, point) => {
+          if (pickingPin) {
+            if (!pinOptions.ids.includes(id)) {
+              campaign.notify(pinOptions.overseas ? tr('اختر نقطة داخل أرضك.', 'Pick a spot inside your land.') : tr('اختر نقطة داخل أرضك أو أرض حليف على حدود الهدف.', 'Pick a spot in your or an ally\'s land on the target\'s border.'), false);
+              return;
+            }
+            setChosenPin({ fromId: pinOptions.overseas ? null : id, point });
+            setPickingPin(false);
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            return;
+          }
+          setIntro(false);
           setSelectedId(id);
           void Haptics.selectionAsync();
         }}
         labelFor={labels}
         overlay={(px) => (
           <WarOverlay world={world} px={px} colors={sideColors} selectedId={selectedId}
+            pinPreview={attackTarget && pin ? { point: pin.point, targetId: attackTarget, validIds: pickingPin ? pinOptions.ids : [] } : null}
             showResources={!!selectedId}
             labelResources={!!selectedId}
             showFacilities={!!selectedId}
@@ -272,26 +371,53 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         focusIds={focus.ids}
         focusKey={focus.key}
         homeIds={homeIds}
+        ownerFor={ownerFor}
+        selectedGroup={selectedGroup}
+        highlightIds={intro ? homeIds : undefined}
       />
 
-      {operation ? (
-        <View pointerEvents="none" style={{ position: 'absolute', left: layout.side, top: layout.top + 66, maxWidth: 320, padding: 10, borderRadius: 12, backgroundColor: BACKDROP }}>
-          <Text style={{ color: colors.warning, fontWeight: '700', textAlign: 'right' }}>
-            اشتباك مستمر · {world.territories[operation.territoryId]?.name}
-          </Text>
-          <Text style={{ color: colors.foreground, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
-            مرّ {world.tick - operation.startedTick} أسبوعاً · التقدير الأولي {operation.estimatedWeeks} أسبوعاً
-          </Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
-            {campaign.speed === 'paused' ? 'الزمن متوقف؛ شغّله لتتقدم المعركة.' : 'الخسائر والتقدم يُحسبان مع كل أسبوع. التقرير النهائي عند انتهاء العملية.'}
-          </Text>
-          {operation.report ? <Text style={{ color: colors.destructive, fontSize: 11, textAlign: 'right', marginTop: 4 }}>
-            خسائر العدو المتراكمة: {Object.values(operation.report.defenderLosses).reduce((n, value) => n + (value ?? 0), 0).toLocaleString('en-US')} وحدة
-          </Text> : null}
+      {myOperations.length ? (
+        <View pointerEvents="box-none" style={[styles.opStack, { left: layout.side, top: layout.top + 54 + (dealAlerts[0] ? 44 : 0) }]}>
+          {myOperations.map((operation, index) => {
+            const weeks = world.tick - operation.startedTick;
+            const kills = operation.report ? Object.values(operation.report.defenderLosses).reduce((n, value) => n + (value ?? 0), 0) : 0;
+            const firstAgainstEnemy = myOperations.findIndex((op) => op.defenderId === operation.defenderId) === index;
+            return (
+              <View key={operation.id} style={[styles.opChip, { backgroundColor: BACKDROP, borderColor: colors.border }]}>
+                <Pressable
+                  style={styles.opMain}
+                  onPress={() => setFocus({ key: `op-${operation.id}-${Date.now()}`, ids: [operation.territoryId] })}
+                  accessibilityLabel={tr(`اشتباك في ${placeName(world, operation.territoryId)}`, `Fighting in ${placeName(world, operation.territoryId)}`)}
+                >
+                  <Glyph name="fire" size={14} color={colors.warning} />
+                  <Text style={[styles.opName, { color: colors.foreground }]} numberOfLines={1}>
+                    {placeName(world, operation.territoryId)}
+                  </Text>
+                  <Glyph name="progress-clock" size={12} color={colors.mutedForeground} />
+                  <Text style={[styles.opMeta, { color: colors.mutedForeground }]}>{weeks}/{operation.estimatedWeeks}</Text>
+                  {kills ? (
+                    <>
+                      <Glyph name="target" size={12} color={colors.destructive} />
+                      <Text style={[styles.opMeta, { color: colors.destructive }]}>{count(kills)}</Text>
+                    </>
+                  ) : null}
+                </Pressable>
+                {firstAgainstEnemy ? (
+                  <Pressable
+                    onPress={() => campaign.apply(proposePeace(world, playerId, operation.defenderId))}
+                    style={[styles.opPeace, { backgroundColor: `${colors.success}33` }]}
+                    accessibilityLabel={tr(`عرض سلام على ${nationName(world, operation.defenderId)}`, `Offer peace to ${nationName(world, operation.defenderId)}`)}
+                  >
+                    <Glyph name="handshake" size={15} color={colors.success} />
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
         </View>
       ) : null}
       <View style={[styles.hud, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
-        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel="القائمة الرئيسية">
+        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
           <Ionicons name="home" size={16} color={colors.foreground} />
         </Pressable>
         <View style={styles.speedGroup}>
@@ -300,13 +426,13 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
               key={item.key}
               onPress={() => campaign.setSpeed(item.key)}
               style={[styles.speedButton, campaign.speed === item.key && { backgroundColor: colors.primary }]}
-              accessibilityLabel={item.label}
+              accessibilityLabel={SPEED_LABELS[item.key]}
             >
               <Ionicons name={item.icon} size={14} color={campaign.speed === item.key ? colors.primaryForeground : colors.foreground} />
             </Pressable>
           ))}
         </View>
-        <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel="طبقة الخريطة">
+        <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
           <Ionicons name={MODE_ICON[mapMode]} size={16} color={colors.foreground} />
         </Pressable>
         <View style={styles.hudStats}>
@@ -318,7 +444,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         </View>
         <Pressable onPress={() => setFocus({ key: `home-${Date.now()}`, ids: homeIds })} style={styles.hudTitle}>
           <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
-            {nation.name}
+            {nationName(world, playerId)}
           </Text>
           <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{dateLabel(world.tick)}</Text>
         </Pressable>
@@ -338,14 +464,14 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
               style={styles.menuButton}
             >
               <Ionicons name={item.icon} size={18} color={colors.foreground} />
-              <Text style={[styles.menuLabel, { color: colors.foreground }]}>{item.label}</Text>
+              <Text style={[styles.menuLabel, { color: colors.foreground }]}>{MENU_LABELS[item.key]}</Text>
               {badge ? <View style={[styles.badge, { backgroundColor: colors.destructive }]} /> : null}
             </Pressable>
           );
         })}
       </View>
 
-      {selectedId ? (
+      {selectedId && !attackTarget ? (
         <FloatingPanel onClose={() => setSelectedId(null)}>
           <CountryPanel
             campaign={campaign}
@@ -362,18 +488,20 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         </FloatingPanel>
       ) : null}
 
-      {world.winnerId || defeated ? (
-        <View style={styles.bannerWrap} pointerEvents="box-none">
-          <View style={[styles.banner, { backgroundColor: BACKDROP, borderColor: world.winnerId === playerId ? colors.success : colors.destructive }]}>
-            <Text style={[ui.strong, { color: colors.foreground, fontSize: 16, textAlign: 'center' }]}>
-              {world.winnerId === playerId
-                ? `انتصرت! أصبحت القوة العظمى المهيمنة (+${VICTORY_REWARD} نقطة)`
-                : defeated
-                  ? 'سقطت دولتك. انتهت حملتك.'
-                  : `انتهت الجولة: ${nationName(world, world.winnerId!)} هيمنت على العالم.`}
-            </Text>
-            <Button icon="refresh" label="حملة جديدة" onPress={onExit} />
-          </View>
+      {(world.winnerId || defeated) && !endDismissed ? (
+        // نهاية الحملة: تنبيه صغير فقط، واللاعب يبقى على الخريطة ويخرج متى شاء من زر الرئيسية.
+        <View style={[styles.endNote, { top: layout.top + 54, backgroundColor: BACKDROP, borderColor: world.winnerId === playerId ? colors.success : colors.destructive }]}>
+          <Glyph name={world.winnerId === playerId ? 'trophy' : 'flag-outline'} size={16} color={world.winnerId === playerId ? colors.success : colors.destructive} />
+          <Text style={[styles.endNoteText, { color: colors.foreground }]} numberOfLines={2}>
+            {world.winnerId === playerId
+              ? tr(`انتصرت! +${VICTORY_REWARD} نقطة`, `Victory! +${VICTORY_REWARD} points`)
+              : defeated
+                ? tr('سقطت دولتك', 'Your nation has fallen')
+                : tr(`${nationName(world, world.winnerId!)} هيمنت على العالم`, `${nationName(world, world.winnerId!)} dominates the world`)}
+          </Text>
+          <Pressable onPress={() => setEndDismissed(true)} style={styles.endClose} accessibilityLabel={tr('إغلاق', 'Close')}>
+            <Glyph name="close" size={14} color={colors.mutedForeground} />
+          </Pressable>
         </View>
       ) : null}
 
@@ -386,9 +514,77 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         ) : null}
         {menu === 'log' ? <ChronicleTab world={world} campaign={campaign} /> : null}
       </Sheet>
-      <DeploySheet world={world} territoryId={attackTarget} onClose={() => setAttackTarget(null)} onLaunch={launch} />
+      <DeploySheet world={world} territoryId={attackTarget} pin={pin} hidden={pickingPin} onPickPin={() => setPickingPin(true)}
+        onClose={() => setAttackTarget(null)} onLaunch={launch} />
+      {pickingPin ? (
+        <View style={[styles.pinBanner, { bottom: layout.bottom + 70, backgroundColor: BACKDROP, borderColor: colors.warning }]}>
+          <Glyph name="map-marker-radius" size={18} color={colors.warning} />
+          <Text style={[styles.pinBannerText, { color: colors.foreground }]} numberOfLines={2}>
+            {tr('اضغط داخل أرضك على الحدود لتحديد نقطة الانطلاق', 'Tap inside your land on the border to set the launch point')}
+          </Text>
+          <Pressable onPress={() => setPickingPin(false)} style={[styles.dealAlertButton, { backgroundColor: 'rgba(255,255,255,0.1)' }]} accessibilityLabel={tr('رجوع', 'Back')}>
+            <Glyph name="close-thick" size={15} color={colors.foreground} />
+          </Pressable>
+        </View>
+      ) : null}
       <BattleReportSheet world={world} report={report} onClose={() => setReport(null)} />
+      {dealAlerts[0] ? (
+        <DealAlertCard campaign={campaign} world={world} item={dealAlerts[0]} onDone={dismissDealAlert} />
+      ) : null}
     </>
+  );
+}
+
+type DealAlertItem = { kind: 'deal'; offer: ArmsOffer } | { kind: 'peace'; proposal: Proposal };
+
+/**
+ * A small one-line alert for incoming arms orders and peace offers, with accept / reject.
+ * It hides after a few seconds without cancelling the request, which stays answerable from its tab.
+ */
+function DealAlertCard({
+  campaign,
+  world,
+  item,
+  onDone,
+}: {
+  campaign: Campaign;
+  world: World;
+  item: DealAlertItem;
+  onDone: () => void;
+}) {
+  const colors = useColors();
+  const layout = useLayout();
+  const itemKey = item.kind === 'deal' ? item.offer.id : item.proposal.id;
+  useEffect(() => {
+    const timer = setTimeout(onDone, 6000);
+    return () => clearTimeout(timer);
+  }, [itemKey, onDone]);
+
+  function respond(accept: boolean) {
+    if (item.kind === 'deal') {
+      campaign.apply(respondToOffer(world, item.offer.id, accept));
+    } else {
+      campaign.apply(answerPeace(world, item.proposal.id, accept));
+    }
+    onDone();
+  }
+
+  const title =
+    item.kind === 'deal'
+      ? `${nationName(world, item.offer.buyerId)}: ${item.offer.quantity.toLocaleString('en-US')} × ${UNITS[item.offer.unitId].name} · ${money(item.offer.total)}`
+      : tr(`${nationName(world, item.proposal.fromId)} تعرض السلام`, `${nationName(world, item.proposal.fromId)} offers peace`);
+  const tone = item.kind === 'deal' ? colors.primary : colors.success;
+  return (
+    <View style={[styles.dealAlert, { top: layout.top + 54, backgroundColor: BACKDROP, borderColor: tone }]}>
+      <Glyph name={item.kind === 'deal' ? 'cart' : 'handshake'} size={16} color={tone} />
+      <Text style={[styles.dealAlertText, { color: colors.foreground }]} numberOfLines={1}>{title}</Text>
+      <Pressable onPress={() => respond(true)} style={[styles.dealAlertButton, { backgroundColor: tone }]} accessibilityLabel={tr('قبول', 'Accept')}>
+        <Glyph name="check-bold" size={15} color={colors.primaryForeground} />
+      </Pressable>
+      <Pressable onPress={() => respond(false)} style={[styles.dealAlertButton, { backgroundColor: 'rgba(255,255,255,0.1)' }]} accessibilityLabel={tr('رفض', 'Reject')}>
+        <Glyph name="close-thick" size={15} color={colors.destructive} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -399,7 +595,12 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
   const [selectedId, setSelectedId] = useState<string | null>('682');
   const [randomOpen, setRandomOpen] = useState(false);
   const [bid, setBid] = useState(0);
-  const fill = useFill(preview, 'political');
+  const politicalFill = useFill(preview, 'political');
+  // الدول الصغيرة جداً باهتة وغير قابلة للاختيار، كي لا يبدأ اللاعب بدولة مملة.
+  const fill = useCallback(
+    (id: string) => (isPlayable(preview.territories[id]?.ownerId ?? id) ? politicalFill(id) : '#2A2F33'),
+    [politicalFill, preview],
+  );
   const labels = useLabels(preview);
   const ranks = useMemo(() => new Map(powerStandings(preview).map((row, i) => [row.id, i + 1])), [preview]);
   const nationId = selectedId ? preview.territories[selectedId]?.ownerId : null;
@@ -408,65 +609,71 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
 
   function begin(id: string, cost: number) {
     if (!wallet.spend(cost)) {
-      campaign.notify('رصيد النقاط لا يكفي لهذه الدولة.', false);
+      campaign.notify(tr('رصيد النقاط لا يكفي لهذه الدولة.', 'Not enough points for this nation.'), false);
       return;
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     campaign.start(id);
-    campaign.notify(cost ? `بدأت قيادة ${preview.nations[id].name} مقابل ${cost} نقطة.` : `بدأت قيادة ${preview.nations[id].name}.`);
+    campaign.notify(cost
+      ? tr(`بدأت قيادة ${nationName(preview, id)} مقابل ${cost} نقطة.`, `You now lead ${nationName(preview, id)} for ${cost} points.`)
+      : tr(`بدأت قيادة ${nationName(preview, id)}.`, `You now lead ${nationName(preview, id)}.`));
   }
 
   return (
     <>
       <GameMap fillFor={fill} selectedId={nationId} onSelect={setSelectedId} labelFor={labels} />
       <View style={[styles.hud, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
-        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel="رجوع">
-          <Ionicons name="arrow-forward" size={16} color={colors.foreground} />
+        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('رجوع', 'Back')}>
+          <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={16} color={colors.foreground} />
         </Pressable>
-        <Button compact tone="secondary" icon="shuffle" label="دخول عشوائي" onPress={() => setRandomOpen(true)} />
+        <Button compact tone="secondary" icon="shuffle" label={tr('دخول عشوائي', 'Random entry')} onPress={() => setRandomOpen(true)} />
         <View style={styles.hudStats}>
-          <HudStat icon="diamond" value={`${wallet.points} نقطة`} tone={colors.warning} />
+          <HudStat icon="diamond" value={tr(`${wallet.points} نقطة`, `${wallet.points} pts`)} tone={colors.warning} />
         </View>
         <View style={styles.hudTitle}>
-          <Text style={[styles.hudNation, { color: colors.foreground }]}>اختر دولتك</Text>
-          <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>اضغط على أي دولة في الخريطة</Text>
+          <Text style={[styles.hudNation, { color: colors.foreground }]}>{tr('اختر دولتك', 'Choose your nation')}</Text>
+          <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{tr('اضغط على أي دولة في الخريطة', 'Tap any country on the map')}</Text>
         </View>
       </View>
       {nation && nationId ? (
         <FloatingPanel onClose={() => setSelectedId(null)}>
-          <Text style={[ui.strong, { color: colors.foreground, fontSize: 17 }]}>{nation.name}</Text>
+          <Text style={[ui.strong, { color: colors.foreground, fontSize: 17 }]}>{nationName(preview, nationId)}</Text>
           <View style={ui.wrap}>
-            <Pill label={price ? `السعر ${price} نقطة` : 'مجانية'} color={price ? colors.warning : colors.success} />
+            <Pill label={price ? tr(`السعر ${price} نقطة`, `Price ${price} pts`) : tr('مجانية', 'Free')} color={price ? colors.warning : colors.success} />
           </View>
-          <Line label="الناتج المحلي 2020" value={money(nationGdp(preview, nationId))} />
-          <Line label="القوة العسكرية" value={`${power(militaryPower(preview, nationId))} · المرتبة ${ranks.get(nationId) ?? '-'}`} />
-          <Line label="الإنفاق العسكري" value={percent(nation.milShare)} />
-          <Line label="الأقاليم" value={String(territoriesOf(preview, nationId).length)} />
+          <Line label={tr('الناتج المحلي 2020', 'GDP 2020')} value={money(nationGdp(preview, nationId))} />
+          <Line label={tr('القوة العسكرية', 'Military power')} value={tr(`${power(militaryPower(preview, nationId))} · المرتبة ${ranks.get(nationId) ?? '-'}`, `${power(militaryPower(preview, nationId))} · rank ${ranks.get(nationId) ?? '-'}`)} />
+          <Line label={tr('الإنفاق العسكري', 'Military spending')} value={percent(nation.milShare)} />
+          <Line label={tr('الأقاليم', 'Territories')} value={String(territoriesOf(preview, nationId).length)} />
           <Button
-            label={wallet.points >= price ? `ابدأ قيادة ${nation.name}${price ? ` · ${price} نقطة` : ''}` : `تحتاج ${price} نقطة (رصيدك ${wallet.points})`}
+            label={!isPlayable(nationId)
+              ? tr('دولة صغيرة جداً · اختر دولة أكبر', 'Too small · pick a bigger nation')
+              : wallet.points >= price
+                ? tr(`ابدأ قيادة ${nationName(preview, nationId)}${price ? ` · ${price} نقطة` : ''}`, `Lead ${nationName(preview, nationId)}${price ? ` · ${price} pts` : ''}`)
+                : tr(`تحتاج ${price} نقطة (رصيدك ${wallet.points})`, `Needs ${price} pts (you have ${wallet.points})`)}
             icon="flag"
-            disabled={wallet.points < price}
+            disabled={wallet.points < price || !isPlayable(nationId)}
             onPress={() => begin(nationId, price)}
           />
-          <Button compact tone="secondary" icon="add-circle-outline" label="شراء نقاط · قريباً" disabled onPress={() => undefined} />
+          <Button compact tone="secondary" icon="add-circle-outline" label={tr('شراء نقاط · قريباً', 'Buy points · soon')} disabled onPress={() => undefined} />
         </FloatingPanel>
       ) : null}
-      <Sheet visible={randomOpen} title="دخول عشوائي" onClose={() => setRandomOpen(false)}>
+      <Sheet visible={randomOpen} title={tr('دخول عشوائي', 'Random entry')} onClose={() => setRandomOpen(false)}>
         <Text style={[ui.text, { color: colors.mutedForeground }]}>
-          بلا نقاط تحصل على دولة لا يطلبها أحد. وإن قدّمت نقاطاً تحصل على أقوى دولة متاحة يغطيها مبلغك، وتدفع سعرها فقط.
+          {tr('بلا نقاط تحصل على دولة لا يطلبها أحد. وإن قدّمت نقاطاً تحصل على أقوى دولة متاحة يغطيها مبلغك، وتدفع سعرها فقط.', 'With no points you get a nation nobody has claimed. Offer points to get the strongest available nation they cover; you pay only its price.')}
         </Text>
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>النقاط المقدّمة (رصيدك {wallet.points})</Text>
+          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr(`النقاط المقدّمة (رصيدك ${wallet.points})`, `Points offered (you have ${wallet.points})`)}</Text>
           <QuantityInput value={Math.min(bid, wallet.points)} max={wallet.points} step={5} onChange={setBid} />
         </View>
         <View style={ui.wrap}>
           {[0, 10, 25, 50, 100, 150].filter((n) => n <= wallet.points).map((n) => (
-            <Chip key={n} label={n ? `${n}` : 'مجاناً'} active={Math.min(bid, wallet.points) === n} onPress={() => setBid(n)} />
+            <Chip key={n} label={n ? `${n}` : tr('مجاناً', 'Free')} active={Math.min(bid, wallet.points) === n} onPress={() => setBid(n)} />
           ))}
         </View>
         <Button
           icon="shuffle"
-          label="اختر لي دولة"
+          label={tr('اختر لي دولة', 'Pick a nation for me')}
           onPress={() => {
             const pick = assignCountry(Math.min(bid, wallet.points), (id) => !!preview.nations[id], Math.random);
             setRandomOpen(false);
@@ -484,7 +691,7 @@ function ToastView({ campaign }: { campaign: Campaign }) {
   const { toast, dismissToast } = campaign;
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(dismissToast, 3800);
+    const timer = setTimeout(dismissToast, 2800);
     return () => clearTimeout(timer);
   }, [toast, dismissToast]);
   if (!toast?.text) return null;
@@ -494,14 +701,14 @@ function ToastView({ campaign }: { campaign: Campaign }) {
       style={[
         styles.toast,
         {
-          top: layout.top + 54,
+          bottom: layout.bottom + 62,
           backgroundColor: BACKDROP,
           borderColor: toast.ok ? colors.success : colors.destructive,
         },
       ]}
     >
-      <Ionicons name={toast.ok ? 'checkmark-circle' : 'alert-circle'} size={16} color={toast.ok ? colors.success : colors.destructive} />
-      <Text style={[ui.text, styles.toastText, { color: colors.foreground }]}>{toast.text}</Text>
+      <Ionicons name={toast.ok ? 'checkmark-circle' : 'alert-circle'} size={14} color={toast.ok ? colors.success : colors.destructive} />
+      <Text style={[styles.toastText, { color: colors.foreground }]} numberOfLines={2}>{say(toast.text)}</Text>
     </Pressable>
   );
 }
@@ -515,7 +722,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 5,
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 8,
   },
@@ -527,18 +734,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
-  speedGroup: { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: 2, gap: 2 },
+  // Playback controls read left-to-right in both languages, like any media player.
+  speedGroup: { flexDirection: 'row', direction: 'ltr', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: 2, gap: 2 },
   speedButton: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  hudStats: { flex: 1, flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
-  hudStat: { flexDirection: 'row-reverse', alignItems: 'center', gap: 4 },
+  hudStats: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  hudStat: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   hudStatText: { fontSize: 12, fontWeight: '800' },
-  hudTitle: { alignItems: 'flex-end', maxWidth: 160 },
-  hudNation: { fontSize: 14, fontWeight: '800', writingDirection: 'rtl' },
-  hudDate: { fontSize: 10, writingDirection: 'rtl' },
+  hudTitle: { alignItems: 'flex-start', maxWidth: 160 },
+  hudNation: { fontSize: 14, fontWeight: '800' },
+  hudDate: { fontSize: 10 },
   menuBar: {
     position: 'absolute',
     alignSelf: 'center',
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     borderRadius: 16,
     borderWidth: 1,
     paddingHorizontal: 6,
@@ -546,24 +754,55 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   menuButton: { minWidth: 62, alignItems: 'center', paddingVertical: 5, paddingHorizontal: 6, gap: 2 },
-  menuLabel: { fontSize: 10, fontWeight: '700', writingDirection: 'rtl' },
+  menuLabel: { fontSize: 10, fontWeight: '700' },
   badge: { position: 'absolute', top: 3, right: 12, width: 8, height: 8, borderRadius: 4 },
   panel: { position: 'absolute', borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   panelClose: { position: 'absolute', top: 8, left: 8, zIndex: 2, width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
-  panelBody: { padding: 12, gap: 8 },
-  bannerWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  banner: { width: 340, maxWidth: '90%', borderRadius: 18, borderWidth: 1, padding: 16, gap: 12 },
+  panelBody: { padding: 10, gap: 7 },
+  endNote: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 320, paddingRight: 10, paddingLeft: 4, paddingVertical: 4, borderRadius: 16, borderWidth: 1, zIndex: 18 },
+  endNoteText: { flexShrink: 1, fontSize: 11, fontWeight: '800', textAlign: 'auto' },
+  endClose: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   toast: {
     position: 'absolute',
     alignSelf: 'center',
-    maxWidth: 520,
-    flexDirection: 'row-reverse',
+    maxWidth: 360,
+    marginHorizontal: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 18,
     borderWidth: 1,
+    zIndex: 20,
   },
-  toastText: { flexShrink: 1 },
+  toastText: { flexShrink: 1, fontSize: 11, lineHeight: 16, textAlign: 'auto' },
+  opStack: { position: 'absolute', maxWidth: 260, gap: 5 },
+  opChip: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, paddingLeft: 3, paddingRight: 9, minHeight: 32, gap: 4 },
+  opMain: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, paddingVertical: 5 },
+  opName: { fontSize: 11, fontWeight: '800', flexShrink: 1 },
+  opMeta: { fontSize: 10, fontWeight: '700' },
+  opPeace: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  pinBanner: {
+    position: 'absolute', alignSelf: 'center', maxWidth: 380, width: '86%', flexDirection: 'row', alignItems: 'center',
+    gap: 8, paddingLeft: 4, paddingRight: 10, paddingVertical: 5, borderRadius: 18, borderWidth: 1,
+  },
+  pinBannerText: { flex: 1, fontSize: 11, fontWeight: '700', textAlign: 'auto' },
+  dealAlert: {
+    position: 'absolute',
+    alignSelf: 'center',
+    maxWidth: 380,
+    width: '80%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 4,
+    paddingRight: 10,
+    paddingVertical: 4,
+    borderRadius: 18,
+    borderWidth: 1,
+    zIndex: 15,
+  },
+  dealAlertText: { flex: 1, fontSize: 11, fontWeight: '700', textAlign: 'auto' },
+  dealAlertButton: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
 });

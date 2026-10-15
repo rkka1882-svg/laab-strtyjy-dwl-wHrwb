@@ -1,6 +1,99 @@
+import { tr } from './i18n';
 import type { Terrain, TerrainKey, UnitCategory } from './types';
 
-const TERRAIN: Record<string, Terrain> = {
+const LABEL_EN: Record<string, string> = {
+  "غابات استوائية": "Tropical forest",
+  "جبال وهضاب": "Mountains & plateaus",
+  "جبال الأنديز": "Andes mountains",
+  "تضاريس جبلية": "Mountainous terrain",
+  "هضبة مرتفعة": "High plateau",
+  "هضبة الأناضول": "Anatolian plateau",
+  "هضبة إثيوبيا": "Ethiopian highlands",
+  "هضاب ومرتفعات": "Plateaus & highlands",
+  "مرتفعات القوقاز": "Caucasus highlands",
+  "مرتفعات ألبانية": "Albanian highlands",
+  "غابات وسهول": "Forests & plains",
+  "غابات وسهوب": "Forests & steppe",
+  "غابات وسلاسل جبلية": "Forests & ranges",
+  "غابات موسمية": "Monsoon forest",
+  "غابات مدغشقر": "Madagascar forests",
+  "غابات حوض الكونغو": "Congo Basin forest",
+  "غابات باردة": "Cold forests",
+  "غابات الشمال": "Boreal forest",
+  "غابات الأمازون": "Amazon rainforest",
+  "غابات": "Forests",
+  "صحراء ووادي النيل": "Desert & Nile valley",
+  "صحراء وهضاب": "Desert & plateaus",
+  "صحراء ليبيا الكبرى": "Great Libyan Desert",
+  "صحراء قيزيل قوم": "Kyzylkum Desert",
+  "صحراء النوبة": "Nubian Desert",
+  "صحراء": "Desert",
+  "سهول وهضبة": "Plains & plateau",
+  "سهول وهضاب": "Plains & plateaus",
+  "سهول ومرتفعات": "Plains & highlands",
+  "سهول وسلاسل جبلية": "Plains & mountain ranges",
+  "سهول وسافانا": "Plains & savanna",
+  "سهول مفتوحة": "Open plains",
+  "سهول شبه القارة": "Subcontinent plains",
+  "سهول ساحلية": "Coastal plains",
+  "سهول بين النهرين": "Mesopotamian plains",
+  "سهول الهضبة": "Plateau plains",
+  "سهول الدانوب": "Danube plains",
+  "سهول التشاكو": "Chaco plains",
+  "سهول أوروبا": "European plains",
+  "سهوب أوكرانيا": "Ukrainian steppe",
+  "سلاسل القوقاز": "Caucasus ranges",
+  "سفوح الهيمالايا": "Himalayan foothills",
+  "سافانا ودلتا": "Savanna & delta",
+  "دلتا الغانج": "Ganges delta",
+  "جزر جبلية": "Mountainous islands",
+  "جبال وساحل": "Mountains & coast",
+  "جبال لبنان": "Lebanon mountains",
+  "جبال شاهقة": "High mountains",
+  "جبال زاغروس": "Zagros mountains",
+  "جبال الهيمالايا": "Himalayas",
+  "جبال الساحل والداخل": "Coastal & inland mountains",
+  "جبال الحجر": "Hajar mountains",
+  "جبال الأطلس": "Atlas mountains",
+  "تلال ومرتفعات": "Hills & highlands",
+  "تلال وساحل": "Hills & coast",
+  "تضاريس متنوعة": "Varied terrain",
+  "الأنديز والمرتفعات": "Andes & highlands",
+  "أدغال استوائية": "Tropical jungle"
+};
+
+const RIVER_EN: Record<string, string> = {
+  "الأمازون": "Amazon",
+  "الدانوب": "Danube",
+  "الراين": "Rhine",
+  "السند": "Indus",
+  "الغانج": "Ganges",
+  "الغانج وبراهمابوترا": "Ganges & Brahmaputra",
+  "الفرات": "Euphrates",
+  "الفولغا": "Volga",
+  "الكونغو": "Congo",
+  "المسيسيبي": "Mississippi",
+  "الميكونغ": "Mekong",
+  "النيجر": "Niger",
+  "النيل": "Nile",
+  "اليانغتسي": "Yangtze",
+  "باراغواي": "Paraguay",
+  "تشاو فرايا": "Chao Phraya",
+  "دجلة والفرات": "Tigris & Euphrates",
+  "دنيبر": "Dnipro"
+};
+
+/** Terrain names and rivers follow the chosen language. */
+function localized(terrain: Terrain): Terrain {
+  const label = terrain.label;
+  const river = terrain.river;
+  const out = { ...terrain };
+  Object.defineProperty(out, 'label', { enumerable: true, get: () => tr(label, LABEL_EN[label] ?? label) });
+  if (river) Object.defineProperty(out, 'river', { enumerable: true, get: () => tr(river, RIVER_EN[river] ?? river) });
+  return out;
+}
+
+const RAW_TERRAIN: Record<string, Terrain> = {
   '004': { key: 'mountain', label: 'جبال شاهقة', defense: 34 },
   '008': { key: 'mountain', label: 'مرتفعات ألبانية', defense: 20 },
   '031': { key: 'mountain', label: 'سلاسل القوقاز', defense: 25 },
@@ -62,22 +155,26 @@ const TERRAIN: Record<string, Terrain> = {
   '894': { key: 'plain', label: 'سهول وهضبة', defense: 12 },
 };
 
-const FALLBACK: Terrain = { key: 'plain', label: 'سهول مفتوحة', defense: 10 };
+const TERRAIN: Record<string, Terrain> = Object.fromEntries(
+  Object.entries(RAW_TERRAIN).map(([id, terrain]) => [id, localized(terrain)]),
+);
+
+const FALLBACK: Terrain = localized({ key: 'plain', label: 'سهول مفتوحة', defense: 10 });
 
 export function terrainFor(id: string, nameEn = ''): Terrain {
   if (TERRAIN[id]) return TERRAIN[id];
   const name = nameEn.toLowerCase();
   if (['greenland', 'iceland', 'norway', 'finland'].some((n) => name.includes(n))) {
-    return { key: 'tundra', label: 'غابات باردة', defense: 17 };
+    return localized({ key: 'tundra', label: 'غابات باردة', defense: 17 });
   }
   if (name.includes('congo') || name.includes('gabon')) {
-    return { key: 'jungle', label: 'غابات استوائية', defense: 24 };
+    return localized({ key: 'jungle', label: 'غابات استوائية', defense: 24 });
   }
   if (['libya', 'algeria', 'mali'].some((n) => name.includes(n))) {
-    return { key: 'desert', label: 'صحراء', defense: 17 };
+    return localized({ key: 'desert', label: 'صحراء', defense: 17 });
   }
   if (name.includes('sweden') || name.includes('canada')) {
-    return { key: 'forest', label: 'غابات', defense: 15 };
+    return localized({ key: 'forest', label: 'غابات', defense: 15 });
   }
   return FALLBACK;
 }

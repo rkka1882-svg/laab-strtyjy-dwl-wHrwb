@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { answerRepairClaim, dateLabel, nationName, withdrawOperation, type BattleReport, type EventKind, type World } from '@/engine';
+import { answerRepairClaim, dateLabel, nationName, placeName, say, tr, withdrawOperation, type BattleReport, type EventKind, type World } from '@/engine';
 import { BattleReportSheet } from './DeploySheet';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
@@ -8,14 +8,14 @@ import { Button, Card, Chip, Empty, SectionTitle, ui } from './ui';
 import { money } from './format';
 
 type Filter = 'mine' | 'all' | EventKind;
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'mine', label: 'تخصني' },
-  { key: 'all', label: 'الكل' },
-  { key: 'war', label: 'حروب' },
-  { key: 'diplomacy', label: 'دبلوماسية' },
-  { key: 'market', label: 'سوق السلاح' },
-  { key: 'research', label: 'تقنية' },
-  { key: 'economy', label: 'اقتصاد' },
+const FILTERS: { key: Filter; label: () => string }[] = [
+  { key: 'mine', label: () => tr('تخصني', 'Mine') },
+  { key: 'all', label: () => tr('الكل', 'All') },
+  { key: 'war', label: () => tr('حروب', 'Wars') },
+  { key: 'diplomacy', label: () => tr('دبلوماسية', 'Diplomacy') },
+  { key: 'market', label: () => tr('سوق السلاح', 'Arms market') },
+  { key: 'research', label: () => tr('تقنية', 'Tech') },
+  { key: 'economy', label: () => tr('اقتصاد', 'Economy') },
 ];
 
 export function ChronicleTab({ world, campaign }: { world: World; campaign: Campaign }) {
@@ -46,57 +46,57 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
     <View style={ui.gap}>
       {operations.length ? (
         <>
-          <SectionTitle title="العمليات العسكرية وتقاريرها" subtitle="الاشتباكات مستمرة حسب زمن اللعبة. لا يُعلن النصر إلا عند الحسم." />
+          <SectionTitle title={tr('العمليات العسكرية وتقاريرها', 'Military operations & reports')} subtitle={tr('الاشتباكات مستمرة حسب زمن اللعبة. لا يُعلن النصر إلا عند الحسم.', 'Fighting runs on game time. Victory is declared only when decided.')} />
           {operations.slice(0, operationLimit).map((op) => (
             <Card key={op.id}>
               <Text style={[ui.strong, { color: op.status === 'active' ? colors.warning : colors.foreground }]}>
-                {world.territories[op.territoryId]?.name} · {op.status === 'active' ? 'اشتباك مستمر' : op.status === 'cancelled' ? 'عملية متوقفة' : 'انتهت العملية'}
+                {placeName(world, op.territoryId)} · {op.status === 'active' ? tr('اشتباك مستمر', 'Ongoing fighting') : op.status === 'cancelled' ? tr('عملية متوقفة', 'Operation stopped') : tr('انتهت العملية', 'Operation over')}
               </Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                المدة: {(op.finishedTick ?? world.tick) - op.startedTick} أسبوعاً · التقدير الأولي: {op.estimatedWeeks} أسبوعاً
+                {tr(`المدة: ${(op.finishedTick ?? world.tick) - op.startedTick} أسبوعاً · التقدير الأولي: ${op.estimatedWeeks} أسبوعاً`, `Duration: ${(op.finishedTick ?? world.tick) - op.startedTick} weeks · first estimate: ${op.estimatedWeeks} weeks`)}
               </Text>
-              {op.reason ? <Text style={[ui.text, { color: colors.foreground }]}>{op.reason}</Text> : null}
+              {op.reason ? <Text style={[ui.text, { color: colors.foreground }]}>{say(op.reason)}</Text> : null}
               {op.status === 'active' && op.attackerId === world.playerId ? (
-                <Button label="سحب القوات الباقية" tone="secondary" onPress={() => campaign.apply(withdrawOperation(world, op.id))} />
+                <Button label={tr('سحب القوات الباقية', 'Withdraw remaining troops')} tone="secondary" onPress={() => campaign.apply(withdrawOperation(world, op.id))} />
               ) : null}
-              {op.report && op.status !== 'active' ? <Button label="عرض تقرير العملية والخسائر" tone="secondary" onPress={() => setOperationReport(op.report!)} /> : null}
+              {op.report && op.status !== 'active' ? <Button label={tr('عرض تقرير العملية والخسائر', 'View operation report & losses')} tone="secondary" onPress={() => setOperationReport(op.report!)} /> : null}
             </Card>
           ))}
-          {operations.length > operationLimit ? <Button label="عرض عمليات وتقارير أقدم" tone="secondary" onPress={() => setOperationLimit((limit) => limit + 12)} /> : null}
+          {operations.length > operationLimit ? <Button label={tr('عرض عمليات وتقارير أقدم', 'Show older operations')} tone="secondary" onPress={() => setOperationLimit((limit) => limit + 12)} /> : null}
         </>
       ) : null}
       <BattleReportSheet world={world} report={operationReport} onClose={() => setOperationReport(null)} />
       {claims.length ? (
         <>
-          <SectionTitle title="ملف التعويضات والإصلاح" subtitle="مطالبات الخسائر وقرارات دفعها محفوظة هنا." />
+          <SectionTitle title={tr('ملف التعويضات والإصلاح', 'Compensation & repairs')} subtitle={tr('مطالبات الخسائر وقرارات دفعها محفوظة هنا.', 'Damage claims and payment decisions are kept here.')} />
           {claims.slice(0, claimLimit).map((claim) => (
             <Card key={claim.id}>
               <Text style={[ui.strong, { color: colors.foreground }]}>
-                {claim.recipientId === world.playerId ? 'تعويض وارد من' : 'تعويض إلى'}{' '}
+                {claim.recipientId === world.playerId ? tr('تعويض وارد من', 'Compensation from') : tr('تعويض إلى', 'Compensation to')}{' '}
                 {nationName(world, claim.recipientId === world.playerId ? claim.payerId : claim.recipientId)}
               </Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {world.territories[claim.territoryId]?.name ?? 'إقليم'} · {money(claim.amount)} · {dateLabel(claim.createdTick)}
+                {world.territories[claim.territoryId] ? placeName(world, claim.territoryId) : tr('إقليم', 'Territory')} · {money(claim.amount)} · {dateLabel(claim.createdTick)}
               </Text>
               <Text style={[ui.small, { color: claim.status === 'paid' ? colors.success : claim.status === 'pending' ? colors.warning : colors.destructive }]}>
-                {claim.status === 'paid' ? 'دُفع التعويض وأُعيد إصلاح الخسائر' : claim.status === 'pending' ? 'بانتظار قرار الدولة المتضررة' : 'رُفض العرض؛ ويبقى المبلغ مستحقاً عند السلام'}
+                {claim.status === 'paid' ? tr('دُفع التعويض وأُعيد إصلاح الخسائر', 'Paid; the damage was repaired') : claim.status === 'pending' ? tr('بانتظار قرار الدولة المتضررة', 'Awaiting the injured nation\'s decision') : tr('رُفض العرض؛ ويبقى المبلغ مستحقاً عند السلام', 'Rejected; the amount stays owed at peace')}
               </Text>
               {claim.status === 'pending' && claim.recipientId === world.playerId ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="success" icon="checkmark" label={`قبول واستلام ${money(claim.amount)}`} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
-                  <Button compact tone="danger" icon="close" label="رفض التعويض" onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
+                  <Button compact tone="danger" icon="close" label={tr('رفض التعويض', 'Reject')} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
                 </View>
               ) : null}
             </Card>
           ))}
           {claims.length > claimLimit ? (
-            <Button compact tone="secondary" icon="chevron-down" label={`عرض ${Math.min(20, claims.length - claimLimit)} مطالبات أقدم`} onPress={() => setClaimLimit((limit) => limit + 20)} />
+            <Button compact tone="secondary" icon="chevron-down" label={tr(`عرض ${Math.min(20, claims.length - claimLimit)} مطالبات أقدم`, `Show ${Math.min(20, claims.length - claimLimit)} older claims`)} onPress={() => setClaimLimit((limit) => limit + 20)} />
           ) : null}
         </>
       ) : null}
       <View style={ui.wrap}>
         {FILTERS.map((item) => (
-          <Chip key={item.key} label={item.label} active={filter === item.key} onPress={() => setFilter(item.key)} />
+          <Chip key={item.key} label={item.label()} active={filter === item.key} onPress={() => setFilter(item.key)} />
         ))}
       </View>
       {events.length ? (
@@ -108,22 +108,22 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
             </View>
             <View style={[styles.card, { backgroundColor: colors.card }]}>
               <Text style={[styles.date, { color: tone[event.kind] }]}>{dateLabel(event.tick)}</Text>
-              <Text style={[ui.text, { color: colors.foreground }]}>{event.text}</Text>
+              <Text style={[ui.text, { color: colors.foreground }]}>{say(event.text)}</Text>
             </View>
           </View>
         ))
       ) : (
-        <Empty icon="time-outline" title="لا أحداث بعد" subtitle="سيظهر هنا سجل قراراتك وأحداث العالم." />
+        <Empty icon="time-outline" title={tr('لا أحداث بعد', 'No events yet')} subtitle={tr('سيظهر هنا سجل قراراتك وأحداث العالم.', 'Your decisions and world events will appear here.')} />
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row-reverse', gap: 10 },
+  row: { flexDirection: 'row', gap: 10 },
   rail: { width: 12, alignItems: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 14 },
   line: { flex: 1, width: 1, marginTop: 4 },
   card: { flex: 1, borderRadius: 12, padding: 10, marginBottom: 6 },
-  date: { fontSize: 9, fontWeight: '800', textAlign: 'right', marginBottom: 3, writingDirection: 'rtl' },
+  date: { fontSize: 9, fontWeight: '800', textAlign: 'auto', marginBottom: 3 },
 });

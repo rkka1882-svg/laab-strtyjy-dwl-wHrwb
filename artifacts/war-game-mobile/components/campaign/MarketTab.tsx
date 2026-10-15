@@ -18,6 +18,8 @@ import {
   type UnitCategory,
   type UnitId,
   type World,
+  say,
+  tr,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
@@ -26,9 +28,9 @@ import { Button, Card, Chip, Empty, Line, Pill, QuantityInput, Sheet, ui } from 
 
 type Segment = 'buy' | 'deals' | 'incoming';
 const PRICE_LEVELS = [
-  { ratio: 0.9, label: 'سعر منخفض 90٪' },
-  { ratio: 1, label: 'سعر السوق' },
-  { ratio: 1.15, label: 'سعر مغرٍ 115٪' },
+  { ratio: 0.9, label: () => tr('سعر منخفض 90٪', 'Low price 90%') },
+  { ratio: 1, label: () => tr('سعر السوق', 'Market price') },
+  { ratio: 1.15, label: () => tr('سعر مغرٍ 115٪', 'Generous 115%') },
 ];
 const TRADABLE: UnitCategory[] = CATEGORY_ORDER.filter(
   (category) => !['infantry', 'heavyInfantry', 'special'].includes(category),
@@ -61,21 +63,21 @@ export function MarketTab({
   return (
     <View style={ui.gap}>
       <View style={ui.wrap}>
-        <Chip label="شراء أسلحة" active={segment === 'buy'} onPress={() => setSegment('buy')} />
-        <Chip label={`صفقاتي (${mine.filter((o) => o.status === 'pending').length})`} active={segment === 'deals'} onPress={() => setSegment('deals')} />
-        <Chip label={`طلبات واردة (${pendingIncoming})`} active={segment === 'incoming'} onPress={() => setSegment('incoming')} />
+        <Chip label={tr('شراء أسلحة', 'Buy weapons')} active={segment === 'buy'} onPress={() => setSegment('buy')} />
+        <Chip label={tr(`صفقاتي (${mine.filter((o) => o.status === 'pending').length})`, `My deals (${mine.filter((o) => o.status === 'pending').length})`)} active={segment === 'deals'} onPress={() => setSegment('deals')} />
+        <Chip label={tr(`طلبات واردة (${pendingIncoming})`, `Incoming (${pendingIncoming})`)} active={segment === 'incoming'} onPress={() => setSegment('incoming')} />
       </View>
 
       {segment === 'buy' ? (
         <>
           <Card>
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
-              يُخصم المبلغ ويُحجز عند إرسال العرض. إن وافق البائع تُسلَّم الأسلحة مع الأسبوع التالي، وإن رفض يُعاد المبلغ كاملاً.
+              {tr('يُخصم المبلغ ويُحجز عند إرسال العرض. إن وافق البائع تُسلَّم الأسلحة مع الأسبوع التالي، وإن رفض يُعاد المبلغ كاملاً.', 'The money is held when you send an offer. If the seller agrees the weapons arrive next week; if not, you are refunded in full.')}
             </Text>
             {sellerFilter ? (
               <View style={[ui.row, { justifyContent: 'space-between' }]}>
-                <Text style={[ui.text, { color: colors.foreground }]}>البائع: {nationName(world, sellerFilter)}</Text>
-                <Button compact tone="secondary" label="كل البائعين" onPress={onClearSeller} />
+                <Text style={[ui.text, { color: colors.foreground }]}>{tr('البائع:', 'Seller:')} {nationName(world, sellerFilter)}</Text>
+                <Button compact tone="secondary" label={tr('كل البائعين', 'All sellers')} onPress={onClearSeller} />
               </View>
             ) : null}
             <View style={ui.wrap}>
@@ -95,14 +97,14 @@ export function MarketTab({
                       <Text style={[ui.strong, { color: colors.primary }]}>{money(UNITS[id].cost)}</Text>
                     </View>
                     <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                      {UNITS[id].nameEn} · البائعون: {sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join('، ')}
+                      {tr(`${UNITS[id].nameEn} · البائعون: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join('، ')}`, `Sellers: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join(', ')}`)}
                     </Text>
                   </Card>
                 </Pressable>
               );
             })
           ) : (
-            <Empty icon="cart-outline" title="لا عروض في هذه الفئة" subtitle="جرّب فئة أخرى أو بائعاً آخر." />
+            <Empty icon="cart-outline" title={tr('لا عروض في هذه الفئة', 'No offers in this category')} subtitle={tr('جرّب فئة أخرى أو بائعاً آخر.', 'Try another category or seller.')} />
           )}
         </>
       ) : null}
@@ -111,7 +113,7 @@ export function MarketTab({
         mine.length ? (
           mine.map((offer) => <OfferCard key={offer.id} world={world} offer={offer} />)
         ) : (
-          <Empty icon="document-text-outline" title="لا صفقات بعد" subtitle="أرسل أول عرض شراء من تبويب الشراء." />
+          <Empty icon="document-text-outline" title={tr('لا صفقات بعد', 'No deals yet')} subtitle={tr('أرسل أول عرض شراء من تبويب الشراء.', 'Send your first purchase offer from the Buy tab.')} />
         )
       ) : null}
 
@@ -121,8 +123,8 @@ export function MarketTab({
             <OfferCard key={offer.id} world={world} offer={offer}>
               {offer.status === 'pending' ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="success" icon="checkmark" label={`قبول واستلام ${money(offer.total)}`} onPress={() => campaign.apply(respondToOffer(world, offer.id, true))} />
-                  <Button compact tone="danger" icon="close" label="رفض وإعادة المبلغ" onPress={() => campaign.apply(respondToOffer(world, offer.id, false))} />
+                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.apply(respondToOffer(world, offer.id, true))} />
+                  <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.apply(respondToOffer(world, offer.id, false))} />
                 </View>
               ) : null}
             </OfferCard>
@@ -130,8 +132,8 @@ export function MarketTab({
         ) : (
           <Empty
             icon="mail-outline"
-            title="لا طلبات شراء واردة"
-            subtitle="عندما تصنع أسلحة تطلبها دول أخرى ستصل طلباتها هنا، ولديك مهلة أربعة أسابيع للرد."
+            title={tr('لا طلبات شراء واردة', 'No incoming orders')}
+            subtitle={tr('عندما تصنع أسلحة تطلبها دول أخرى ستصل طلباتها هنا، ولديك مهلة أربعة أسابيع للرد.', 'When other nations want weapons you make, their orders arrive here; you have four weeks to reply.')}
           />
         )
       ) : null}
@@ -144,7 +146,7 @@ export function MarketTab({
 function OfferCard({ world, offer, children }: { world: World; offer: ArmsOffer; children?: ReactNode }) {
   const colors = useColors();
   const tone = offer.status === 'accepted' ? colors.success : offer.status === 'rejected' ? colors.destructive : colors.warning;
-  const label = offer.status === 'accepted' ? 'تمت' : offer.status === 'rejected' ? 'رُفضت · أعيد المبلغ' : 'بانتظار الرد';
+  const label = offer.status === 'accepted' ? tr('تمت', 'Done') : offer.status === 'rejected' ? tr('رُفضت · أعيد المبلغ', 'Rejected · refunded') : tr('بانتظار الرد', 'Awaiting reply');
   return (
     <Card>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
@@ -154,12 +156,12 @@ function OfferCard({ world, offer, children }: { world: World; offer: ArmsOffer;
         <Pill label={label} color={tone} />
       </View>
       <Text style={[ui.small, { color: colors.mutedForeground }]}>
-        {nationName(world, offer.buyerId)} ← {nationName(world, offer.sellerId)} · {money(offer.total)} · {monthLabel(offer.createdTick)}
+        {tr(`${nationName(world, offer.buyerId)} ← ${nationName(world, offer.sellerId)}`, `${nationName(world, offer.sellerId)} → ${nationName(world, offer.buyerId)}`)} · {money(offer.total)} · {monthLabel(offer.createdTick)}
         {offer.status === 'pending' && offer.sellerId === world.playerId
-          ? ` · يُلغى تلقائياً بعد ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسابيع`
+          ? tr(` · يُلغى تلقائياً بعد ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسابيع`, ` · auto-cancels in ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} weeks`)
           : ''}
       </Text>
-      {offer.reason ? <Text style={[ui.small, { color: colors.destructive }]}>{offer.reason}</Text> : null}
+      {offer.reason ? <Text style={[ui.small, { color: colors.destructive }]}>{say(offer.reason)}</Text> : null}
       {children}
     </Card>
   );
@@ -191,21 +193,21 @@ function UnitSheet({
   return (
     <Sheet visible title={def.name} onClose={onClose}>
       <Card>
-        <Line label="سعر التصدير" value={money(def.cost)} />
-        <Line label="هجوم أرضي / دفاع / قتال جوي" value={`${def.ground} / ${def.defense} / ${def.air}`} />
-        {def.antiAir ? <Line label="دفاع جوي" value={String(def.antiAir)} /> : null}
-        {def.stealth ? <Line label="الشبحية" value={percent(def.stealth, 0)} /> : null}
-        <Line label="سياسة التصدير" value={def.export === 'allies' ? 'للحلفاء والمقربين فقط' : 'مفتوحة'} />
+        <Line label={tr('سعر التصدير', 'Export price')} value={money(def.cost)} />
+        <Line label={tr('هجوم أرضي / دفاع / قتال جوي', 'Ground attack / defence / air combat')} value={`${def.ground} / ${def.defense} / ${def.air}`} />
+        {def.antiAir ? <Line label={tr('دفاع جوي', 'Air defence')} value={String(def.antiAir)} /> : null}
+        {def.stealth ? <Line label={tr('الشبحية', 'Stealth')} value={percent(def.stealth, 0)} /> : null}
+        <Line label={tr('سياسة التصدير', 'Export policy')} value={def.export === 'allies' ? tr('للحلفاء والمقربين فقط', 'Allies & close partners only') : tr('مفتوحة', 'Open')} />
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>الكمية</Text>
+          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('الكمية', 'Quantity')}</Text>
           <QuantityInput value={amount} max={Math.max(0, Math.floor(treasury / unitPrice))} step={5} onChange={setQuantity} />
         </View>
         <View style={ui.wrap}>
           {PRICE_LEVELS.map((level) => (
-            <Chip key={level.ratio} label={level.label} active={priceRatio === level.ratio} onPress={() => setPriceRatio(level.ratio)} />
+            <Chip key={level.ratio} label={level.label()} active={priceRatio === level.ratio} onPress={() => setPriceRatio(level.ratio)} />
           ))}
         </View>
-        <Line label="المبلغ المحجوز" value={money(amount * unitPrice)} tone={colors.primary} />
+        <Line label={tr('المبلغ المحجوز', 'Amount held')} value={money(amount * unitPrice)} tone={colors.primary} />
       </Card>
       {sellers.map((seller) => {
         const allied = areAllied(world, seller.nationId, playerId);
@@ -214,16 +216,16 @@ function UnitSheet({
             <View style={[ui.row, { justifyContent: 'space-between' }]}>
               <Text style={[ui.strong, { color: colors.foreground }]}>{nationName(world, seller.nationId)}</Text>
               <Pill
-                label={allied ? 'حليف' : `${Math.round(seller.relation)} · ${relationLabel(seller.relation)}`}
+                label={allied ? tr('حليف', 'Ally') : `${Math.round(seller.relation)} · ${relationLabel(seller.relation)}`}
                 color={allied || seller.relation >= 25 ? colors.success : seller.relation <= -25 ? colors.destructive : colors.mutedForeground}
               />
             </View>
-            <Text style={[ui.small, { color: colors.mutedForeground }]}>طاقة التصدير: {count(seller.capacity)} سنوياً</Text>
+            <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`طاقة التصدير: ${count(seller.capacity)} سنوياً`, `Export capacity: ${count(seller.capacity)} a year`)}</Text>
             <View style={ui.wrap}>
               <Button
                 compact
                 icon="cart-outline"
-                label="إرسال عرض شراء"
+                label={tr('إرسال عرض شراء', 'Send purchase offer')}
                 disabled={amount <= 0}
                 onPress={() => {
                   if (campaign.apply(placeArmsOffer(world, playerId, seller.nationId, unitId, amount, unitPrice)).ok) onClose();
@@ -234,7 +236,7 @@ function UnitSheet({
                   compact
                   tone="secondary"
                   icon="git-pull-request-outline"
-                  label={`ترخيص إنتاج محلي · ${money(licenseFee(unitId))}`}
+                  label={tr(`ترخيص إنتاج محلي · ${money(licenseFee(unitId))}`, `Local production licence · ${money(licenseFee(unitId))}`)}
                   onPress={() => campaign.apply(requestLicense(world, playerId, seller.nationId, unitId))}
                 />
               ) : null}

@@ -1,4 +1,5 @@
-import { cloneWorld, invalidateAggregates, logEvent, nationName } from './world';
+import { tr } from './i18n';
+import { cloneWorld, invalidateAggregates, logEvent, nationName, placeName } from './world';
 import type { ActionResult, RepairClaim, World } from './types';
 
 const MAX_REPAIR_CLAIMS = 240;
@@ -40,7 +41,10 @@ export function offerRepairs(
   logEvent(
     world,
     'war',
-    `${nationName(world, payerId)} تعرض تعويض ${nationName(world, recipientId)} عن أضرار ${world.territories[territoryId].name}: ${claim.amount.toLocaleString('en-US')} مليون $.`,
+    () => tr(
+      `${nationName(world, payerId)} تعرض تعويض ${nationName(world, recipientId)} عن أضرار ${placeName(world, territoryId)}: ${claim.amount.toLocaleString('en-US')} مليون $.`,
+      `${nationName(world, payerId)} offers ${nationName(world, recipientId)} $${claim.amount.toLocaleString('en-US')}M for damage in ${placeName(world, territoryId)}.`,
+    ),
     [payerId, recipientId],
   );
   return claim;
@@ -68,7 +72,10 @@ function settleClaim(world: World, claim: RepairClaim, forced = false): boolean 
   logEvent(
     world,
     'diplomacy',
-    `${forced ? 'دفعت معاهدة السلام' : 'قُبل التعويض'}: ${nationName(world, claim.payerId)} حوّلت ${claim.amount.toLocaleString('en-US')} مليون $ إلى ${nationName(world, claim.recipientId)} لإصلاح أضرار ${territory?.name ?? 'الحرب'}.`,
+    () => tr(
+      `${forced ? 'دفعت معاهدة السلام' : 'قُبل التعويض'}: ${nationName(world, claim.payerId)} حوّلت ${claim.amount.toLocaleString('en-US')} مليون $ إلى ${nationName(world, claim.recipientId)} لإصلاح أضرار ${territory ? placeName(world, territory.id) : 'الحرب'}.`,
+      `${forced ? 'Peace treaty paid' : 'Compensation accepted'}: ${nationName(world, claim.payerId)} transferred $${claim.amount.toLocaleString('en-US')}M to ${nationName(world, claim.recipientId)} to repair ${territory ? placeName(world, territory.id) : 'war'} damage.`,
+    ),
     [claim.payerId, claim.recipientId],
   );
   return true;
@@ -77,24 +84,24 @@ function settleClaim(world: World, claim: RepairClaim, forced = false): boolean 
 /** A claim is an offer to the attacked country: accepting it transfers the amount and rebuilds its losses. */
 export function answerRepairClaim(world: World, claimId: string, accept: boolean): ActionResult {
   const claim = world.repairClaims.find((item) => item.id === claimId);
-  if (!claim || claim.status !== 'pending') return { world, ok: false, message: 'طلب التعويض لم يعد متاحاً.' };
-  if (claim.recipientId !== world.playerId) return { world, ok: false, message: 'هذا الطلب ليس موجهاً إلى دولتك.' };
+  if (!claim || claim.status !== 'pending') return { world, ok: false, message: tr('طلب التعويض لم يعد متاحاً.', 'This compensation request is no longer available.') };
+  if (claim.recipientId !== world.playerId) return { world, ok: false, message: tr('هذا الطلب ليس موجهاً إلى دولتك.', 'This request is not addressed to your nation.') };
   const payer = world.nations[claim.payerId];
   if (!accept) {
     const next = cloneWorld(world);
     const request = next.repairClaims.find((item) => item.id === claimId)!;
     request.status = 'rejected';
     request.resolvedTick = next.tick;
-    logEvent(next, 'diplomacy', `رفضت ${nationName(next, request.recipientId)} تعويض ${nationName(next, request.payerId)}.`, [request.recipientId, request.payerId]);
-    return { world: next, ok: true, message: 'رُفض التعويض. يبقى مستحقاً عند التفاوض على السلام.' };
+    logEvent(next, 'diplomacy', () => tr(`رفضت ${nationName(next, request.recipientId)} تعويض ${nationName(next, request.payerId)}.`, `${nationName(next, request.recipientId)} rejected compensation from ${nationName(next, request.payerId)}.`), [request.recipientId, request.payerId]);
+    return { world: next, ok: true, message: tr('رُفض التعويض. يبقى مستحقاً عند التفاوض على السلام.', 'Compensation rejected. It stays owed when peace is negotiated.') };
   }
   if (!payer || payer.treasury < claim.amount) {
-    return { world, ok: false, message: `${nationName(world, claim.payerId)} لا تملك ما يكفي لدفع هذا التعويض.` };
+    return { world, ok: false, message: tr(`${nationName(world, claim.payerId)} لا تملك ما يكفي لدفع هذا التعويض.`, `${nationName(world, claim.payerId)} cannot afford this compensation.`) };
   }
   const next = cloneWorld(world);
   const request = next.repairClaims.find((item) => item.id === claimId)!;
   settleClaim(next, request);
-  return { world: next, ok: true, message: `قُبل التعويض واستلمت دولتك ${claim.amount.toLocaleString('en-US')} مليون $.` };
+  return { world: next, ok: true, message: tr(`قُبل التعويض واستلمت دولتك ${claim.amount.toLocaleString('en-US')} مليون $.`, `Compensation accepted: you received $${claim.amount.toLocaleString('en-US')}M.`) };
 }
 
 /** AI victims review incoming offers on their next week; player-facing offers stay in the inbox. */
@@ -111,7 +118,7 @@ export function resolveAiRepairClaims(world: World): void {
     } else {
       claim.status = 'rejected';
       claim.resolvedTick = world.tick;
-      logEvent(world, 'diplomacy', `${nationName(world, claim.recipientId)} رفضت عرض تعويض ${nationName(world, claim.payerId)} لعدم كفاية المبلغ أو الخزينة.`, [claim.recipientId, claim.payerId]);
+      logEvent(world, 'diplomacy', () => tr(`${nationName(world, claim.recipientId)} رفضت عرض تعويض ${nationName(world, claim.payerId)} لعدم كفاية المبلغ أو الخزينة.`, `${nationName(world, claim.recipientId)} turned down ${nationName(world, claim.payerId)}'s compensation: too little, or no funds.`), [claim.recipientId, claim.payerId]);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { UNITS } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
 import {
@@ -49,21 +50,21 @@ export function placeOrder(
   unitId: UnitId,
   quantity: number,
 ): string | null {
-  if (quantity <= 0) return 'حدّد كمية أكبر من صفر.';
+  if (quantity <= 0) return tr('حدّد كمية أكبر من صفر.', 'Choose a quantity above zero.');
   const capacity = annualCapacity(world, nation, unitId);
-  if (capacity <= 0) return 'لا تملك خط إنتاج لهذه الوحدة. اشترها من السوق أو طوّرها بالبحث.';
+  if (capacity <= 0) return tr('لا تملك خط إنتاج لهذه الوحدة. اشترها من السوق أو طوّرها بالبحث.', 'No production line for this unit. Buy it on the market or develop it through research.');
   const queued = nation.orders
     .filter((order) => order.unitId === unitId)
     .reduce((sum, order) => sum + order.remaining, 0);
   if (queued + quantity > capacity * 3) {
-    return 'خط الإنتاج محجوز لثلاث سنوات قادمة.';
+    return tr('خط الإنتاج محجوز لثلاث سنوات قادمة.', 'The production line is booked for the next three years.');
   }
   if (UNITS[unitId].source === 'population') {
     const cap = nationPopulation(world, nation.id) * 1e6 * MAX_PERSONNEL_SHARE;
-    if (personnel(nation) + quantity > cap) return 'بلغ عدد المجندين الحد الذي يحتمله السكان.';
+    if (personnel(nation) + quantity > cap) return tr('بلغ عدد المجندين الحد الذي يحتمله السكان.', 'Recruitment has reached what the population can bear.');
   }
   const cost = quantity * UNITS[unitId].cost;
-  if (cost > nation.treasury) return 'الخزينة لا تكفي لهذا الطلب.';
+  if (cost > nation.treasury) return tr('الخزينة لا تكفي لهذا الطلب.', 'Not enough treasury for this order.');
   nation.treasury -= cost;
   const existing = nation.orders.find((order) => order.unitId === unitId);
   if (existing) existing.remaining += quantity;
@@ -84,9 +85,12 @@ export function queueProduction(
   const weeks = Math.ceil(
     (quantity / Math.max(1, annualCapacity(next, nation, unitId))) * WEEKS_PER_YEAR,
   );
-  const message = `أُدرج ${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} في خطوط الإنتاج (~${weeks} أسبوع).`;
+  const message = () => tr(
+    `أُدرج ${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} في خطوط الإنتاج (~${weeks} أسبوع).`,
+    `${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} added to production (~${weeks} weeks).`,
+  );
   logEvent(next, 'economy', message, [nationId]);
-  return { world: next, ok: true, message };
+  return { world: next, ok: true, message: message() };
 }
 
 export function deliverProduction(world: World, nation: Nation): void {
@@ -120,14 +124,17 @@ export function newLineCapacity(unitId: UnitId): number {
 
 export function openProductionLine(world: World, nationId: string, unitId: UnitId): ActionResult {
   const nation = world.nations[nationId];
-  if (UNITS[unitId].source) return { world, ok: false, message: 'هذه الوحدة متاحة دائماً.' };
-  if (annualCapacity(world, nation, unitId) > 0) return { world, ok: false, message: 'تملك خط إنتاج لهذه الوحدة.' };
+  if (UNITS[unitId].source) return { world, ok: false, message: tr('هذه الوحدة متاحة دائماً.', 'This unit is always available.') };
+  if (annualCapacity(world, nation, unitId) > 0) return { world, ok: false, message: tr('تملك خط إنتاج لهذه الوحدة.', 'You already have a production line for this unit.') };
   const fee = lineFee(unitId);
-  if (nation.treasury < fee) return { world, ok: false, message: `فتح الخط يحتاج ${Math.round(fee)} مليون $.` };
+  if (nation.treasury < fee) return { world, ok: false, message: tr(`فتح الخط يحتاج ${Math.round(fee)} مليون $.`, `Opening the line costs $${Math.round(fee)}M.`) };
   const next = cloneWorld(world);
   next.nations[nationId].treasury -= fee;
   next.nations[nationId].makers[unitId] = newLineCapacity(unitId);
-  const message = `افتُتح خط إنتاج ${UNITS[unitId].name} (${newLineCapacity(unitId)} سنوياً).`;
+  const message = () => tr(
+    `افتُتح خط إنتاج ${UNITS[unitId].name} (${newLineCapacity(unitId)} سنوياً).`,
+    `${UNITS[unitId].name} production line opened (${newLineCapacity(unitId)} a year).`,
+  );
   logEvent(next, 'economy', message, [nationId]);
-  return { world: next, ok: true, message };
+  return { world: next, ok: true, message: message() };
 }

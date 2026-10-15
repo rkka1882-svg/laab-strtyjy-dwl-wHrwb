@@ -1,3 +1,4 @@
+import { tr } from '@/engine/i18n';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -229,7 +230,7 @@ export function WorldMap({
             height="100%"
             viewBox="0 0 1000 520"
             preserveAspectRatio="xMidYMid meet"
-            accessibilityLabel="خريطة العالم السياسية"
+            accessibilityLabel={tr('خريطة العالم السياسية', 'Political world map')}
           >
             {COUNTRIES.map((country) => {
               const d =
@@ -256,10 +257,10 @@ export function WorldMap({
         </Animated.View>
       </GestureDetector>
       <View style={styles.controls}>
-        <Pressable onPress={() => zoomBy(1.8)} style={styles.zoomButton} accessibilityLabel="تكبير">
+        <Pressable onPress={() => zoomBy(1.8)} style={styles.zoomButton} accessibilityLabel={tr('تكبير', 'Zoom in')}>
           <Ionicons name="add" size={18} color="#E8EEE9" />
         </Pressable>
-        <Pressable onPress={() => zoomBy(1 / 1.8)} style={styles.zoomButton} accessibilityLabel="تصغير">
+        <Pressable onPress={() => zoomBy(1 / 1.8)} style={styles.zoomButton} accessibilityLabel={tr('تصغير', 'Zoom out')}>
           <Ionicons name="remove" size={18} color="#E8EEE9" />
         </Pressable>
       </View>

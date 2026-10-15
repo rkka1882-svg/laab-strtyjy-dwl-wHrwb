@@ -1,7 +1,8 @@
+import { tr } from './i18n';
 import { aiTick } from './ai';
 import { advanceOperations } from './operations';
 import { MAX_CATCH_UP_TICKS, REAL_MS_PER_TICK, tickYear } from './calendar';
-import { relationsTick } from './diplomacy';
+import { relationsTick, trucesTick } from './diplomacy';
 import { economyTick } from './economy';
 import { assetsTick } from './investments';
 import { resolveOffers } from './market';
@@ -25,11 +26,12 @@ export function stepWeek(world: World): void {
   }
   resolveOffers(world);
   relationsTick(world);
+  trucesTick(world);
   advanceOperations(world);
   aiTick(world);
   resolveAiRepairClaims(world);
   if (tickYear(world.tick) !== tickYear(world.tick - 1)) {
-    logEvent(world, 'system', `بدأ عام ${tickYear(world.tick)}.`, []);
+    logEvent(world, 'system', () => tr(`بدأ عام ${tickYear(world.tick)}.`, `The year ${tickYear(world.tick)} begins.`), []);
   }
   checkVictory(world);
 }
@@ -41,7 +43,10 @@ function checkVictory(world: World): void {
     logEvent(
       world,
       'system',
-      `${nationName(world, leader.id)} أصبحت القوة العظمى المهيمنة بـ ${Math.round(leader.share * 100)}٪ من قوة العالم. انتهت الجولة.`,
+      () => tr(
+        `${nationName(world, leader.id)} أصبحت القوة العظمى المهيمنة بـ ${Math.round(leader.share * 100)}٪ من قوة العالم. انتهت الجولة.`,
+        `${nationName(world, leader.id)} is now the dominant superpower with ${Math.round(leader.share * 100)}% of world power. The round is over.`,
+      ),
       [leader.id],
     );
   }

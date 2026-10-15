@@ -90,6 +90,14 @@ function emptyQueue(): QueueView {
   };
 }
 
+/**
+ * Event text carries Arabic and English joined by U+241F; the app shows the half matching
+ * the player's language (see `say` in the game engine's i18n module).
+ */
+function both(ar: string, en: string): string {
+  return `${ar}\u241F${en}`;
+}
+
 function addEvent(match: Match, text: string, kind: "war" | "system"): void {
   match.events.unshift({ round: match.round, text, kind });
   match.events = match.events.slice(0, 100);
@@ -226,8 +234,8 @@ function makeMatch(mode: Mode, group: QueueEntry[]): Match {
         round: 1,
         text:
           mode === "random-alliance"
-            ? "اكتمل فريقان عشوائيان. اختروا دولكم لبدء المباراة."
-            : "اكتملت مباراة 1 ضد 1. اختر دولتك.",
+            ? both("اكتمل فريقان عشوائيان. اختروا دولكم لبدء المباراة.", "Two random teams are ready. Choose your nations to start.")
+            : both("اكتملت مباراة 1 ضد 1. اختر دولتك.", "Your 1 v 1 match is ready. Choose your nation."),
         kind: "system",
       },
     ],
@@ -252,7 +260,7 @@ function resolveRound(match: Match): void {
         owner === player.id && findCountryNeighbors(countryId).includes(action.countryId!),
     )?.[0];
     if (!origin) {
-      addEvent(match, `${player.displayName}: تعذر تنفيذ الهجوم لغياب حدود مشتركة.`, "system");
+      addEvent(match, both(`${player.displayName}: تعذر تنفيذ الهجوم لغياب حدود مشتركة.`, `${player.displayName}: attack failed, no shared border.`), "system");
       continue;
     }
 
@@ -265,7 +273,7 @@ function resolveRound(match: Match): void {
       match.players.find((candidate) => candidate.id === player.id)?.team ===
         defendingPlayer?.team
     ) {
-      addEvent(match, `${player.displayName}: ألغي الهجوم على أرض حليف.`, "system");
+      addEvent(match, both(`${player.displayName}: ألغي الهجوم على أرض حليف.`, `${player.displayName}: attack on allied land cancelled.`), "system");
       continue;
     }
     const defense = match.garrisons[action.countryId] ?? freshGarrison(action.countryId);
@@ -285,14 +293,20 @@ function resolveRound(match: Match): void {
       );
       addEvent(
         match,
-        `${player.displayName} سيطر على الدولة ${action.countryId}. التضاريس زادت الدفاع ${terrain}٪.`,
+        both(
+          `${player.displayName} سيطر على الدولة ${action.countryId}. التضاريس زادت الدفاع ${terrain}٪.`,
+          `${player.displayName} took country ${action.countryId}. Terrain added ${terrain}% to the defence.`,
+        ),
         "war",
       );
     } else {
       match.garrisons[action.countryId] = Math.max(2000, defense - defenderLosses);
       addEvent(
         match,
-        `صُدّ هجوم ${player.displayName} على ${action.countryId}. خسائر المهاجم ${Math.round(attackerLosses / 1000)}أ.`,
+        both(
+          `صُدّ هجوم ${player.displayName} على ${action.countryId}. خسائر المهاجم ${Math.round(attackerLosses / 1000)}أ.`,
+          `${player.displayName}'s attack on ${action.countryId} was repelled. Attacker losses ${Math.round(attackerLosses / 1000)}K.`,
+        ),
         "war",
       );
     }
@@ -307,13 +321,13 @@ function resolveRound(match: Match): void {
   if (winner) {
     match.winnerTeam = winner[0];
     match.phase = "finished";
-    addEvent(match, `انتهت المباراة بفوز الفريق ${winner[0] + 1}.`, "system");
+    addEvent(match, both(`انتهت المباراة بفوز الفريق ${winner[0] + 1}.`, `Match over: team ${winner[0] + 1} wins.`), "system");
     return;
   }
 
   match.round += 1;
   match.actions.clear();
-  addEvent(match, `بدأ الدور ${match.round}.`, "system");
+  addEvent(match, both(`بدأ الدور ${match.round}.`, `Round ${match.round} begins.`), "system");
 }
 
 router.post("/matchmaking/queue", (req, res) => {
@@ -456,10 +470,10 @@ router.post("/matches/:matchId/actions", (req, res) => {
     player.countryId = chosen;
     match.owners[chosen] = playerId;
     match.garrisons[chosen] = 32_000;
-    addEvent(match, `${player.displayName} اختار الدولة ${chosen}.`, "system");
+    addEvent(match, both(`${player.displayName} اختار الدولة ${chosen}.`, `${player.displayName} chose country ${chosen}.`), "system");
     if (match.players.every((candidate) => candidate.countryId !== null)) {
       match.phase = "active";
-      addEvent(match, "اكتملت اختيارات الدول. بدأت المباراة.", "system");
+      addEvent(match, both("اكتملت اختيارات الدول. بدأت المباراة.", "All nations chosen. The match begins."), "system");
     }
     res.json(SubmitMatchActionResponse.parse(stateFor(match, playerId)));
     return;

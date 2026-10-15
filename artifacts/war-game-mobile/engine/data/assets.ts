@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 /**
  * 2020 crude output (million barrels/day) and proven reserves (billion barrels), rounded from EIA/OPEC.
  * Reserves are finite: extraction draws them down every week.
@@ -41,20 +42,20 @@ export const OIL: Record<string, [number, number]> = {
 };
 
 /** Strategic waterways and the weekly fee income their owner collects at level 0, in millions of USD. */
-export const CHOKEPOINTS: Record<string, { name: string; base: number }> = {
-  '818': { name: 'قناة السويس', base: 115 },
-  '591': { name: 'قناة بنما', base: 60 },
-  '702': { name: 'مضيق ملقا', base: 40 },
-  '458': { name: 'مضيق ملقا', base: 15 },
-  '360': { name: 'مضيق ملقا', base: 10 },
-  '792': { name: 'مضيق البوسفور', base: 15 },
-  '887': { name: 'باب المندب', base: 8 },
-  '262': { name: 'باب المندب', base: 6 },
-  '512': { name: 'مضيق هرمز', base: 10 },
-  '364': { name: 'مضيق هرمز', base: 10 },
-  '208': { name: 'المضائق الدنماركية', base: 8 },
-  '504': { name: 'مضيق جبل طارق', base: 8 },
-  '724': { name: 'مضيق جبل طارق', base: 8 },
+export const CHOKEPOINTS: Record<string, { name: string; nameEn?: string; base: number }> = {
+  '818': { name: 'قناة السويس', nameEn: 'Suez Canal', base: 115 },
+  '591': { name: 'قناة بنما', nameEn: 'Panama Canal', base: 60 },
+  '702': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 40 },
+  '458': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 15 },
+  '360': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 10 },
+  '792': { name: 'مضيق البوسفور', nameEn: 'Bosporus', base: 15 },
+  '887': { name: 'باب المندب', nameEn: 'Bab el-Mandeb', base: 8 },
+  '262': { name: 'باب المندب', nameEn: 'Bab el-Mandeb', base: 6 },
+  '512': { name: 'مضيق هرمز', nameEn: 'Strait of Hormuz', base: 10 },
+  '364': { name: 'مضيق هرمز', nameEn: 'Strait of Hormuz', base: 10 },
+  '208': { name: 'المضائق الدنماركية', nameEn: 'Danish Straits', base: 8 },
+  '504': { name: 'مضيق جبل طارق', nameEn: 'Strait of Gibraltar', base: 8 },
+  '724': { name: 'مضيق جبل طارق', nameEn: 'Strait of Gibraltar', base: 8 },
 };
 
 /** Aviation hub strength: how much landing and transit traffic an airport upgrade attracts. */
@@ -87,3 +88,9 @@ export const LANDLOCKED = new Set([
   '807', '600', '646', '674', '688', '703', '728', '748', '756', '762', '800', '860', '336', '894',
   '716', '795',
 ]);
+
+// Waterway names follow the chosen language.
+for (const point of Object.values(CHOKEPOINTS)) {
+  const arabic = point.name;
+  Object.defineProperty(point, 'name', { enumerable: true, get: () => tr(arabic, point.nameEn ?? arabic) });
+}

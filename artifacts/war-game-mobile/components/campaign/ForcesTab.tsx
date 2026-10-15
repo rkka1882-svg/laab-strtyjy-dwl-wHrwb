@@ -24,6 +24,8 @@ import {
   unitPower,
   type UnitId,
   type World,
+  nationName,
+  tr,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
@@ -59,35 +61,35 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
   return (
     <View style={ui.gap}>
       <View style={ui.row}>
-        <Stat icon="shield-outline" label="القوة العسكرية" value={power(militaryPower(world, playerId))} />
-        <Stat icon="podium-outline" label="الترتيب العالمي" value={`#${rank}`} tone={colors.primary} />
-        <Stat icon="flask-outline" label="الفعالية" value={`×${combatMultiplier(nation).toFixed(2)}`} tone={colors.success} />
+        <Stat icon="shield-outline" label={tr('القوة العسكرية', 'Military power')} value={power(militaryPower(world, playerId))} />
+        <Stat icon="podium-outline" label={tr('الترتيب العالمي', 'World rank')} value={`#${rank}`} tone={colors.primary} />
+        <Stat icon="flask-outline" label={tr('الفعالية', 'Effectiveness')} value={`×${combatMultiplier(nation).toFixed(2)}`} tone={colors.success} />
       </View>
 
-      <SectionTitle title="الترسانة" subtitle="كل الوحدات تحت قيادتك" />
+      <SectionTitle title={tr('الترسانة', 'Arsenal')} subtitle={tr('كل الوحدات تحت قيادتك', 'Every unit under your command')} />
       <Card>
         {inventory.length ? (
           inventory.map(([unitId, n]) => (
             <Line
               key={unitId}
               label={`${UNITS[unitId].name} · ${CATEGORY_LABELS[UNITS[unitId].category]}`}
-              value={`${count(n)} · قوة ${power(unitPower(UNITS[unitId]) * n)}`}
+              value={tr(`${count(n)} · قوة ${power(unitPower(UNITS[unitId]) * n)}`, `${count(n)} · power ${power(unitPower(UNITS[unitId]) * n)}`)}
             />
           ))
         ) : (
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>لا قوات متبقية.</Text>
+          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('لا قوات متبقية.', 'No forces left.')}</Text>
         )}
       </Card>
 
-      <SectionTitle title="خطوط الإنتاج" subtitle="ما تستطيع تصنيعه أو تجنيده محلياً" />
+      <SectionTitle title={tr('خطوط الإنتاج', 'Production lines')} subtitle={tr('ما تستطيع تصنيعه أو تجنيده محلياً', 'What you can build or recruit at home')} />
       {nation.orders.length ? (
         <Card>
-          <Text style={[ui.strong, { color: colors.foreground }]}>قيد التصنيع</Text>
+          <Text style={[ui.strong, { color: colors.foreground }]}>{tr('قيد التصنيع', 'In production')}</Text>
           {nation.orders.map((order) => {
             const weeks = Math.ceil(
               (order.remaining / Math.max(1, annualCapacity(world, nation, order.unitId))) * WEEKS_PER_YEAR,
             );
-            return <Line key={order.unitId} label={UNITS[order.unitId].name} value={`${count(order.remaining)} متبقية · ~${weeks} أسبوع`} />;
+            return <Line key={order.unitId} label={UNITS[order.unitId].name} value={tr(`${count(order.remaining)} متبقية · ~${weeks} أسبوع`, `${count(order.remaining)} left · ~${weeks} wk`)} />;
           })}
         </Card>
       ) : null}
@@ -97,29 +99,29 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
             <View style={ui.flex}>
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {money(UNITS[unitId].cost)} للوحدة · {count(annualCapacity(world, nation, unitId))} سنوياً
+                {tr(`${money(UNITS[unitId].cost)} للوحدة · ${count(annualCapacity(world, nation, unitId))} سنوياً`, `${money(UNITS[unitId].cost)} each · ${count(annualCapacity(world, nation, unitId))} a year`)}
               </Text>
             </View>
-            <Button compact tone="secondary" icon="construct-outline" label="إنتاج" onPress={() => setBuilding(unitId)} />
+            <Button compact tone="secondary" icon="construct-outline" label={tr('إنتاج', 'Build')} onPress={() => setBuilding(unitId)} />
           </View>
         ))}
       </Card>
 
-      <SectionTitle title="أسلحة بلا خط إنتاج" subtitle="افتح خط إنتاج محلياً مقابل رسوم تأسيس، أو اشترها من السوق" />
+      <SectionTitle title={tr('أسلحة بلا خط إنتاج', 'Weapons without a line')} subtitle={tr('افتح خط إنتاج محلياً مقابل رسوم تأسيس، أو اشترها من السوق', 'Open a local line for a set-up fee, or buy on the market')} />
       <Card>
         {locked.map((unitId) => (
           <View key={unitId} style={[ui.row, { minHeight: 40 }]}>
             <View style={ui.flex}>
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {CATEGORY_LABELS[UNITS[unitId].category]} · {money(UNITS[unitId].cost)} للوحدة · {newLineCapacity(unitId)} سنوياً بعد الفتح
+                {tr(`${CATEGORY_LABELS[UNITS[unitId].category]} · ${money(UNITS[unitId].cost)} للوحدة · ${newLineCapacity(unitId)} سنوياً بعد الفتح`, `${CATEGORY_LABELS[UNITS[unitId].category]} · ${money(UNITS[unitId].cost)} each · ${newLineCapacity(unitId)} a year once open`)}
               </Text>
             </View>
             <Button
               compact
               tone="secondary"
               icon="lock-open-outline"
-              label={`فتح · ${money(lineFee(unitId))}`}
+              label={tr(`فتح · ${money(lineFee(unitId))}`, `Open · ${money(lineFee(unitId))}`)}
               disabled={nation.treasury < lineFee(unitId)}
               onPress={() => campaign.apply(openProductionLine(world, playerId, unitId))}
             />
@@ -127,12 +129,12 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         ))}
       </Card>
 
-      <SectionTitle title="البحث والتطوير" subtitle="برامج تفتح خطوط إنتاج جديدة أو ترفع الفعالية" />
+      <SectionTitle title={tr('البحث والتطوير', 'Research & development')} subtitle={tr('برامج تفتح خطوط إنتاج جديدة أو ترفع الفعالية', 'Programmes that open new lines or raise effectiveness')} />
       {nation.research.map((project) => (
         <Card key={project.techId}>
           <Text style={[ui.strong, { color: colors.foreground }]}>{TECHS[project.techId].name}</Text>
           <Text style={[ui.small, { color: colors.mutedForeground }]}>
-            {project.partnerId ? `بالشراكة مع ${world.nations[project.partnerId]?.name}` : 'برنامج وطني'} · {percent(project.progress, 0)}
+            {project.partnerId ? tr(`بالشراكة مع ${nationName(world, project.partnerId)}`, `With ${nationName(world, project.partnerId)}`) : tr('برنامج وطني', 'National programme')} · {percent(project.progress, 0)}
           </Text>
           <ProgressBar value={project.progress} color={colors.success} />
         </Card>
@@ -145,17 +147,17 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
             <View key={tech.id} style={{ gap: 6, paddingVertical: 4 }}>
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>
                 {tech.name}
-                {tech.doctrine ? ` (المستوى ${nation.techLevel + 1})` : ''}
+                {tech.doctrine ? tr(` (المستوى ${nation.techLevel + 1})`, ` (level ${nation.techLevel + 1})`) : ''}
               </Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {tech.description} · {money(projectCost(tech, nation))} · {tech.weeks} أسبوع
+                {tech.description} · {money(projectCost(tech, nation))} · {tr(`${tech.weeks} أسبوع`, `${tech.weeks} wk`)}
                 {blocker ? ` · ${blocker}` : ''}
               </Text>
               {!blocker ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="secondary" icon="flask-outline" label="تطوير وطني" onPress={() => campaign.apply(startResearch(world, playerId, tech.id))} />
+                  <Button compact tone="secondary" icon="flask-outline" label={tr('تطوير وطني', 'Develop alone')} onPress={() => campaign.apply(startResearch(world, playerId, tech.id))} />
                   {!tech.doctrine ? (
-                    <Button compact tone="success" icon="git-merge-outline" label="تطوير مشترك" onPress={() => setPartnerFor(tech.id)} />
+                    <Button compact tone="success" icon="git-merge-outline" label={tr('تطوير مشترك', 'Joint development')} onPress={() => setPartnerFor(tech.id)} />
                   ) : null}
                 </View>
               ) : null}
@@ -165,24 +167,24 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         {foreignProgrammes.map(({ ownerId, project }) => (
           <View key={`${ownerId}-${project.techId}`} style={{ gap: 6, paddingVertical: 4 }}>
             <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>
-              {TECHS[project.techId].name} · {world.nations[ownerId].name}
+              {TECHS[project.techId].name} · {nationName(world, ownerId)}
             </Text>
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
-              انضم كشريك: تتقاسمان الكلفة وتحصل على خط الإنتاج عند الاكتمال ({percent(project.progress, 0)}).
+              {tr(`انضم كشريك: تتقاسمان الكلفة وتحصل على خط الإنتاج عند الاكتمال (${percent(project.progress, 0)}).`, `Join as a partner: share the cost and get the production line on completion (${percent(project.progress, 0)}).`)}
             </Text>
-            <Button compact tone="success" icon="enter-outline" label="الانضمام للبرنامج" onPress={() => campaign.apply(joinProgramme(world, playerId, ownerId, project.techId))} />
+            <Button compact tone="success" icon="enter-outline" label={tr('الانضمام للبرنامج', 'Join programme')} onPress={() => campaign.apply(joinProgramme(world, playerId, ownerId, project.techId))} />
           </View>
         ))}
       </Card>
 
       <ProductionSheet campaign={campaign} world={world} unitId={building} onClose={() => setBuilding(null)} />
-      <Sheet visible={!!partnerFor} title="اختر شريك التطوير" onClose={() => setPartnerFor(null)}>
+      <Sheet visible={!!partnerFor} title={tr('اختر شريك التطوير', 'Choose a partner')} onClose={() => setPartnerFor(null)}>
         {partners.length ? (
           partners.map((partner) => (
             <Button
               key={partner.id}
               tone="secondary"
-              label={`${partner.name} · خزينة ${money(partner.treasury)}`}
+              label={tr(`${nationName(world, partner.id)} · خزينة ${money(partner.treasury)}`, `${nationName(world, partner.id)} · treasury ${money(partner.treasury)}`)}
               onPress={() => {
                 if (partnerFor) campaign.apply(startResearch(world, playerId, partnerFor, partner.id));
                 setPartnerFor(null);
@@ -190,7 +192,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
             />
           ))
         ) : (
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>لا حلفاء أو دول بعلاقات ممتازة (60+) للشراكة بعد.</Text>
+          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('لا حلفاء أو دول بعلاقات ممتازة (60+) للشراكة بعد.', 'No allies or nations with excellent relations (60+) to partner with yet.')}</Text>
         )}
       </Sheet>
     </View>
@@ -218,21 +220,21 @@ function ProductionSheet({
   const max = Math.max(0, Math.min(affordable, capacity * 3));
   const amount = Math.min(quantity, max);
   return (
-    <Sheet visible title={`إنتاج ${def.name}`} onClose={onClose}>
+    <Sheet visible title={tr(`إنتاج ${def.name}`, `Build ${def.name}`)} onClose={onClose}>
       <Card>
-        <Line label="سعر الوحدة" value={money(def.cost)} />
-        <Line label="الطاقة السنوية" value={count(capacity)} />
-        <Line label="هجوم / دفاع / جو" value={`${def.ground} / ${def.defense} / ${def.air}`} />
-        {def.stealth ? <Line label="الشبحية" value={percent(def.stealth, 0)} /> : null}
+        <Line label={tr('سعر الوحدة', 'Unit price')} value={money(def.cost)} />
+        <Line label={tr('الطاقة السنوية', 'Annual capacity')} value={count(capacity)} />
+        <Line label={tr('هجوم / دفاع / جو', 'Attack / defence / air')} value={`${def.ground} / ${def.defense} / ${def.air}`} />
+        {def.stealth ? <Line label={tr('الشبحية', 'Stealth')} value={percent(def.stealth, 0)} /> : null}
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>الكمية</Text>
+          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('الكمية', 'Quantity')}</Text>
           <QuantityInput value={amount} max={max} step={Math.max(1, Math.round(capacity / 12))} onChange={setQuantity} />
         </View>
-        <Line label="الكلفة الإجمالية" value={money(amount * def.cost)} tone={colors.primary} />
-        <Line label="مدة التسليم" value={`~${Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR)} أسبوع`} />
+        <Line label={tr('الكلفة الإجمالية', 'Total cost')} value={money(amount * def.cost)} tone={colors.primary} />
+        <Line label={tr('مدة التسليم', 'Delivery')} value={tr(`~${Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR)} أسبوع`, `~${Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR)} wk`)} />
       </Card>
       <Button
-        label="اعتماد الطلب"
+        label={tr('اعتماد الطلب', 'Place order')}
         icon="checkmark-outline"
         disabled={amount <= 0}
         onPress={() => {

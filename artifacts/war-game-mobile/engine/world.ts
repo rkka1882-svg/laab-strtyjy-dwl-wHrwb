@@ -3,7 +3,8 @@ import { ALLIANCES_2020, RELATIONS_2020 } from './data/geopolitics';
 import { ARSENALS, DEPENDENCIES, NATION_TABLE, TECH_LEVEL_2020, type Supplier } from './data/nations';
 import { RESEARCH_2020 } from './data/techs';
 import { UNIT_IDS, UNITS } from './data/units';
-import { countryName, neighborsOf, registerCountries } from './geography';
+import { countryName, countryNameEn, neighborsOf, registerCountries } from './geography';
+import { bi, tr } from './i18n';
 import type {
   CountryInput,
   Difficulty,
@@ -181,10 +182,16 @@ export function migrateWorld(world: World): World {
     battle.air ??= false;
     battle.attackingAircraft ??= 0;
     battle.defendingFighters ??= 0;
+    battle.defendingAirDefense ??= 0;
     battle.armor ??= false;
     battle.target ??= 'front';
     battle.civilians ??= 0;
     battle.damage ??= 0;
+  }
+  // Built-in blocs and treaties carry both languages; refresh names from older saves.
+  for (const alliance of world.alliances ?? []) {
+    const known = ALLIANCES_2020.find((row) => row.id === alliance.id);
+    if (known) alliance.name = known.name;
   }
   world.repairClaims ??= [];
   for (const war of world.wars) war.initiatorId ??= war.a;
@@ -268,7 +275,7 @@ function totals(world: World): Aggregates {
     cached = { gdp: new Map(), population: new Map() };
     for (const territory of Object.values(world.territories)) {
       const owner = territory.ownerId;
-      cached.gdp.set(owner, (cached.gdp.get(owner) ?? 0) + territoryYield(territory));
+      cached.gdp.set(owner, (cached.gdp.get(owner) ?? 0) + territoryYield(territory, world.tick));
       cached.population.set(owner, (cached.population.get(owner) ?? 0) + territory.population);
     }
     aggregates.set(world, cached);
@@ -276,10 +283,18 @@ function totals(world: World): Aggregates {
   return cached;
 }
 
-export function territoryYield(territory: Territory): number {
-  return territory.ownerId === territory.originalOwnerId
-    ? territory.gdp
-    : territory.gdp * OCCUPIED_YIELD;
+/** Weeks for annexed land to be fully absorbed into its conqueror's economy. */
+export const INTEGRATION_WEEKS = 26;
+
+/** Share of annexed land's output its conqueror already collects: 60% at capture, 100% once absorbed. */
+export function integration(territory: Territory, tick: number): number {
+  if (territory.ownerId === territory.originalOwnerId) return 1;
+  const weeks = territory.annexedTick === undefined ? 0 : Math.max(0, tick - territory.annexedTick);
+  return OCCUPIED_YIELD + (1 - OCCUPIED_YIELD) * Math.min(1, weeks / INTEGRATION_WEEKS);
+}
+
+export function territoryYield(territory: Territory, tick = 0): number {
+  return territory.gdp * integration(territory, tick);
 }
 
 /** Effective GDP in millions of USD, discounting occupied land. */
@@ -316,18 +331,28 @@ export function newId(world: World, prefix: string): string {
   return id;
 }
 
+/**
+ * Records an event. Pass the text as a builder (`() => tr(…)`) so it is stored in both
+ * languages and the log follows a later language switch.
+ */
 export function logEvent(
   world: World,
   kind: EventKind,
-  text: string,
+  text: string | (() => string),
   actors: string[],
 ): void {
-  world.events.unshift({ tick: world.tick, kind, text, actors });
+  world.events.unshift({ tick: world.tick, kind, text: typeof text === 'function' ? bi(text) : text, actors });
   if (world.events.length > MAX_EVENTS) world.events.length = MAX_EVENTS;
 }
 
+/** A nation's name in the current language (its id is its home country's id). */
 export function nationName(world: World, id: string): string {
-  return world.nations[id]?.name ?? countryName(id);
+  return tr(world.nations[id]?.name ?? countryName(id), countryNameEn(id));
+}
+
+/** A territory's name in the current language. */
+export function placeName(world: World, territoryId: string): string {
+  return tr(world.territories[territoryId]?.name ?? countryName(territoryId), countryNameEn(territoryId));
 }
 
 export function addUnits(inventory: Inventory, unitId: UnitId, count: number): void {
@@ -342,4 +367,10 @@ export function inventoryValue(inventory: Inventory): number {
     total += UNITS[unitId].cost * count;
   }
   return total;
+}
+
+/** Remaining weeks of a truce between two nations, 0 when none. */
+export function truceWeeks(world: World, a: string, b: string): number {
+  const truce = (world.truces ?? []).find((t) => (t.a === a && t.b === b) || (t.a === b && t.b === a));
+  return truce ? Math.max(0, truce.untilTick - world.tick) : 0;
 }

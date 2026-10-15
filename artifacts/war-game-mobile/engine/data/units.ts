@@ -1,3 +1,4 @@
+import { labels, tr } from '../i18n';
 import type { UnitCategory, UnitDef, UnitId } from '../types';
 
 type Spec = Omit<UnitDef, 'id' | 'stealth' | 'air' | 'antiAir' | 'export'> &
@@ -433,20 +434,26 @@ export const UNITS = Object.fromEntries(
   ]),
 ) as Record<UnitId, UnitDef>;
 
+// Unit names follow the chosen language: Arabic name in the table, English in `nameEn`.
+for (const def of Object.values(UNITS)) {
+  const arabic = def.name;
+  Object.defineProperty(def, 'name', { enumerable: true, get: () => tr(arabic, def.nameEn) });
+}
+
 export const UNIT_IDS = Object.keys(UNITS) as UnitId[];
 
-export const CATEGORY_LABELS: Record<UnitCategory, string> = {
-  infantry: 'مشاة',
-  heavyInfantry: 'مشاة ثقيلة',
-  special: 'قوات خاصة',
-  mortar: 'هاون',
-  artillery: 'مدفعية',
-  armor: 'مدرعات',
-  airDefense: 'دفاع جوي',
-  drone: 'مسيّرات',
-  fighter: 'مقاتلات',
-  bomber: 'قاذفات استراتيجية',
-};
+export const CATEGORY_LABELS: Record<UnitCategory, string> = labels({
+  infantry: ['مشاة', 'Infantry'],
+  heavyInfantry: ['مشاة ثقيلة', 'Heavy infantry'],
+  special: ['قوات خاصة', 'Special forces'],
+  mortar: ['هاون', 'Mortars'],
+  artillery: ['مدفعية', 'Artillery'],
+  armor: ['مدرعات', 'Armour'],
+  airDefense: ['دفاع جوي', 'Air defence'],
+  drone: ['مسيّرات', 'Drones'],
+  fighter: ['مقاتلات', 'Fighters'],
+  bomber: ['قاذفات استراتيجية', 'Strategic bombers'],
+});
 
 export const CATEGORY_ORDER: UnitCategory[] = [
   'special',

@@ -77,7 +77,7 @@ export function countryAt(x: number, y: number): string | null {
   return null;
 }
 
-function insideCountry(id: string, x: number, y: number): boolean {
+export function insideCountry(id: string, x: number, y: number): boolean {
   rings ??= parseRings();
   return (rings.get(id) ?? []).some((ring) => {
     const b = ring.box;
@@ -101,4 +101,24 @@ export function snapInside(id: string, point: Point): Point {
     }
   }
   return center;
+}
+
+/**
+ * Default rally point for an assault: the spot inside `fromId` closest to `targetId` along the
+ * line between them — i.e. on the shared border, not the capital.
+ */
+export function borderPoint(fromId: string, targetId: string): Point | null {
+  const a = CENTERS.get(fromId);
+  const b = CENTERS.get(targetId);
+  if (!a || !b) return a ?? null;
+  let last: Point | null = null;
+  for (let step = 0; step <= 40; step += 1) {
+    const t = step / 40;
+    const point = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    if (insideCountry(fromId, point.x, point.y)) last = point;
+    else if (last) break;
+  }
+  if (!last) return snapInside(fromId, a);
+  // Pull back a touch so the pin sits clearly inside the launch territory.
+  return { x: last.x + (a.x - last.x) * 0.08, y: last.y + (a.y - last.y) * 0.08 };
 }

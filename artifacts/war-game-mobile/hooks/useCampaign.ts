@@ -1,3 +1,4 @@
+import { tr } from '@/engine/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -92,7 +93,7 @@ export function useCampaign(): Campaign {
         setWorld(result.world);
         remaining -= result.ticks;
       }
-      if (total > 1) notify(`مرّ ${total} أسبوعاً على العالم منذ آخر زيارة.`);
+      if (total > 1) notify(tr(`مرّ ${total} أسبوعاً على العالم منذ آخر زيارة.`, `${total} weeks passed in the world since your last visit.`));
     } finally {
       runningRef.current = false;
       setSimulating(0);
@@ -180,7 +181,7 @@ export function useCampaign(): Campaign {
     (mode: ClockMode) => {
       if (!worldRef.current) return;
       setWorld(setWorldClock(worldRef.current, mode));
-      notify(mode === 'realtime' ? 'الوقت الحقيقي: أسبوع كل 15 دقيقة.' : 'الوقت اليدوي: تقدّم بزر الأسبوع التالي.');
+      notify(mode === 'realtime' ? tr('الوقت الحقيقي: أسبوع كل 15 دقيقة.', 'Real time: one week every 15 minutes.') : tr('الوقت اليدوي: تقدّم بزر الأسبوع التالي.', 'Manual time: advance with the next-week button.'));
     },
     [notify, setWorld],
   );

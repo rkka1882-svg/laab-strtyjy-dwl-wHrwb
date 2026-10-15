@@ -1,3 +1,4 @@
+import { bi, tr } from './i18n';
 import { UNITS } from './data/units';
 import { annualCapacity } from './production';
 import {
@@ -43,27 +44,27 @@ export function exportDecision(
   const def = UNITS[unitId];
   const seller = world.nations[sellerId];
   if (!seller?.alive || !world.nations[buyerId]?.alive) {
-    return { accept: false, reason: 'أحد طرفي الصفقة لم يعد قائماً.' };
+    return { accept: false, reason: bi(() => tr('أحد طرفي الصفقة لم يعد قائماً.', 'One side of the deal no longer exists.')) };
   }
-  if (isAtWar(world, sellerId, buyerId)) return { accept: false, reason: 'الدولتان في حالة حرب.' };
+  if (isAtWar(world, sellerId, buyerId)) return { accept: false, reason: bi(() => tr('الدولتان في حالة حرب.', 'The two nations are at war.')) };
   const allyAtWar = alliesOf(world, sellerId).find((allyId) => isAtWar(world, allyId, buyerId));
   if (allyAtWar) {
-    return { accept: false, reason: `المشتري في حرب مع ${nationName(world, allyAtWar)} حليفة البائع.` };
+    return { accept: false, reason: bi(() => tr(`المشتري في حرب مع ${nationName(world, allyAtWar)} حليفة البائع.`, `The buyer is at war with ${nationName(world, allyAtWar)}, the seller's ally.`)) };
   }
-  if (def.export === 'never') return { accept: false, reason: 'سلاح استراتيجي لا يُصدَّر.' };
+  if (def.export === 'never') return { accept: false, reason: bi(() => tr('سلاح استراتيجي لا يُصدَّر.', 'A strategic weapon that is never exported.')) };
   const unitPrice = total / quantity;
   if (unitPrice < def.cost * MIN_PRICE_RATIO) {
-    return { accept: false, reason: 'السعر المعروض أقل من سعر التصدير.' };
+    return { accept: false, reason: bi(() => tr('السعر المعروض أقل من سعر التصدير.', 'The offered price is below the export price.')) };
   }
   if (quantity > annualCapacity(world, seller, unitId)) {
-    return { accept: false, reason: 'الكمية تتجاوز طاقة الإنتاج السنوية للبائع.' };
+    return { accept: false, reason: bi(() => tr('الكمية تتجاوز طاقة الإنتاج السنوية للبائع.', 'The quantity exceeds the seller\'s annual production.')) };
   }
   const premium = unitPrice >= def.cost * PREMIUM_PRICE_RATIO ? 15 : 0;
   const relation = getRelation(world, sellerId, buyerId) + premium;
   if (def.export === 'allies' && !areAllied(world, sellerId, buyerId) && relation < 50) {
-    return { accept: false, reason: 'يُباع لحلفاء البائع والمقربين منه فقط.' };
+    return { accept: false, reason: bi(() => tr('يُباع لحلفاء البائع والمقربين منه فقط.', 'Sold only to the seller\'s allies and close partners.')) };
   }
-  if (relation < -10) return { accept: false, reason: 'العلاقات متوترة إلى حد رفض الصفقة.' };
+  if (relation < -10) return { accept: false, reason: bi(() => tr('العلاقات متوترة إلى حد رفض الصفقة.', 'Relations are too strained for this deal.')) };
   return { accept: true, reason: '' };
 }
 
@@ -77,10 +78,10 @@ export function submitOffer(
   unitPrice: number,
 ): ArmsOffer | string {
   const buyer = world.nations[buyerId];
-  if (!world.nations[sellerId]?.alive) return 'البائع غير متاح.';
-  if (quantity <= 0) return 'حدّد كمية أكبر من صفر.';
+  if (!world.nations[sellerId]?.alive) return tr('البائع غير متاح.', 'Seller unavailable.');
+  if (quantity <= 0) return tr('حدّد كمية أكبر من صفر.', 'Choose a quantity above zero.');
   const total = Math.round(quantity * unitPrice * 100) / 100;
-  if (total > buyer.treasury) return 'الخزينة لا تكفي لتغطية الصفقة.';
+  if (total > buyer.treasury) return tr('الخزينة لا تكفي لتغطية الصفقة.', 'Not enough treasury to cover the deal.');
   buyer.treasury -= total;
   const offer: ArmsOffer = {
     id: newId(world, 'deal'),
@@ -98,7 +99,10 @@ export function submitOffer(
   logEvent(
     world,
     'market',
-    `${buyer.name} طلبت ${quantity} × ${UNITS[unitId].name} من ${nationName(world, sellerId)} وأودعت المبلغ.`,
+    () => tr(
+      `${nationName(world, buyerId)} طلبت ${quantity} × ${UNITS[unitId].name} من ${nationName(world, sellerId)} وأودعت المبلغ.`,
+      `${nationName(world, buyerId)} ordered ${quantity} × ${UNITS[unitId].name} from ${nationName(world, sellerId)} and paid into escrow.`,
+    ),
     [buyerId, sellerId],
   );
   return offer;
@@ -118,7 +122,10 @@ export function placeArmsOffer(
   return {
     world: next,
     ok: true,
-    message: `أُرسل العرض إلى ${nationName(next, sellerId)} وحُجز المبلغ. يصل الرد مع الأسبوع القادم.`,
+    message: tr(
+      `أُرسل العرض إلى ${nationName(next, sellerId)} وحُجز المبلغ. يصل الرد مع الأسبوع القادم.`,
+      `Offer sent to ${nationName(next, sellerId)}; the money is held. The answer comes next week.`,
+    ),
     data: offer,
   };
 }
@@ -134,19 +141,22 @@ function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string)
   offer.reason = reason || undefined;
   const buyer = world.nations[offer.buyerId];
   const seller = world.nations[offer.sellerId];
-  const label = `${offer.quantity} × ${UNITS[offer.unitId].name}`;
+  const label = () => `${offer.quantity} × ${UNITS[offer.unitId].name}`;
   const visible = involvesPlayer(world, offer);
   if (accept) {
     addUnits(buyer.inventory, offer.unitId, offer.quantity);
     seller.treasury += offer.total;
     adjustRelation(world, offer.buyerId, offer.sellerId, 5);
-    if (visible) logEvent(world, 'market', `${seller.name} سلّمت ${label} إلى ${buyer.name}.`, [buyer.id, seller.id]);
+    if (visible) logEvent(world, 'market', () => tr(`${nationName(world, seller.id)} سلّمت ${label()} إلى ${nationName(world, buyer.id)}.`, `${nationName(world, seller.id)} delivered ${label()} to ${nationName(world, buyer.id)}.`), [buyer.id, seller.id]);
   } else {
     if (buyer.alive) buyer.treasury += offer.total;
     if (visible) logEvent(
       world,
       'market',
-      `${seller.name} رفضت بيع ${label} إلى ${buyer.name}، وأُعيد المبلغ كاملاً.`,
+      () => tr(
+        `${nationName(world, seller.id)} رفضت بيع ${label()} إلى ${nationName(world, buyer.id)}، وأُعيد المبلغ كاملاً.`,
+        `${nationName(world, seller.id)} refused to sell ${label()} to ${nationName(world, buyer.id)}; the money was refunded in full.`,
+      ),
       [buyer.id, seller.id],
     );
   }
@@ -156,18 +166,18 @@ function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string)
 export function respondToOffer(world: World, offerId: string, accept: boolean): ActionResult {
   const next = cloneWorld(world);
   const offer = next.offers.find((o) => o.id === offerId);
-  if (!offer || offer.status !== 'pending') return { world, ok: false, message: 'العرض لم يعد قائماً.' };
+  if (!offer || offer.status !== 'pending') return { world, ok: false, message: tr('العرض لم يعد قائماً.', 'The offer no longer stands.') };
   if (accept) {
     const seller = next.nations[offer.sellerId];
     if (offer.quantity > annualCapacity(next, seller, offer.unitId)) {
-      return { world, ok: false, message: 'الكمية تتجاوز طاقة إنتاجك السنوية.' };
+      return { world, ok: false, message: tr('الكمية تتجاوز طاقة إنتاجك السنوية.', 'The quantity exceeds your annual production.') };
     }
   }
-  settle(next, offer, accept, accept ? '' : 'رفض البائع العرض.');
+  settle(next, offer, accept, accept ? '' : bi(() => tr('رفض البائع العرض.', 'The seller declined.')));
   return {
     world: next,
     ok: true,
-    message: accept ? 'تمت الصفقة واستلمت المبلغ.' : 'رُفض العرض وأعيد المبلغ للمشتري.',
+    message: accept ? tr('تمت الصفقة واستلمت المبلغ.', 'Deal done; payment received.') : tr('رُفض العرض وأعيد المبلغ للمشتري.', 'Offer declined; the buyer was refunded.'),
   };
 }
 
@@ -176,7 +186,7 @@ export function resolveOffers(world: World): void {
     if (offer.status !== 'pending' || offer.createdTick >= world.tick) continue;
     if (offer.sellerId === world.playerId) {
       if (world.tick - offer.createdTick >= PLAYER_RESPONSE_WEEKS) {
-        settle(world, offer, false, 'انتهت مهلة الرد.');
+        settle(world, offer, false, bi(() => tr('انتهت مهلة الرد.', 'The reply deadline passed.')));
       }
       continue;
     }
