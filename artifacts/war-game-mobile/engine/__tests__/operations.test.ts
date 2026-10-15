@@ -73,6 +73,19 @@ test('weekly losses decrease real enemy stock and deployed survivors; cumulative
   assert.equal(op.report!.durationWeeks, undefined, 'no final report before operation ends');
 });
 
+test('each weekly battle and campaign report records fuel, ammunition, and route readiness', () => {
+  const started = startOperation(setup(), '682', '887', { infantry: 20000 });
+  assert.ok(started.ok, started.message);
+  round(started.world);
+  const battle = started.world.battles[0];
+  const report = started.world.operations[0].report!;
+  assert.ok(battle.logistics);
+  assert.ok(report.logistics);
+  assert.ok(report.logistics!.attacker.fuel >= 0 && report.logistics!.attacker.fuel <= 1);
+  assert.ok(report.logistics!.attacker.ammunition >= 0 && report.logistics!.attacker.ammunition <= 1);
+  assert.equal(report.logistics!.attacker.line, 'land');
+});
+
 test('peer defender resists repeated engagements without immediate capture', () => {
   const world = setup();
   // Normalize deployment against this terrain to a near-peer force ratio.

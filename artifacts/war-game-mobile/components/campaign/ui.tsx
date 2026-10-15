@@ -5,6 +5,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -258,6 +259,11 @@ export function Empty({ icon, title, subtitle }: { icon: IconName; title: string
   );
 }
 
+/** Main-menu window: navy blue, contents drawn a little smaller than elsewhere. */
+const WIDE_FILL = '#0E2747';
+const WIDE_BORDER = '#2C5C92';
+const WIDE_SCALE = 0.86;
+
 export function Sheet({
   visible,
   title,
@@ -265,6 +271,8 @@ export function Sheet({
   children,
   footer,
   centered = false,
+  wide = false,
+  tabs,
 }: {
   visible: boolean;
   title: string;
@@ -274,53 +282,101 @@ export function Sheet({
   footer?: ReactNode;
   /** Floating window in the middle of the screen over a dimmed map, instead of a bottom sheet. */
   centered?: boolean;
+  /** Wide window in the middle of the screen with a fixed height, for the main menus. */
+  wide?: boolean;
+  /** Fixed row of options under the title (does not scroll with the body). */
+  tabs?: ReactNode;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
+  // In landscape every sheet floats in the middle instead of a tall strip on the side.
+  const floating = centered || wide || landscape;
+  const usable = height - insets.top - insets.bottom - 24;
+  const wideWidth = Math.min(landscape ? 540 : 380, width - (landscape ? 24 : 40));
+  const wideHeight = Math.min(usable, height * (landscape ? 0.58 : 0.44));
+  const content = (
+    <>
+      <View style={styles.sheetHeader}>
+        <Pressable onPress={onClose} style={[styles.close, { backgroundColor: wide ? 'rgba(255,255,255,0.1)' : colors.secondary }]} accessibilityLabel={tr('إغلاق', 'Close')}>
+          <Ionicons name="close" size={16} color={colors.mutedForeground} />
+        </Pressable>
+        <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
+      </View>
+      {tabs}
+      <ScrollView style={wide ? styles.flex : styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+        {children}
+      </ScrollView>
+      {footer ? <View style={[styles.sheetFooter, { borderColor: colors.border }]}>{footer}</View> : null}
+    </>
+  );
   return (
     <Modal
       visible={visible}
       transparent
-      animationType={landscape || centered ? 'fade' : 'slide'}
+      animationType={floating ? 'fade' : 'slide'}
       supportedOrientations={['portrait', 'landscape']}
       onRequestClose={onClose}
     >
       {/* A Modal is its own native root: it does not inherit the app's layout direction. */}
-      <GestureHandlerRootView style={[styles.backdrop, centered ? styles.backdropCenter : landscape && styles.backdropSide, { direction: isArabic() ? 'rtl' : 'ltr' }]}>
-        <Pressable style={centered ? StyleSheet.absoluteFill : styles.flex} onPress={onClose} accessibilityLabel={tr('إغلاق', 'Close')} />
+      <GestureHandlerRootView
+        style={[
+          styles.backdrop,
+          floating && styles.backdropCenter,
+          // Sits low on the screen, under the top bar and over the lower part of the map.
+          wide && [styles.backdropLight, { justifyContent: 'flex-end', paddingBottom: insets.bottom + (landscape ? 10 : height * 0.06) }],
+          Platform.OS === 'web' ? null : { direction: isArabic() ? 'rtl' : 'ltr' },
+        ]}
+      >
+        <Pressable style={floating ? StyleSheet.absoluteFill : styles.flex} onPress={onClose} accessibilityLabel={tr('إغلاق', 'Close')} />
         <View
           style={[
-            centered ? styles.floating : landscape ? styles.sidePanel : styles.sheet,
-            centered
+            floating ? styles.floating : styles.sheet,
+            wide
+              ? {
+                  backgroundColor: WIDE_FILL,
+                  borderColor: WIDE_BORDER,
+                  // Small window low on the screen so most of the map stays in view.
+                  width: wideWidth,
+                  height: wideHeight,
+                  paddingTop: 0,
+                }
+              : floating
               ? {
                   backgroundColor: colors.background,
                   borderColor: colors.border,
-                  width: Math.min(420, width - 24),
-                  maxHeight: height - insets.top - insets.bottom - 24,
+                  width: Math.min(centered ? 420 : 560, width - 24),
+                  maxHeight: usable,
                   paddingBottom: 10,
                 }
               : {
                   backgroundColor: colors.background,
                   borderColor: colors.border,
-                  paddingBottom: landscape ? 8 : insets.bottom + 8,
-                  paddingTop: landscape ? Math.max(6, insets.top) : 0,
-                  width: landscape ? Math.min(400, width * 0.44) : undefined,
+                  paddingBottom: insets.bottom + 8,
                 },
           ]}
         >
-          {landscape || centered ? null : <View style={[styles.grabber, { backgroundColor: colors.border }]} />}
-          <View style={styles.sheetHeader}>
-            <Pressable onPress={onClose} style={[styles.close, { backgroundColor: colors.secondary }]} accessibilityLabel={tr('إغلاق', 'Close')}>
-              <Ionicons name="close" size={16} color={colors.mutedForeground} />
-            </Pressable>
-            <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
-          </View>
-          <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
-            {children}
-          </ScrollView>
-          {footer ? <View style={[styles.sheetFooter, { borderColor: colors.border }]}>{footer}</View> : null}
+          {floating ? null : <View style={[styles.grabber, { backgroundColor: colors.border }]} />}
+          {wide ? (
+            // Everything inside is laid out larger and shrunk as one piece, so the contents look smaller.
+            <View
+              style={{
+                position: 'absolute',
+                width: wideWidth / WIDE_SCALE,
+                height: wideHeight / WIDE_SCALE,
+                left: (wideWidth - wideWidth / WIDE_SCALE) / 2,
+                top: (wideHeight - wideHeight / WIDE_SCALE) / 2,
+                paddingTop: 6,
+                paddingBottom: 6,
+                transform: [{ scale: WIDE_SCALE }],
+              }}
+            >
+              {content}
+            </View>
+          ) : (
+            content
+          )}
         </View>
       </GestureHandlerRootView>
     </Modal>
@@ -444,10 +500,9 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 13, fontWeight: '700' },
   emptySub: { fontSize: 10, textAlign: 'center', lineHeight: 16 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.28)' },
+  backdropLight: { backgroundColor: 'rgba(0, 0, 0, 0.18)' },
   backdropCenter: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0, 0, 0, 0.55)' },
   floating: { borderRadius: 18, borderWidth: 1, paddingTop: 6, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 16 },
-  backdropSide: { flexDirection: 'row-reverse', backgroundColor: 'rgba(0, 0, 0, 0.12)' },
-  sidePanel: { height: '100%', borderLeftWidth: 1 },
   sheet: { maxHeight: '60%', borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1 },
   sheetScroll: { flexGrow: 0, flexShrink: 1 },
   sheetFooter: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 8, gap: 6 },
@@ -467,7 +522,7 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 9, fontWeight: '700' },
   disabled: { opacity: 0.45 },
   // Always left-to-right: drag right to send more, in both languages.
-  sliderHit: { height: 28, justifyContent: 'center', direction: 'ltr' },
+  sliderHit: { height: 28, justifyContent: 'center' },
   sliderTrack: { height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
   sliderFill: { height: '100%' },
   sliderThumb: { position: 'absolute', width: 20, height: 20, borderRadius: 10, borderWidth: 3, marginLeft: -10, top: 4 },

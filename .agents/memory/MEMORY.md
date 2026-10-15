@@ -3,4 +3,6 @@
 - [Apex store identity](apex-store-identity.md) — publish Apex with new Expo and Apple app records, not an existing store listing.
 - [Map rendering performance](map-rendering-performance.md) — cropped-SVG redraws still froze; keep camera motion independent of vector rendering.
 - [War and air-combat pacing](war-and-air-combat-pacing.md) — keep battle effects visible long enough to read, and show available defending fighters intercepting air raids.
+- [War supply readiness](war-supply-readiness.md) — derive fuel, ammunition, and route readiness from current military capacity, not stored inventories.
+- [Local war commander](local-war-commander.md) — the user chose an offline commander, not an internet-connected language model.
 - [War damage and peace settlements](war-damage-and-peace.md) — record repair offers as actionable messages; unpaid damage by the war initiator must be compensated before peace.

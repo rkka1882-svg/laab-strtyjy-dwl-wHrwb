@@ -2,8 +2,9 @@ import { tr } from './i18n';
 import { TECHS, doctrineCost } from './data/techs';
 import { UNIT_IDS, UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
-import { STRATEGIES, attackMode, availableTargets, committedForce, previewBattle, strategyFit } from './combat';
-import { queueOperation } from './operations';
+import { attackMode, availableTargets, committedForce, previewBattle } from './combat';
+import { chooseStrategy } from './commander';
+import { MAX_CONCURRENT_OPERATIONS, queueOperation } from './operations';
 import { allianceScore, capitulate, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
 import { aiInvest } from './investments';
@@ -27,7 +28,7 @@ import {
   territoriesOf,
   truceWeeks,
 } from './world';
-import type { Difficulty, Inventory, Nation, Strategy, StrikeTarget, UnitCategory, UnitId, World } from './types';
+import type { Difficulty, Inventory, Nation, StrikeTarget, UnitCategory, UnitId, World } from './types';
 
 const SPENDING_WEIGHTS: Partial<Record<UnitCategory, number>> = {
   fighter: 0.3,
@@ -157,23 +158,6 @@ function chooseTarget(world: World, territoryId: string): StrikeTarget {
 }
 
 /** Generals fit the plan to the ground: armour dashes across open land, guns grind down mountains. */
-/** Picks the plan that moves the front fastest for the losses it costs, given this ground and these borders. */
-function chooseStrategy(world: World, attackerId: string, territoryId: string, force: Inventory): Strategy {
-  let best: Strategy = 'standard';
-  let bestScore = -Infinity;
-  for (const key of Object.keys(STRATEGIES) as Strategy[]) {
-    const { ratio } = previewBattle(world, attackerId, territoryId, force, { strategy: key });
-    const plan = STRATEGIES[key];
-    const fit = strategyFit(world, attackerId, territoryId, key);
-    const score = ratio ** 1.4 * plan.controlMult / Math.sqrt(plan.attackerLossMult) * (fit === 'poor' ? 0.6 : 1);
-    if (score > bestScore) {
-      best = key;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
 function frontline(world: World, nation: Nation, enemyId: string): string[] {
   return territoriesOf(world, enemyId)
     .filter((territory) => attackMode(world, nation.id, territory.id) !== 'overseas')
@@ -244,14 +228,17 @@ function wageWar(world: World, nation: Nation): void {
         : 0;
     const attackChance = Math.min(0.68, 0.14 + hostility * 0.25 + difficultyPressure);
     if (!chance(world, attackChance)) continue;
-    const targets = frontline(world, nation, enemyId);
+    const active = world.operations.filter((op) => op.attackerId === nation.id && op.status === 'active');
+    if (active.length >= MAX_CONCURRENT_OPERATIONS) continue;
+    const freeTarget = (id: string) => !active.some((op) => op.territoryId === id);
+    const targets = frontline(world, nation, enemyId).filter(freeTarget);
     const hasAirReach = Object.entries(nation.inventory).some(
       ([unitId, count]) => count > 0 && isAirUnit(unitId as UnitId),
     );
     const options = targets.length
       ? targets
       : hasAirReach
-        ? territoriesOf(world, enemyId).map((t) => t.id)
+        ? territoriesOf(world, enemyId).map((t) => t.id).filter(freeTarget)
         : [];
     const targetId = pick(world, options);
     if (!targetId) continue;
@@ -300,6 +287,7 @@ const VS_PLAYER: Record<Difficulty, { relation: number; edge: number }> = {
 const MAX_CONCURRENT_WARS = 3;
 
 function considerWar(world: World, nation: Nation): void {
+  if (world.operations.filter((op) => op.attackerId === nation.id && op.status === 'active').length >= MAX_CONCURRENT_OPERATIONS) return;
   if (enemiesOf(world, nation.id).length >= MAX_CONCURRENT_WARS) return;
   const mine = militaryPower(world, nation.id);
   const targets = neighboringNations(world, nation.id).sort(

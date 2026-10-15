@@ -2,6 +2,7 @@ import { bi, say, tr } from './i18n';
 import { declareWar, performAttack, previewBattle, resolveLaunch, validateForce } from './combat';
 import { UNITS, isAirUnit, isOccupyingUnit } from './data/units';
 import { inventoryPower } from './power';
+import { assessCommand, chooseStrategy, commandExplanation } from './commander';
 import { cloneWorld, isAtWar, logEvent, nationName, placeName, truceWeeks } from './world';
 import type { ActionResult, AttackPlan, CombatOperation, Inventory, UnitId, World } from './types';
 
@@ -44,6 +45,7 @@ export function queueOperation(
   const ground = entries.some(([id, count]) => count > 0 && isOccupyingUnit(id));
   const id = `op-${world.nextId++}`;
   const op: CombatOperation = {
+    initialPower: inventoryPower(force),
     id, attackerId, defenderId, territoryId, force: { ...force }, plan: { ...plan },
     startedTick: world.tick, estimatedWeeks: operationWeeks(preview.ratio, ground), status: 'active',
     visual: {
@@ -113,11 +115,43 @@ export function advanceOperations(world: World): void {
     for (const [id, count] of Object.entries(op.force) as [UnitId, number][]) {
       op.force[id] = Math.min(count, world.nations[op.attackerId].inventory[id] ?? 0);
     }
-    // تثبيت الخط أو هدنة: القوات تبقى في مواقعها دون اشتباك، والأرض المأخوذة لا تُستعاد.
+    // Player orders and treaties take priority over the automatic commander.
     if (op.halted || truceWeeks(world, op.attackerId, op.defenderId) > 0) continue;
     if (inventoryPower(op.force) < 1) { finish(world, op, bi(() => tr('فشل الهجوم بعد نفاد القوات', 'The assault failed: no troops left'))); continue; }
+    const automatic = op.attackerId !== world.playerId || op.autoCommand;
+    const oldCommand = op.command;
+    const oldStrategy = op.plan.strategy;
+    if (automatic && (world.tick - op.startedTick) % 4 === 0) {
+      op.plan.strategy = chooseStrategy(world, op.attackerId, op.territoryId, op.force, op.plan, op.id);
+    }
+    op.initialPower ??= inventoryPower(op.force) + inventoryPower(op.report?.attackerLosses ?? {});
+    op.command = assessCommand(world, op.attackerId, op.territoryId, op.force, op.plan, {
+      operationId: op.id, initialPower: op.initialPower, stalledWeeks: op.stalledWeeks,
+    });
+    if (automatic) {
+      if (oldCommand?.reason !== op.command.reason || oldStrategy !== op.plan.strategy) {
+        logEvent(world, 'war', () => tr(
+          `القائد المحلي لـ${nationName(world, op.attackerId)} في ${placeName(world, op.territoryId)}: ${commandExplanation(op.command!)}`,
+          `${nationName(world, op.attackerId)} local commander in ${placeName(world, op.territoryId)}: ${commandExplanation(op.command!)}`,
+        ), [op.attackerId, op.defenderId]);
+      }
+      if (op.command.action === 'withdraw') {
+        finish(world, op, bi(() => commandExplanation(op.command!)), true);
+        continue;
+      }
+      if (op.command.action === 'hold') {
+        op.commanderHoldSince ??= world.tick;
+        if (world.tick - op.commanderHoldSince >= 4) {
+          finish(world, op, bi(() => tr('سحب القائد القوات بعد تعذر استئناف الهجوم', 'Commander withdrew after failing to restore offensive capability')), true);
+        }
+        continue;
+      }
+    }
+    op.commanderHoldSince = undefined;
     const report = performAttack(world, op.attackerId, op.territoryId, op.force, op.plan, true, op.id);
     if (typeof report === 'string') { finish(world, op, report, true); continue; }
+    report.command = op.command;
+    op.stalledWeeks = (report.progress ?? 0) < 0.08 ? (op.stalledWeeks ?? 0) + 1 : 0;
     const last = world.battles[0];
     last.operationId = op.id;
     op.visual = { ...last, id: op.id };
@@ -149,6 +183,17 @@ export function advanceOperations(world: World): void {
     else if (elapsed >= 312) finish(world, op, bi(() => tr('انتهت الحملة دون حسم بعد حرب استنزاف طويلة', 'Campaign ended undecided after a long war of attrition')));
     else if (inventoryPower(op.force) < 1) finish(world, op, bi(() => tr('فشل الهجوم بعد نفاد القوات', 'The assault failed: no troops left')));
   }
+}
+
+export function setOperationCommander(world: World, operationId: string, enabled: boolean): ActionResult {
+  const next = cloneWorld(world);
+  const op = next.operations.find((row) => row.id === operationId && row.attackerId === next.playerId && row.status === 'active');
+  if (!op) return { world, ok: false, message: tr('العملية غير متاحة.', 'Operation unavailable.') };
+  op.autoCommand = enabled;
+  op.commanderHoldSince = undefined;
+  return { world: next, ok: true, message: enabled
+    ? tr('فُعّل القائد المحلي: يمكنه تغيير الخطة والتوقف والانسحاب لحماية القوات. إيقافك اليدوي يبقى أولوية.', 'Local commander enabled: it may change plans, hold or withdraw to protect troops. Your manual hold takes priority.')
+    : tr('عادت القيادة اليدوية؛ توصيات القائد تبقى ظاهرة.', 'Manual command restored; commander advice remains visible.') };
 }
 
 /** Hold the ground taken (or push on again). Troops stay deployed, so the line does not roll back. */

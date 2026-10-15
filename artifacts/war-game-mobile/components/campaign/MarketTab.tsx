@@ -24,7 +24,7 @@ import {
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, relationLabel } from './format';
-import { Button, Card, Chip, Empty, Line, Pill, QuantityInput, Sheet, ui } from './ui';
+import { Button, Card, Chip, Empty, Line, Pill, Sheet, Slider, ui } from './ui';
 
 type Segment = 'buy' | 'deals' | 'incoming';
 const PRICE_LEVELS = [
@@ -181,7 +181,7 @@ function UnitSheet({
   onClose: () => void;
 }) {
   const colors = useColors();
-  const [quantity, setQuantity] = useState(10);
+  const [share, setShare] = useState(0.25);
   const [priceRatio, setPriceRatio] = useState(1);
   if (!unitId) return null;
   const playerId = world.playerId!;
@@ -189,7 +189,9 @@ function UnitSheet({
   const sellers = sellersOf(world, unitId, playerId).filter((s) => !sellerFilter || s.nationId === sellerFilter);
   const unitPrice = def.cost * priceRatio;
   const treasury = world.nations[playerId].treasury;
-  const amount = Math.min(quantity, Math.floor(treasury / unitPrice));
+  // Up to what you can pay for and what the busiest seller can export in a year.
+  const max = Math.max(0, Math.min(Math.floor(treasury / unitPrice), Math.max(0, ...sellers.map((seller) => seller.capacity))));
+  const amount = Math.round(share * max);
   return (
     <Sheet visible title={def.name} onClose={onClose}>
       <Card>
@@ -200,8 +202,9 @@ function UnitSheet({
         <Line label={tr('سياسة التصدير', 'Export policy')} value={def.export === 'allies' ? tr('للحلفاء والمقربين فقط', 'Allies & close partners only') : tr('مفتوحة', 'Open')} />
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
           <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('الكمية', 'Quantity')}</Text>
-          <QuantityInput value={amount} max={Math.max(0, Math.floor(treasury / unitPrice))} step={5} onChange={setQuantity} />
+          <Text style={[ui.strong, { color: colors.primary }]}>{count(amount)} / {count(max)}</Text>
         </View>
+        <Slider value={share} step={max ? 1 / Math.min(max, 100) : 0.05} onChange={setShare} />
         <View style={ui.wrap}>
           {PRICE_LEVELS.map((level) => (
             <Chip key={level.ratio} label={level.label()} active={priceRatio === level.ratio} onPress={() => setPriceRatio(level.ratio)} />

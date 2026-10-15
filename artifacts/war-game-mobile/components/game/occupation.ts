@@ -10,7 +10,36 @@ import { BOXES, insideCountry, type Point } from './geometry';
  * air-assault pockets. The occupied area is the cheapest `depth` share of the land,
  * outlined with marching squares.
  */
-export type OccupationShape = { fill: string; line: string; units: { at: Point; ux: number; uy: number }[] };
+export type FrontUnit = { at: Point; ux: number; uy: number };
+export type OccupationShape = {
+  fill: string;
+  line: string;
+  /** Troops on the line of contact, each facing the ground still to be taken. */
+  units: FrontUnit[];
+  /** Troops holding ground well behind the line. */
+  garrison: Point[];
+  /** Grid spacing, for placing the defenders just across the line. */
+  cell: number;
+};
+
+/** Picks up to `count` points spread out over the list (greedy farthest-point sampling). */
+function spread<T>(items: T[], at: (item: T) => Point, count: number, minGap: number): T[] {
+  if (!items.length) return [];
+  const chosen: T[] = [items[Math.floor(items.length / 2)]];
+  while (chosen.length < count) {
+    let best: T | null = null;
+    let bestD = minGap;
+    for (const item of items) {
+      const p = at(item);
+      let d = Infinity;
+      for (const c of chosen) d = Math.min(d, Math.hypot(p.x - at(c).x, p.y - at(c).y));
+      if (d > bestD) { bestD = d; best = item; }
+    }
+    if (!best) break;
+    chosen.push(best);
+  }
+  return chosen;
+}
 
 type Field = {
   nx: number;
@@ -19,6 +48,8 @@ type Field = {
   y0: number;
   cell: number;
   cost: Float32Array;
+  /** 1 for grid points inside the territory. */
+  inside: Uint8Array;
   /** Costs of grid points inside the territory, ascending: the depth → threshold lookup. */
   sorted: Float32Array;
 };
@@ -174,7 +205,7 @@ function buildField(input: OccupationInput): Field | null {
   const insideCosts: number[] = [];
   for (let k = 0; k < cost.length; k += 1) if (inside[k]) insideCosts.push(cost[k]);
   if (!insideCosts.length) return null;
-  return { nx, ny, x0, y0, cell, cost, sorted: Float32Array.from(insideCosts.sort((a, b) => a - b)) };
+  return { nx, ny, x0, y0, cell, cost, inside, sorted: Float32Array.from(insideCosts.sort((a, b) => a - b)) };
 }
 
 export function occupationShape(input: OccupationInput): OccupationShape | null {
@@ -188,7 +219,7 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
     if (fieldCache.size > 60) fieldCache.clear();
     fieldCache.set(cacheKey, field);
   }
-  const { nx, ny, x0, y0, cell, cost, sorted } = field;
+  const { nx, ny, x0, y0, cell, cost, inside, sorted } = field;
   const threshold = sorted[Math.min(sorted.length - 1, Math.floor(Math.min(1, input.depth) * (sorted.length - 1)))];
   const f = (i: number, j: number) => threshold - cost[j * nx + i];
   const X = (i: number) => x0 + i * cell;
@@ -241,15 +272,16 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
     }
   }
 
-  // A few units on the front, each facing the ground still to be taken.
+  // Troops spread along the whole front, each facing the ground still to be taken.
   const sample = (p: Point) => {
     const i = Math.max(0, Math.min(nx - 1, Math.round((p.x - x0) / cell)));
     const j = Math.max(0, Math.min(ny - 1, Math.round((p.y - y0) / cell)));
     return f(i, j);
   };
-  const units = segments.length
-    ? [0.2, 0.5, 0.8].map((share) => {
-        const [a, b] = segments[Math.floor(share * (segments.length - 1))];
+  const count = Math.max(3, Math.min(8, Math.round(segments.length / 5)));
+  const picked = spread(segments, ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), count, cell * 2.5);
+  const units = picked.length
+    ? picked.map(([a, b]) => {
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         let ux = -(b.y - a.y);
         let uy = b.x - a.x;
@@ -263,5 +295,14 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
         return { at: { x: mid.x - ux * cell * 1.2, y: mid.y - uy * cell * 1.2 }, ux, uy };
       })
     : [];
-  return { fill: fill.join(''), line: line.join(''), units };
+  // A garrison on ground taken well before: deep inside the held area, away from the line.
+  const deep: Point[] = [];
+  for (let j = 1; j < ny - 1; j += 2) {
+    for (let i = 1; i < nx - 1; i += 2) {
+      const v = f(i, j);
+      if (inside[j * nx + i] && v > 0 && v > threshold * 0.45) deep.push({ x: X(i), y: Y(j) });
+    }
+  }
+  const garrison = spread(deep, (p) => p, Math.min(4, Math.ceil(count / 2)), cell * 4);
+  return { fill: fill.join(''), line: line.join(''), units, garrison, cell };
 }

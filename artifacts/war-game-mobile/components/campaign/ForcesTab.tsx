@@ -30,13 +30,12 @@ import {
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, power } from './format';
-import { Button, Card, Line, ProgressBar, QuantityInput, SectionTitle, Sheet, Stat, ui } from './ui';
+import { Button, Card, Line, ProgressBar, SectionTitle, Sheet, Slider, Stat, ui } from './ui';
 
 export function ForcesTab({ campaign, world }: { campaign: Campaign; world: World }) {
   const colors = useColors();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
-  const [building, setBuilding] = useState<UnitId | null>(null);
   const [partnerFor, setPartnerFor] = useState<string | null>(null);
   const rank = powerStandings(world).findIndex((row) => row.id === playerId) + 1;
   const producible = UNIT_IDS.filter((unitId) => annualCapacity(world, nation, unitId) > 0);
@@ -95,15 +94,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
       ) : null}
       <Card>
         {producible.map((unitId) => (
-          <View key={unitId} style={[ui.row, { minHeight: 40 }]}>
-            <View style={ui.flex}>
-              <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
-              <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {tr(`${money(UNITS[unitId].cost)} للوحدة · ${count(annualCapacity(world, nation, unitId))} سنوياً`, `${money(UNITS[unitId].cost)} each · ${count(annualCapacity(world, nation, unitId))} a year`)}
-              </Text>
-            </View>
-            <Button compact tone="secondary" icon="construct-outline" label={tr('إنتاج', 'Build')} onPress={() => setBuilding(unitId)} />
-          </View>
+          <ProductionRow key={unitId} campaign={campaign} world={world} unitId={unitId} />
         ))}
       </Card>
 
@@ -177,7 +168,6 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         ))}
       </Card>
 
-      <ProductionSheet campaign={campaign} world={world} unitId={building} onClose={() => setBuilding(null)} />
       <Sheet visible={!!partnerFor} title={tr('اختر شريك التطوير', 'Choose a partner')} onClose={() => setPartnerFor(null)}>
         {partners.length ? (
           partners.map((partner) => (
@@ -199,48 +189,40 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
   );
 }
 
-function ProductionSheet({
-  campaign,
-  world,
-  unitId,
-  onClose,
-}: {
-  campaign: Campaign;
-  world: World;
-  unitId: UnitId | null;
-  onClose: () => void;
-}) {
+/**
+ * One production line: drag the bar to set how many (up to what you can pay for, or three years
+ * of output), then one tap on the button places the order. No extra window, no typing.
+ */
+function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world: World; unitId: UnitId }) {
   const colors = useColors();
-  const [quantity, setQuantity] = useState(10);
-  if (!unitId) return null;
+  const [share, setShare] = useState(0.25);
   const nation = world.nations[world.playerId!];
   const def = UNITS[unitId];
   const capacity = annualCapacity(world, nation, unitId);
-  const affordable = Math.floor(nation.treasury / def.cost);
-  const max = Math.max(0, Math.min(affordable, capacity * 3));
-  const amount = Math.min(quantity, max);
+  const max = Math.max(0, Math.min(Math.floor(nation.treasury / def.cost), capacity * 3));
+  const amount = Math.round(share * max);
+  const weeks = Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR);
   return (
-    <Sheet visible title={tr(`إنتاج ${def.name}`, `Build ${def.name}`)} onClose={onClose}>
-      <Card>
-        <Line label={tr('سعر الوحدة', 'Unit price')} value={money(def.cost)} />
-        <Line label={tr('الطاقة السنوية', 'Annual capacity')} value={count(capacity)} />
-        <Line label={tr('هجوم / دفاع / جو', 'Attack / defence / air')} value={`${def.ground} / ${def.defense} / ${def.air}`} />
-        {def.stealth ? <Line label={tr('الشبحية', 'Stealth')} value={percent(def.stealth, 0)} /> : null}
-        <View style={[ui.row, { justifyContent: 'space-between' }]}>
-          <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('الكمية', 'Quantity')}</Text>
-          <QuantityInput value={amount} max={max} step={Math.max(1, Math.round(capacity / 12))} onChange={setQuantity} />
+    <View style={{ gap: 4, paddingVertical: 4 }}>
+      <View style={ui.row}>
+        <View style={ui.flex}>
+          <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]} numberOfLines={1}>{def.name}</Text>
+          <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {tr(`${money(def.cost)} للوحدة · ${count(capacity)} سنوياً${amount ? ` · ~${weeks} أسبوع` : ''}`, `${money(def.cost)} each · ${count(capacity)} a year${amount ? ` · ~${weeks} wk` : ''}`)}
+          </Text>
         </View>
-        <Line label={tr('الكلفة الإجمالية', 'Total cost')} value={money(amount * def.cost)} tone={colors.primary} />
-        <Line label={tr('مدة التسليم', 'Delivery')} value={tr(`~${Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR)} أسبوع`, `~${Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR)} wk`)} />
-      </Card>
-      <Button
-        label={tr('اعتماد الطلب', 'Place order')}
-        icon="checkmark-outline"
-        disabled={amount <= 0}
-        onPress={() => {
-          if (campaign.apply(queueProduction(world, world.playerId!, unitId, amount)).ok) onClose();
-        }}
-      />
-    </Sheet>
+        <Button
+          compact
+          tone={amount ? 'primary' : 'secondary'}
+          icon="construct-outline"
+          label={amount ? `${count(amount)} · ${money(amount * def.cost)}` : tr('لا رصيد', 'No funds')}
+          disabled={amount <= 0}
+          onPress={() => {
+            if (campaign.apply(queueProduction(world, world.playerId!, unitId, amount)).ok) setShare(0.25);
+          }}
+        />
+      </View>
+      <Slider value={share} step={max ? 1 / Math.min(max, 100) : 0.05} onChange={setShare} />
+    </View>
   );
 }

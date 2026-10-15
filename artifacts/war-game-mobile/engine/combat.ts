@@ -6,10 +6,12 @@ import { UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/uni
 import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
 import { combatMultiplier, militaryPower, powerStandings } from './power';
+import { weeklyIncome } from './economy';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
 import { oilOutput } from './investments';
+import { estimateAttrition } from './attrition';
 import {
   addUnits,
   adjustRelation,
@@ -44,6 +46,8 @@ export type AttackMode = 'direct' | 'allied' | 'overseas';
 type Contributor = { nationId: string; force: Inventory };
 
 export type BattleReport = {
+  forecast?: BattleForecast;
+  command?: import('./commander').CommandDecision;
   durationWeeks?: number;
   conclusion?: string;
   defenderPowerBefore?: number;
@@ -77,9 +81,31 @@ export type BattleReport = {
   attackerLosses: Inventory;
   defenderLosses: Inventory;
   eliminated: boolean;
+  conditions?: BattleCondition[];
+  logistics?: BattleLogistics;
+};
+
+export type SupplyLine = 'land' | 'allied' | 'sea' | 'air' | 'cut';
+
+export type SupplyReadiness = {
+  /** Percent of estimated weekly fuel demand that can be supplied. */
+  fuel: number;
+  /** Percent of estimated weekly ammunition demand that can be supplied. */
+  ammunition: number;
+  /** Combined readiness after route length and supply availability. */
+  quality: number;
+  /** Land-border hops from the nation's home territory to the front. */
+  distance: number;
+  line: SupplyLine;
+};
+
+export type BattleLogistics = {
+  attacker: SupplyReadiness;
+  defender: SupplyReadiness;
 };
 
 export type BattlePreview = {
+  forecast: BattleForecast;
   conditions: BattleCondition[];
   mode: AttackMode;
   ratio: number;
@@ -87,9 +113,17 @@ export type BattlePreview = {
   winChance: number;
   defenderForce: Inventory;
   alliedDefenders: string[];
+  logistics: BattleLogistics;
 };
 
 const CONTROL_AFTER_CAPTURE = 35;
+
+export type BattleForecast = {
+  /** Expected losses over one simulated week, not guaranteed integer casualties. */
+  attackerLosses: Inventory;
+  defenderLosses: Inventory;
+  progress: number;
+};
 
 type StrategyDef = {
   name: string;
@@ -305,12 +339,16 @@ export function defenders(world: World, territoryId: string, attackerId: string)
   const fronts = Math.max(1, frontsAgainst(world, owner.id, territoryId));
   const groundSplit = 1 / (1 + 0.75 * (fronts - 1));
   const airSplit = 1 / (1 + 0.4 * (fronts - 1));
-  const supply = isEncircled(world, territoryId) ? 0.6 : 1;
-  const garrison = scale(owner.inventory, (unitId) => {
+  const idle = (nationId: string): Inventory => {
+    const reserved = committedForce(world, nationId);
+    return Object.fromEntries(entries(world.nations[nationId].inventory)
+      .map(([id, n]) => [id, Math.max(0, n - (reserved[id] ?? 0))])) as Inventory;
+  };
+  const garrison = scale(idle(owner.id), (unitId) => {
     const category = UNITS[unitId].category;
-    if (category === 'airDefense') return home ? 0.6 : 0.25;
+    if (category === 'airDefense') return (home ? 0.6 : 0.25) * groundSplit;
     if (isAirUnit(unitId)) return (home ? 0.5 : 0.25) * airSplit;
-    return (home ? 0.5 : 0.2) * groundSplit * supply;
+    return (home ? 0.5 : 0.2) * groundSplit;
   });
   const contributors: Contributor[] = [{ nationId: owner.id, force: garrison }];
   for (const allyId of alliesOf(world, owner.id)) {
@@ -319,7 +357,7 @@ export function defenders(world: World, territoryId: string, attackerId: string)
     const borders = landAccess(world, allyId, territoryId) === 'direct';
     // A partner already defending its own land has little to spare.
     const busy = 1 / (1 + 0.75 * frontsAgainst(world, allyId));
-    const support = scale(ally.inventory, (unitId) => {
+    const support = scale(idle(allyId), (unitId) => {
       const category = UNITS[unitId].category;
       if (category === 'fighter' || category === 'drone') return 0.1 * busy;
       if (borders && isOccupyingUnit(unitId)) return 0.08 * busy;
@@ -341,7 +379,125 @@ export type Conditions = {
   progress: number;
   /** Multiplier on the defender's land losses. */
   defenderLosses: number;
+  logistics: BattleLogistics;
 };
+
+const SUPPLY_RATES: Record<UnitCategory, { fuel: number; ammunition: number }> = {
+  infantry: { fuel: 0.0002, ammunition: 0.002 },
+  heavyInfantry: { fuel: 0.0004, ammunition: 0.003 },
+  special: { fuel: 0.0005, ammunition: 0.003 },
+  mortar: { fuel: 0.001, ammunition: 0.012 },
+  artillery: { fuel: 0.002, ammunition: 0.012 },
+  armor: { fuel: 0.01, ammunition: 0.006 },
+  fighter: { fuel: 0.012, ammunition: 0.004 },
+  bomber: { fuel: 0.016, ammunition: 0.006 },
+  drone: { fuel: 0.006, ammunition: 0.003 },
+  airDefense: { fuel: 0.003, ammunition: 0.004 },
+};
+
+function routeToFront(world: World, nationId: string, startId: string | null, mode: AttackMode): {
+  distance: number;
+  line: SupplyLine;
+  routeFactor: number;
+} {
+  if (mode === 'overseas' || !startId) {
+    return { distance: 4, line: 'air', routeFactor: 0.78 };
+  }
+  if (isEncircled(world, startId)) {
+    return { distance: 4, line: 'cut', routeFactor: 0.62 };
+  }
+  const allied = world.territories[startId]?.ownerId !== nationId;
+  const homeId = world.nations[nationId]?.homeId;
+  if (!homeId || !world.territories[homeId]) {
+    return { distance: 3, line: 'sea', routeFactor: 0.84 };
+  }
+  const canSupply = (id: string) => {
+    const ownerId = world.territories[id]?.ownerId;
+    return id === homeId || ownerId === nationId || (!!ownerId && areAllied(world, nationId, ownerId));
+  };
+  const queue: Array<{ id: string; distance: number }> = [{ id: homeId, distance: 0 }];
+  const visited = new Set([homeId]);
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const current = queue[cursor];
+    if (current.id === startId) {
+      const distance = current.distance;
+      return {
+        distance,
+        line: allied ? 'allied' : 'land',
+        routeFactor: Math.max(0.72, 1 - Math.max(0, distance - 1) * 0.035 - (allied ? 0.04 : 0)),
+      };
+    }
+    for (const neighbor of neighborsOf(current.id)) {
+      if (visited.has(neighbor) || !canSupply(neighbor)) continue;
+      visited.add(neighbor);
+      queue.push({ id: neighbor, distance: current.distance + 1 });
+    }
+  }
+  return { distance: 3, line: allied ? 'allied' : 'sea', routeFactor: allied ? 0.78 : 0.82 };
+}
+
+function supplyReadiness(
+  world: World,
+  nationId: string,
+  force: Inventory,
+  startId: string | null,
+  mode: AttackMode,
+  operationId?: string,
+): SupplyReadiness {
+  const route = routeToFront(world, nationId, startId, mode);
+  let fuelDemand = 0;
+  let ammunitionDemand = 0;
+  for (const [unitId, count] of entries(force)) {
+    const unit = UNITS[unitId];
+    const rates = SUPPLY_RATES[unit.category];
+    const value = unit.cost * count;
+    fuelDemand += value * rates.fuel;
+    ammunitionDemand += value * rates.ammunition;
+  }
+
+  const activeFronts = (world.operations ?? []).filter(
+    (operation) => operation.status === 'active' &&
+      (operation.attackerId === nationId || operation.defenderId === nationId),
+  ).length;
+  const alreadyCounted = operationId && world.operations?.some(
+    (operation) => operation.id === operationId &&
+      (operation.attackerId === nationId || operation.defenderId === nationId),
+  );
+  const frontShare = Math.max(1, activeFronts + (alreadyCounted ? 0 : 1));
+  const income = weeklyIncome(world, world.nations[nationId]);
+  const missionBudget = income * 0.15 / frontShare;
+  const oilSupport = territoriesOf(world, nationId).reduce(
+    (sum, territory) => sum + oilOutput(territory) * 7 * world.oilPrice * 0.1,
+    0,
+  ) * 0.05;
+  const treasuryFactor = Math.max(0.35, Math.min(1.15, 1 + world.nations[nationId].treasury / Math.max(1, income * 26)));
+  const routeDemand = 1 + Math.min(route.distance, 12) * 0.025 + (route.line === 'air' || route.line === 'sea' ? 0.15 : 0);
+  const fuelCapacity = (missionBudget * 0.45 + oilSupport) * treasuryFactor;
+  const ammunitionCapacity = missionBudget * 0.55 * treasuryFactor;
+  const ratio = (capacity: number, demand: number) => demand <= 0 ? 1 : Math.max(0.1, Math.min(1, capacity / (demand * routeDemand)));
+  const fuel = ratio(fuelCapacity, fuelDemand);
+  const ammunition = ratio(ammunitionCapacity, ammunitionDemand);
+  const availability = Math.min(fuel, ammunition);
+  const quality = Math.max(0.42, Math.min(1, route.routeFactor * (0.58 + 0.42 * availability)));
+  return { fuel, ammunition, quality, distance: route.distance, line: route.line };
+}
+
+function combinedReadiness(readiness: Array<{ force: Inventory; readiness: SupplyReadiness }>): SupplyReadiness {
+  if (!readiness.length) return { fuel: 1, ammunition: 1, quality: 1, distance: 0, line: 'land' };
+  const totalWeight = readiness.reduce((sum, row) => sum + Math.max(1, inventoryValue(row.force)), 0);
+  const mean = (key: 'fuel' | 'ammunition' | 'quality' | 'distance') =>
+    readiness.reduce((sum, row) => sum + row.readiness[key] * Math.max(1, inventoryValue(row.force)), 0) / totalWeight;
+  const weakest = readiness.reduce((a, b) => a.readiness.quality <= b.readiness.quality ? a : b);
+  return {
+    fuel: mean('fuel'),
+    ammunition: mean('ammunition'),
+    quality: mean('quality'),
+    distance: mean('distance'),
+    line: weakest.readiness.line,
+  };
+}
+
+const FULL_SUPPLY: SupplyReadiness = { fuel: 1, ammunition: 1, quality: 1, distance: 0, line: 'land' };
 
 const INFANTRY = new Set<UnitCategory>(['infantry', 'heavyInfantry', 'special']);
 const FIRES = new Set<UnitCategory>(['artillery', 'mortar']);
@@ -352,12 +508,40 @@ const AIR = new Set<UnitCategory>(['fighter', 'bomber', 'drone']);
  * city fighting, the season, and a threatened rear. Previews use the same rules (week 0).
  */
 export function battleConditions(
-  world: World, attackerId: string, territoryId: string, force: Inventory, fromId: string | null, operationId?: string,
+  world: World,
+  attackerId: string,
+  territoryId: string,
+  force: Inventory,
+  fromId: string | null,
+  operationId?: string,
+  defendingOverride?: Contributor[],
 ): Conditions {
-  const out: Conditions = { list: [], attack: 1, defense: 1, progress: 1, defenderLosses: 1 };
+  const out: Conditions = {
+    list: [],
+    attack: 1,
+    defense: 1,
+    progress: 1,
+    defenderLosses: 1,
+    logistics: { attacker: FULL_SUPPLY, defender: FULL_SUPPLY },
+  };
   const territory = world.territories[territoryId];
   const defender = world.nations[territory?.ownerId ?? ''];
   if (!territory || !defender) return out;
+  const launch = resolveLaunch(world, attackerId, territoryId, { fromId });
+  const attackingMode = typeof launch === 'string' ? attackMode(world, attackerId, territoryId) : launch.mode;
+  const defending = defendingOverride ?? defenders(world, territoryId, attackerId);
+  out.logistics = {
+    attacker: supplyReadiness(world, attackerId, force, fromId, attackingMode, operationId),
+    defender: combinedReadiness(defending.map(({ nationId, force: defendingForce }) => ({
+      force: defendingForce,
+      readiness: supplyReadiness(world, nationId, defendingForce, territoryId, 'direct', operationId),
+    }))),
+  };
+  out.attack *= out.logistics.attacker.quality;
+  out.defense *= out.logistics.defender.quality;
+  if (out.logistics.attacker.quality < 0.94 || out.logistics.defender.quality < 0.94) {
+    out.list.push('supply');
+  }
   const units = entries(force);
   const has = (set: Set<UnitCategory>) => units.some(([id]) => set.has(UNITS[id].category));
   const infantry = has(INFANTRY);
@@ -419,7 +603,7 @@ export function battleConditions(
   const base = fromId ? world.territories[fromId] : undefined;
   if (base && base.contestedBy && base.control < 70) {
     out.attack *= 0.85;
-    out.list.push('supply');
+    if (!out.list.includes('supply')) out.list.push('supply');
   }
   // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
   if (territory.contestedBy === attackerId && territory.control < 25) {
@@ -453,8 +637,8 @@ function evaluate(
     const mult = combatMultiplier(world.nations[nationId]);
     for (const [unitId, count] of entries(force)) {
       const def = UNITS[unitId];
-      airA += def.air * count * mult * strategy.airBoost;
-      if (isAirUnit(unitId)) strikeA += def.ground * count * mult;
+      airA += def.air * count * mult * strategy.airBoost * (conditions?.logistics.attacker.fuel ?? 1);
+      if (isAirUnit(unitId)) strikeA += def.ground * count * mult * (conditions?.logistics.attacker.fuel ?? 1);
     }
   }
   let airD = 0;
@@ -462,8 +646,8 @@ function evaluate(
   for (const { nationId, force } of defending) {
     const mult = combatMultiplier(world.nations[nationId]);
     for (const [unitId, count] of entries(force)) {
-      airD += UNITS[unitId].air * count * mult;
-      aaD += UNITS[unitId].antiAir * count * mult;
+      airD += UNITS[unitId].air * count * mult * (conditions?.logistics.defender.fuel ?? 1);
+      aaD += UNITS[unitId].antiAir * count * mult * (conditions?.logistics.defender.ammunition ?? 1);
     }
   }
   const airSuperiority = (airA + 1) / (airA + airD + 0.5 * aaD + 1);
@@ -565,10 +749,20 @@ export function previewBattle(
   territoryId: string,
   force: Inventory,
   plan: AttackPlan = {},
+  operationId?: string,
 ): BattlePreview {
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   const mode = typeof launch === 'string' ? attackMode(world, attackerId, territoryId) : launch.mode;
   const defending = defenders(world, territoryId, attackerId);
+  const conditions = battleConditions(
+    world,
+    attackerId,
+    territoryId,
+    force,
+    typeof launch === 'string' ? null : launch.fromId,
+    operationId,
+    defending,
+  );
   const evaluation = evaluate(
     world,
     [{ nationId: attackerId, force }],
@@ -577,18 +771,48 @@ export function previewBattle(
     mode,
     [1, 1],
     effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'),
-    battleConditions(world, attackerId, territoryId, force, typeof launch === 'string' ? null : launch.fromId),
+    conditions,
   );
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   return {
-    conditions: battleConditions(world, attackerId, territoryId, force, typeof launch === 'string' ? null : launch.fromId).list,
+    forecast: forecastEngagement(world, [{ nationId: attackerId, force }], defending, evaluation, conditions,
+      effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'), terrainOf(territoryId),
+      plan.strategy ?? 'standard', true, hasOccupier, world.territories[territoryId].control,
+      world.territories[territoryId].contestedBy === attackerId),
+    conditions: conditions.list,
     mode,
     ratio: evaluation.ratio,
     airSuperiority: evaluation.airSuperiority,
     winChance: hasOccupier ? winChance(evaluation.ratio) : 0,
     defenderForce: merge(defending),
     alliedDefenders: defending.slice(1).map((c) => c.nationId),
+    logistics: conditions.logistics,
   };
+}
+
+function forecastEngagement(
+  world: World, attackers: Contributor[], defending: Contributor[], evaluation: Evaluation, conditions: Conditions,
+  strategy: StrategyDef, terrain: Terrain, strategyKey: Strategy, ongoing: boolean,
+  hasOccupier: boolean, control: number, holdsGround: boolean,
+): BattleForecast {
+  const losses = estimateAttrition(
+    attackers.map(({ nationId, force }) => ({
+      force, effectiveness: combatMultiplier(world.nations[nationId]) * conditions.attack,
+      groundModifier: (id: UnitId) => attackModifier(terrain, UNITS[id].category) * (strategy.attack[UNITS[id].category] ?? 1),
+    })),
+    defending.map(({ nationId, force }) => ({
+      force, effectiveness: combatMultiplier(world.nations[nationId]) * conditions.defense,
+      groundModifier: () => 1,
+    })),
+    {
+      ongoing, airSuperiority: evaluation.airSuperiority, aaFactor: evaluation.aaFactor,
+      attackerExposure: strategy.attackerLossMult * (strategyKey === 'blitz' && evaluation.airSuperiority < 0.5 ? 1.35 : 1),
+      defenderExposure: strategy.defenderLossMult * conditions.defenderLosses / (1 + terrain.defense / 100 * 0.6),
+      suppression: strategy.airSuppression,
+    },
+  );
+  const raw = frontProgress(evaluation.ratio, ongoing, strategy, hasOccupier, control, holdsGround);
+  return { ...losses, progress: raw > 0 ? raw * conditions.progress : raw };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -880,15 +1104,16 @@ export function performAttack(
     defending,
     terrain,
     mode,
-    [between(world, 0.9, 1.1), between(world, 0.9, 1.1)],
+    [between(world, 0.96, 1.04), between(world, 0.96, 1.04)],
     strategy,
     conditions,
   );
-  const { ratio, airSuperiority, aaFactor } = evaluation;
+  const { ratio, airSuperiority } = evaluation;
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   const attackerWon = ratio > 1;
-  const rawProgress = frontProgress(ratio, ongoing, strategy, hasOccupier, territory.control, territory.contestedBy === attackerId);
-  const progress = rawProgress > 0 ? rawProgress * conditions.progress : rawProgress;
+  const forecast = forecastEngagement(world, attackers, defending, evaluation, conditions, strategy, terrain,
+    strategyKey, ongoing, hasOccupier, territory.control, territory.contestedBy === attackerId);
+  const progress = forecast.progress;
   territory.control = clamp(territory.control - progress, 0, 100);
   const controlDamage = Math.max(0, progress);
   const captured = hasOccupier && territory.control <= 0;
@@ -902,29 +1127,9 @@ export function performAttack(
     territory.frontFrom = null;
     territory.frontPin = null;
   }
-  // تكتيك خاطف بلا غطاء جوي: الأرتال المكشوفة تُستهدف من الجو.
-  const exposed = strategyKey === 'blitz' && airSuperiority < 0.5 ? 1.35 : 1;
-
-  const landAttackLoss = ongoing
-    ? clamp((0.03 / ratio ** 0.4) * strategy.attackerLossMult * exposed, 0.005, 0.3)
-    : clamp((0.12 / ratio ** 0.7) * strategy.attackerLossMult * exposed, 0.02, 0.7);
-  const landDefenseLoss = ongoing
-    ? clamp(0.03 * ratio ** 0.4 * strategy.defenderLossMult, 0.005, 0.4)
-    : clamp((0.12 * ratio ** 0.7 + (attackerWon ? 0.1 : 0)) * strategy.defenderLossMult, 0.02, 0.95);
-  const attackerLosses = applyLosses(world, attackers, (unitId) => {
-    const def = UNITS[unitId];
-    if (!isAirUnit(unitId)) return landAttackLoss;
-    const drone = def.category === 'drone' ? 1.6 : 1;
-    return clamp(((1 - airSuperiority) * 0.15 + aaFactor * 0.1) * (1 - def.stealth) * drone * (ongoing ? 0.25 : 1), 0.003, 0.6);
-  });
-  const defenderLosses = applyLosses(world, defending, (unitId) => {
-    const def = UNITS[unitId];
-    if (def.category === 'airDefense') {
-      return clamp(airSuperiority * (ongoing ? 0.02 : 0.08) * strategy.airSuppression + (captured ? 0.3 : 0), 0, 0.6);
-    }
-    if (isAirUnit(unitId)) return clamp(airSuperiority * (ongoing ? 0.04 : 0.15) * (1 - def.stealth) * strategy.airSuppression, 0.003, 0.6);
-    return landDefenseLoss * conditions.defenderLosses;
-  });
+  const attackerLosses = applyLosses(world, attackers, (id) => (forecast.attackerLosses[id] ?? 0) / Math.max(1, force[id] ?? 0));
+  const defenderForce = merge(defending);
+  const defenderLosses = applyLosses(world, defending, (id) => (forecast.defenderLosses[id] ?? 0) / Math.max(1, defenderForce[id] ?? 0));
 
   const target = plan.target ?? 'front';
   const harm = applyWarDamage(world, {
@@ -972,10 +1177,12 @@ export function performAttack(
       ),
       0,
     ),
+    airPenetrated: attackerWon || airSuperiority > 0.6,
     armor: entries(force).some(([unitId]) => UNITS[unitId].category === 'armor'),
     progress,
     pin: plan.pin ?? null,
     conditions: conditions.list,
+    logistics: conditions.logistics,
     encircled: isEncircled(world, territoryId),
     pincerFromId: strategyKey === 'flank'
       ? launchOptions(world, attackerId, territoryId).find((option) => option.id !== fromId)?.id ?? null
@@ -1064,6 +1271,7 @@ export function performAttack(
 
   return {
     defenderPowerBefore,
+    forecast,
     defenderPowerAfter: militaryPower(world, defenderId),
     fromId,
     strategy: strategyKey,
@@ -1091,6 +1299,8 @@ export function performAttack(
     attackerLosses,
     defenderLosses,
     eliminated,
+    conditions: conditions.list,
+    logistics: conditions.logistics,
   };
 }
 

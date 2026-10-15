@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { setLang as setEngineLang, type Lang } from '@/engine/i18n';
 
 const LANG_KEY = 'war-game-lang';
@@ -38,7 +38,13 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   if (!lang) return null;
   return (
     <LanguageContext.Provider value={{ lang, setLang }}>
-      <View key={lang} style={{ flex: 1, direction: lang === 'ar' ? 'rtl' : 'ltr' }}>
+      <View
+        key={lang}
+        style={[
+          { flex: 1 },
+          Platform.OS === 'web' ? null : { direction: lang === 'ar' ? 'rtl' : 'ltr' },
+        ]}
+      >
         {children}
       </View>
     </LanguageContext.Provider>

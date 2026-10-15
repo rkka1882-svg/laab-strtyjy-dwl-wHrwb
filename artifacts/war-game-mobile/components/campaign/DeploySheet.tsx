@@ -18,9 +18,12 @@ import {
   say,
   tr,
   previewBattle,
+  assessCommand,
+  commandExplanation,
   terrainOf,
   type AttackPlan,
   type BattleCondition,
+  type BattleLogistics,
   type BattleReport,
   type Strategy,
   type StrategyFit,
@@ -154,8 +157,8 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const colors = useColors();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
-  const [force, setForce] = useState<Inventory>({});
-  const [confirmWar, setConfirmWar] = useState(false);
+  // null = untouched: half of every usable unit is ready, so attacking takes one tap.
+  const [force, setForce] = useState<Inventory | null>(null);
   const [strategy, setStrategy] = useState<Strategy>('standard');
   const [target, setTarget] = useState<StrikeTarget>('front');
   const launches = useMemo(
@@ -164,8 +167,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   );
 
   useEffect(() => {
-    setForce({});
-    setConfirmWar(false);
+    setForce(null);
     setStrategy('standard');
     setTarget('front');
   }, [territoryId]);
@@ -192,15 +194,23 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         ),
     [nation.inventory, committed],
   );
+  const usable = (unitId: UnitId) => mode !== 'overseas' || canDeployOverseas(unitId);
   const clampedForce = useMemo(() => {
     const next: Inventory = {};
+    if (!force) {
+      for (const [unitId, , free] of available) {
+        const amount = usable(unitId) ? Math.floor(free * 0.5) : 0;
+        if (amount > 0) next[unitId] = amount;
+      }
+      return next;
+    }
     for (const [unitId, n] of Object.entries(force) as [UnitId, number][]) {
       const free = available.find(([id]) => id === unitId)?.[2] ?? 0;
       if (n > 0) next[unitId] = Math.min(n, free);
     }
     return next;
-  }, [force, available]);
-  const usable = (unitId: UnitId) => mode !== 'overseas' || canDeployOverseas(unitId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [force, available, mode]);
   const categories = useMemo(() => {
     const rows = new Map<UnitCategory, { free: number; units: UnitId[] }>();
     for (const [unitId, , free] of available) {
@@ -232,16 +242,13 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   }
 
   function launch() {
-    if (declaresWar && !confirmWar) {
-      setConfirmWar(true);
-      return;
-    }
     onLaunch(clampedForce, plan);
   }
 
   if (!territoryId || !preview || !defenderId) return null;
   const terrain = terrainOf(territoryId);
   const chanceTone = preview.winChance >= 0.6 ? colors.success : preview.winChance >= 0.4 ? colors.warning : colors.destructive;
+  const command = assessCommand(world, playerId, territoryId, clampedForce, plan, { preview });
 
   const footer = (
     <>
@@ -267,18 +274,18 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
           </View>
         )) : null}
       </View>
-      {confirmWar || atCap ? (
+      {declaresWar || atCap ? (
         <Text style={[ui.small, { color: atCap ? colors.warning : colors.destructive }]} numberOfLines={2}>
           {atCap
             ? tr(`بلغت حد الجبهات (${MAX_CONCURRENT_OPERATIONS}). انتظر انتهاء عملية أو اسحب قواتها.`, `Front limit reached (${MAX_CONCURRENT_OPERATIONS}). Wait for an operation to end or withdraw one.`)
             : tr(
-              `إعلان حرب على ${nationName(world, defenderId)}${preview.alliedDefenders.length ? ` وسيتدخل ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join('، ')}` : ''}. اضغط للتأكيد.`,
-              `Declares war on ${nationName(world, defenderId)}${preview.alliedDefenders.length ? `; ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join(', ')} will step in` : ''}. Tap to confirm.`,
+              `إعلان حرب على ${nationName(world, defenderId)}${preview.alliedDefenders.length ? ` وسيتدخل ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join('، ')}` : ''}.`,
+              `Declares war on ${nationName(world, defenderId)}${preview.alliedDefenders.length ? `; ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join(', ')} will step in` : ''}.`,
             )}
         </Text>
       ) : null}
       <Button
-        label={atCap ? tr('الجبهات ممتلئة', 'Fronts full') : confirmWar ? tr('تأكيد الحرب والهجوم', 'Confirm war & attack') : deployed ? tr('هجوم', 'Attack') : tr('اختر القوات', 'Choose forces')}
+        label={atCap ? tr('الجبهات ممتلئة', 'Fronts full') : declaresWar && deployed ? tr('إعلان الحرب والهجوم', 'Declare war & attack') : deployed ? tr('هجوم', 'Attack') : tr('اختر القوات', 'Choose forces')}
         icon="flash-outline"
         tone="danger"
         disabled={!deployed || atCap}
@@ -308,6 +315,35 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         </View>
         <Glyph name="gesture-tap" size={18} color={colors.primary} />
       </Pressable>
+
+      {deployed ? (
+        <LogisticsSummary
+          logistics={preview.logistics}
+          attackerLabel={tr('إمداد قواتك', 'Your forces')}
+          defenderLabel={tr(`إمداد ${nationName(world, defenderId)}`, `${nationName(world, defenderId)} forces`)}
+        />
+      ) : null}
+      {deployed ? (
+        <View style={[styles.logisticsBox, { backgroundColor: colors.secondary }]}>
+          <Text style={[ui.strong, { color: command.action === 'withdraw' ? colors.destructive : colors.foreground }]}>
+            {tr('تقييم القائد المحلي', 'Local commander assessment')}
+          </Text>
+          <Text style={[ui.small, { color: colors.foreground }]}>{commandExplanation(command)}</Text>
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {tr('توقع أسبوع اشتباك واحد، وليس موعداً للنصر. تتغير النتائج مع الخسائر والإمداد.',
+              'One week of fighting, not a victory deadline. Results change with casualties and supply.')}
+          </Text>
+          <Text style={[ui.small, { color: colors.foreground }]}>
+            {tr('تغير السيطرة المتوقع', 'Expected control change')}: {preview.forecast.progress.toFixed(1)}%
+          </Text>
+          <Losses title={tr('قواتك المتوقعة', 'your forces (expected)')} losses={preview.forecast.attackerLosses} expected />
+          <Losses title={tr('الخصم المتوقعة', 'enemy (expected)')} losses={preview.forecast.defenderLosses} expected />
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {tr('بعد بدء العملية يمكنك تفعيل القائد الآلي من زر القائد على الجبهة. يمكنه التوقف أو الانسحاب.',
+              'After launch, enable automatic command using the commander button on the front. It may hold or withdraw.')}
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.options}>
         {availableTargets(world, territoryId).map((key) => (
@@ -345,7 +381,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
               unitId={unitId}
               free={free}
               value={clampedForce[unitId] ?? 0}
-              onChange={(n) => setForce((current) => ({ ...current, [unitId]: n }))}
+              onChange={(n) => setForce({ ...clampedForce, [unitId]: n })}
             />
           ))}
         </View>
@@ -402,10 +438,68 @@ export function BattleReportSheet({
           <ReportStat icon="shield-half-full" value={`${power(report.defenderPowerBefore)} ← ${power(report.defenderPowerAfter)}`} />
         ) : null}
       </View>
+      {report.logistics ? (
+        <LogisticsSummary
+          logistics={report.logistics}
+          attackerLabel={nationName(world, report.attackerId)}
+          defenderLabel={nationName(world, report.defenderId)}
+        />
+      ) : null}
       {report.destroyed ? <Text style={[ui.small, { color: colors.warning }]}>{tr('دُمّر:', 'Destroyed:')} {say(report.destroyed)}</Text> : null}
+      {report.command ? (
+        <Text style={[ui.small, { color: colors.foreground }]}>
+          {tr('التقييم الأخير للقائد المحلي: ', 'Last local commander assessment: ')}{commandExplanation(report.command)}
+        </Text>
+      ) : null}
       <Losses title={nationName(world, report.attackerId)} losses={report.attackerLosses} />
       <Losses title={`${nationName(world, report.defenderId)}${report.alliedDefenders.length ? tr(' وحلفاؤها', ' & allies') : ''}`} losses={report.defenderLosses} />
     </Sheet>
+  );
+}
+
+function LogisticsSummary({
+  logistics,
+  attackerLabel,
+  defenderLabel,
+}: {
+  logistics: BattleLogistics;
+  attackerLabel: string;
+  defenderLabel: string;
+}) {
+  const colors = useColors();
+  const lineLabel: Record<BattleLogistics['attacker']['line'], string> = labels({
+    land: ['بري', 'land'],
+    allied: ['عبر حليف', 'via ally'],
+    sea: ['بحري', 'sea'],
+    air: ['جوي', 'airlift'],
+    cut: ['مقطوع', 'cut off'],
+  });
+  const row = (title: string, readiness: BattleLogistics['attacker']) => {
+    const tone = readiness.quality >= 0.9
+      ? colors.success
+      : readiness.quality >= 0.75
+        ? colors.warning
+        : colors.destructive;
+    const distance = readiness.distance > 0
+      ? tr(` · ${readiness.distance} حدود`, ` · ${readiness.distance} hops`)
+      : '';
+    return (
+      <View key={title} style={styles.logisticsRow}>
+        <Text style={[ui.small, { color: tone, fontWeight: '800' }]} numberOfLines={1}>
+          {title} · {tr('جاهزية', 'readiness')} {percent(readiness.quality, 0)}
+        </Text>
+        <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={2}>
+          {tr(`وقود ${percent(readiness.fuel, 0)} · ذخيرة ${percent(readiness.ammunition, 0)} · ${lineLabel[readiness.line]}${distance}`,
+            `Fuel ${percent(readiness.fuel, 0)} · ammo ${percent(readiness.ammunition, 0)} · ${lineLabel[readiness.line]}${distance}`)}
+        </Text>
+      </View>
+    );
+  };
+  return (
+    <View style={[styles.logisticsBox, { backgroundColor: colors.secondary }]}>
+      {row(attackerLabel, logistics.attacker)}
+      {row(defenderLabel, logistics.defender)}
+    </View>
   );
 }
 
@@ -420,7 +514,7 @@ function ReportStat({ icon, value, tone }: { icon: GlyphName; value: string; ton
 }
 
 /** Losses grouped by weapon family as icon chips: tanks, planes, troops at a glance. */
-function Losses({ title, losses }: { title: string; losses: Inventory }) {
+function Losses({ title, losses, expected = false }: { title: string; losses: Inventory; expected?: boolean }) {
   const colors = useColors();
   const totals = new Map<UnitCategory, number>();
   for (const [unitId, n] of Object.entries(losses) as [UnitId, number][]) {
@@ -433,7 +527,10 @@ function Losses({ title, losses }: { title: string; losses: Inventory }) {
       <View style={styles.reportGrid}>
         {rows.length ? (
           rows.map((category) => (
-            <ReportStat key={category} icon={CATEGORY_ICONS[category]} value={`−${count(totals.get(category)!)}`} tone={colors.destructive} />
+            <ReportStat key={category} icon={CATEGORY_ICONS[category]}
+              value={expected
+                ? (totals.get(category)! < 1 ? '<1' : `≈${count(Math.round(totals.get(category)!))}`)
+                : `−${count(totals.get(category)!)}`} tone={colors.destructive} />
           ))
         ) : (
           <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('بلا خسائر تُذكر', 'No notable losses')}</Text>
@@ -454,6 +551,8 @@ const styles = StyleSheet.create({
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 7 },
   master: { borderRadius: 11, padding: 9, gap: 2 },
   reportGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  logisticsBox: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 7, gap: 6 },
+  logisticsRow: { gap: 1 },
   reportStat: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
   reportValue: { fontSize: 11, fontWeight: '800' },
   unitRow: { borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 },

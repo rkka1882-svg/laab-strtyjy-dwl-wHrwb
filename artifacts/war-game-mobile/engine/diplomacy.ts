@@ -51,7 +51,7 @@ export function formPact(world: World, a: string, b: string): void {
     members: [a, b],
   });
   adjustRelation(world, a, b, 15);
-  logEvent(world, 'diplomacy', () => tr(`وقّعت ${nationName(world, a)} و${nationName(world, b)} معاهدة دفاع مشترك.`, `${nationName(world, a)} and ${nationName(world, b)} signed a mutual defence treaty.`), [a, b]);
+  logEvent(world, 'diplomacy', () => tr(`وقّعت ${nationName(world, a)} و${nationName(world, b)} معاهدة دفاع مشترك، وفتحتا أسواقهما للتجارة.`, `${nationName(world, a)} and ${nationName(world, b)} signed a mutual defence treaty and opened their markets to each other.`), [a, b]);
 }
 
 export function proposeAlliance(world: World, fromId: string, toId: string): ActionResult {
@@ -68,7 +68,7 @@ export function proposeAlliance(world: World, fromId: string, toId: string): Act
     };
   }
   formPact(next, fromId, toId);
-  return { world: next, ok: true, message: tr(`قبلت ${nationName(world, toId)} معاهدة الدفاع المشترك.`, `${nationName(world, toId)} accepted the mutual defence treaty.`) };
+  return { world: next, ok: true, message: tr(`قبلت ${nationName(world, toId)} معاهدة الدفاع المشترك. التجارة بينكما ترفع دخل البلدين ونموهما.`, `${nationName(world, toId)} accepted the mutual defence treaty. Trade now lifts both economies.`) };
 }
 
 export function joinBloc(world: World, nationId: string, allianceId: string): ActionResult {

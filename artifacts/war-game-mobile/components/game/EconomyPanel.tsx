@@ -5,11 +5,13 @@ import {
   INVESTMENT_LABELS,
   MAX_LEVEL,
   OIL,
+  allianceTrade,
   assetIncome,
   invest,
   investmentBlocker,
   investmentCost,
   miningBase,
+  nationName,
   nationAssetIncome,
   nationGdp,
   placeName,
@@ -65,7 +67,8 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
   const assets = nationAssetIncome(world, playerId);
   const income = weeklyIncome(world, nation);
   const upkeep = weeklyUpkeep(nation.inventory);
-  const net = income + assets.total - upkeep;
+  const trade = allianceTrade(world, playerId);
+  const net = income + assets.total + trade.weekly - upkeep;
   const territories = territoriesOf(world, playerId).sort((a, b) =>
     a.id === focusId ? -1 : b.id === focusId ? 1 : b.gdp - a.gdp,
   );
@@ -90,8 +93,22 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
         <Stat icon="airport" value={money(assets.airport)} label={tr('المطارات', 'Airports')} tone={assets.airport ? colors.success : undefined} />
         <Stat icon="anchor" value={money(assets.port)} label={tr('الموانئ', 'Ports')} tone={assets.port ? colors.success : undefined} />
         <Stat icon="pickaxe" value={money(assets.mining)} label={tr('المناجم', 'Mines')} tone={assets.mining ? colors.success : undefined} />
+        <Stat icon="handshake" value={`${trade.weekly ? '+' : ''}${money(trade.weekly)}`} label={tr('تجارة الحلفاء', 'Ally trade')} tone={trade.weekly ? colors.success : undefined} />
         <Stat icon="wrench" value={`−${money(upkeep)}`} label={tr('الصيانة', 'Upkeep')} tone={colors.destructive} />
       </View>
+
+      {trade.partners.length ? (
+        // كل حليف يفتح سوقه: تظهر حصة كل شريك من دخل التجارة ونمو الاقتصاد الإضافي.
+        <View style={[styles.trade, { backgroundColor: colors.secondary }]}>
+          <Glyph name="handshake" size={14} color={colors.success} />
+          <Text style={[styles.tradeText, { color: colors.foreground }]} numberOfLines={2}>
+            {trade.partners.slice(0, 4).map((row) => `${nationName(world, row.id)} +${money(row.weekly)}`).join(' · ')}
+            {trade.partners.length > 4 ? ` · +${trade.partners.length - 4}` : ''}
+          </Text>
+          <Glyph name="trending-up" size={13} color={colors.success} />
+          <Text style={[styles.statValue, { color: colors.success }]}>+{(trade.growth * 100).toFixed(1)}%</Text>
+        </View>
+      ) : null}
 
       <View style={[ui.row, { gap: 6 }]}>
         <Glyph name="shield-half-full" size={16} color={colors.foreground} />
@@ -168,6 +185,8 @@ const styles = StyleSheet.create({
   statTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statValue: { fontSize: 11, fontWeight: '800', flexShrink: 1 },
   statLabel: { fontSize: 8, textAlign: 'auto', marginTop: 1 },
+  trade: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 9, paddingVertical: 5, paddingHorizontal: 8 },
+  tradeText: { flex: 1, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
   place: { borderWidth: 1, borderRadius: 11, padding: 8, gap: 6 },
   pips: { flexDirection: 'row', gap: 3 },
   pip: { flex: 1, maxWidth: 16, height: 6, borderRadius: 3 },

@@ -204,6 +204,8 @@ export type BattleLog = {
   defendingFighters?: number;
   /** Air-defence systems the defence fires at the raiders. */
   defendingAirDefense?: number;
+  /** The raiders broke through fighters and air defences and hit the target (otherwise they turned back). */
+  airPenetrated?: boolean;
   armor: boolean;
   civilians: number;
   /** GDP destroyed in the territory, millions of USD. */
@@ -212,6 +214,8 @@ export type BattleLog = {
   progress?: number;
   /** Battlefield conditions in force this engagement (season, city fighting, fatigue…). */
   conditions?: import('./combat').BattleCondition[];
+  /** Fuel, ammunition, and route quality for each side in the engagement. */
+  logistics?: import('./combat').BattleLogistics;
   /** The territory had no land link to the rest of its owner's country (cut-off supply). */
   encircled?: boolean;
   /** Pinned rally point the assault set out from. */
@@ -221,6 +225,12 @@ export type BattleLog = {
 };
 
 export type CombatOperation = {
+  /** Player opt-in; computer-controlled nations always use the local commander. */
+  autoCommand?: boolean;
+  initialPower?: number;
+  stalledWeeks?: number;
+  commanderHoldSince?: number;
+  command?: import('./commander').CommandDecision;
   id: string;
   attackerId: string;
   defenderId: string;

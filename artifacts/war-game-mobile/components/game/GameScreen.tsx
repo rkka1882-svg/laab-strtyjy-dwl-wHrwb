@@ -9,7 +9,7 @@ import { ForcesTab } from '@/components/campaign/ForcesTab';
 import { MarketTab } from '@/components/campaign/MarketTab';
 import { WorldTab } from '@/components/campaign/WorldTab';
 import { count, money, nationColor, percent, power } from '@/components/campaign/format';
-import { Button, Chip, Glyph, Line, Pill, QuantityInput, Sheet, ui, type IconName } from '@/components/campaign/ui';
+import { Button, Chip, Glyph, Line, Pill, Sheet, Slider, ui, type IconName } from '@/components/campaign/ui';
 import { COUNTRIES, getTerrainColor } from '@/constants/game';
 import {
   VICTORY_SHARE,
@@ -24,6 +24,8 @@ import {
   dateLabel,
   isAtWar,
   startOperation,
+  setOperationCommander,
+  commandExplanation,
   militaryPower,
   nationGdp,
   nationName,
@@ -153,6 +155,9 @@ function useLayout() {
   const landscape = width > height;
   return {
     landscape,
+    wide: width >= 1000,
+    // Height of the merged top bar: one row in landscape, a second row of menus in portrait.
+    hud: landscape ? 54 : 100,
     top: Platform.OS === 'web' ? 8 : Math.max(insets.top, 6),
     side: Math.max(insets.left, insets.right, 8),
     bottom: Platform.OS === 'web' ? 8 : Math.max(insets.bottom, 6),
@@ -171,8 +176,8 @@ function FloatingPanel({ children, onClose }: { children: ReactNode; onClose: ()
         styles.panel,
         { backgroundColor: BACKDROP, borderColor: colors.border },
         layout.landscape
-          ? { right: layout.side, top: layout.top + 52, bottom: layout.bottom + 64, width: layout.panelWidth }
-          : { left: 8, right: 8, bottom: layout.bottom + 62, maxHeight: layout.height * 0.38 },
+          ? { right: layout.side, top: layout.top + layout.hud, bottom: layout.bottom, width: layout.panelWidth }
+          : { left: 8, right: 8, bottom: layout.bottom, maxHeight: layout.height * 0.38 },
       ]}
     >
       <Pressable onPress={onClose} style={styles.panelClose} accessibilityLabel={tr('إغلاق', 'Close')}>
@@ -327,6 +332,29 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   }, [world.offers, world.proposals, playerId]);
   const dismissDealAlert = useCallback(() => setDealAlerts((queue) => queue.slice(1)), []);
 
+  const menuButtons = (
+    <View style={[styles.menuGroup, !layout.landscape && styles.menuGroupFull]}>
+      {MENUS.map((item) => {
+        const badge = (item.key === 'diplomacy' && (pendingPeace || pendingRepairs)) || (item.key === 'market' && pendingDeals);
+        return (
+          <Pressable
+            key={item.key}
+            onPress={() => {
+              setMenu(item.key);
+              void Haptics.selectionAsync();
+            }}
+            style={[styles.menuButton, !layout.landscape && ui.flex]}
+            accessibilityLabel={MENU_TITLES[item.key]}
+          >
+            <Ionicons name={item.icon} size={16} color={colors.foreground} />
+            <Text style={[styles.menuLabel, { color: colors.foreground }]} numberOfLines={1}>{MENU_LABELS[item.key]}</Text>
+            {badge ? <View style={[styles.badge, { backgroundColor: colors.destructive }]} /> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
   function launch(force: Inventory, plan: AttackPlan) {
     if (!attackTarget) return;
     const result = campaign.apply(startOperation(world, playerId, attackTarget, force, plan));
@@ -377,13 +405,14 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       />
 
       {myOperations.length ? (
-        <View pointerEvents="box-none" style={[styles.opStack, { left: layout.side, top: layout.top + 54 + (dealAlerts[0] ? 44 : 0) }]}>
+        <View pointerEvents="box-none" style={[styles.opStack, { left: layout.side, top: layout.top + layout.hud + (dealAlerts[0] ? 44 : 0) }]}>
           {myOperations.map((operation, index) => {
             const weeks = world.tick - operation.startedTick;
             const kills = operation.report ? Object.values(operation.report.defenderLosses).reduce((n, value) => n + (value ?? 0), 0) : 0;
             const firstAgainstEnemy = myOperations.findIndex((op) => op.defenderId === operation.defenderId) === index;
             return (
               <View key={operation.id} style={[styles.opChip, { backgroundColor: BACKDROP, borderColor: colors.border }]}>
+                <View style={ui.flex}>
                 <Pressable
                   style={styles.opMain}
                   onPress={() => setFocus({ key: `op-${operation.id}-${Date.now()}`, ids: [operation.territoryId] })}
@@ -394,13 +423,30 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
                     {placeName(world, operation.territoryId)}
                   </Text>
                   <Glyph name="progress-clock" size={12} color={colors.mutedForeground} />
-                  <Text style={[styles.opMeta, { color: colors.mutedForeground }]}>{weeks}/{operation.estimatedWeeks}</Text>
+                  <Text style={[styles.opMeta, { color: colors.mutedForeground }]}>{weeks} {tr('أسبوع', 'wk')}</Text>
                   {kills ? (
                     <>
                       <Glyph name="target" size={12} color={colors.destructive} />
                       <Text style={[styles.opMeta, { color: colors.destructive }]}>{count(kills)}</Text>
                     </>
                   ) : null}
+                </Pressable>
+                {operation.halted || operation.command ? (
+                  <Text numberOfLines={2} style={[ui.small, { color: colors.mutedForeground }]}>
+                    {operation.halted ? tr('الخط ثابت بأمرك؛ القائد لا يتجاوز الإيقاف اليدوي.', 'Holding on your orders; the commander cannot override your hold.')
+                      : commandExplanation(operation.command!)}
+                  </Text>
+                ) : null}
+                </View>
+                <Pressable
+                  onPress={() => campaign.apply(setOperationCommander(world, operation.id, !operation.autoCommand))}
+                  style={[styles.opPeace, { backgroundColor: operation.autoCommand ? `${colors.success}33` : colors.secondary }]}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: !!operation.autoCommand }}
+                  accessibilityLabel={tr('القائد المحلي الآلي: يغيّر الخطة ويمكنه إيقاف الهجوم أو الانسحاب', 'Automatic local commander: may change plans, hold or withdraw')}
+                >
+                  <Glyph name="robot-outline" size={16} color={operation.autoCommand ? colors.success : colors.mutedForeground} />
+                  <Text style={[ui.small, { color: colors.foreground }]}>{operation.autoCommand ? tr('آلي', 'Auto') : tr('يدوي', 'Manual')}</Text>
                 </Pressable>
                 {firstAgainstEnemy ? (
                   <Pressable
@@ -416,59 +462,43 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           })}
         </View>
       ) : null}
-      <View style={[styles.hud, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
-        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
-          <Ionicons name="home" size={16} color={colors.foreground} />
-        </Pressable>
-        <View style={styles.speedGroup}>
-          {SPEEDS.map((item) => (
-            <Pressable
-              key={item.key}
-              onPress={() => campaign.setSpeed(item.key)}
-              style={[styles.speedButton, campaign.speed === item.key && { backgroundColor: colors.primary }]}
-              accessibilityLabel={SPEED_LABELS[item.key]}
-            >
-              <Ionicons name={item.icon} size={14} color={campaign.speed === item.key ? colors.primaryForeground : colors.foreground} />
-            </Pressable>
-          ))}
+      {/* One merged bar at the top: controls, stats and the menus (a second row in portrait). */}
+      <View style={[styles.hud, styles.hudMerged, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
+        <View style={styles.hudRow}>
+          <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
+            <Ionicons name="home" size={16} color={colors.foreground} />
+          </Pressable>
+          <View style={styles.speedGroup}>
+            {SPEEDS.map((item) => (
+              <Pressable
+                key={item.key}
+                onPress={() => campaign.setSpeed(item.key)}
+                style={[styles.speedButton, campaign.speed === item.key && { backgroundColor: colors.primary }]}
+                accessibilityLabel={SPEED_LABELS[item.key]}
+              >
+                <Ionicons name={item.icon} size={14} color={campaign.speed === item.key ? colors.primaryForeground : colors.foreground} />
+              </Pressable>
+            ))}
+          </View>
+          <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
+            <Ionicons name={MODE_ICON[mapMode]} size={16} color={colors.foreground} />
+          </Pressable>
+          {layout.landscape ? menuButtons : null}
+          <View style={styles.hudStats}>
+            <HudStat icon="pie-chart" value={`${percent(share)} / ${percent(VICTORY_SHARE, 0)}`} tone={colors.success} />
+            {layout.wide ? <HudStat icon="water" value={`${world.oilPrice.toFixed(0)}$`} tone={colors.warning} /> : null}
+            <HudStat icon="shield" value={power(militaryPower(world, playerId))} />
+            {layout.wide ? <HudStat icon="trending-up" value={money(nationGdp(world, playerId))} /> : null}
+            <HudStat icon="cash" value={money(nation.treasury)} tone={colors.primary} />
+          </View>
+          <Pressable onPress={() => setFocus({ key: `home-${Date.now()}`, ids: homeIds })} style={styles.hudTitle}>
+            <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
+              {nationName(world, playerId)}
+            </Text>
+            <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{dateLabel(world.tick)}</Text>
+          </Pressable>
         </View>
-        <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
-          <Ionicons name={MODE_ICON[mapMode]} size={16} color={colors.foreground} />
-        </Pressable>
-        <View style={styles.hudStats}>
-          <HudStat icon="pie-chart" value={`${percent(share)} / ${percent(VICTORY_SHARE, 0)}`} tone={colors.success} />
-          {layout.landscape ? <HudStat icon="water" value={`${world.oilPrice.toFixed(0)}$`} tone={colors.warning} /> : null}
-          <HudStat icon="shield" value={power(militaryPower(world, playerId))} />
-          {layout.landscape ? <HudStat icon="trending-up" value={money(nationGdp(world, playerId))} /> : null}
-          <HudStat icon="cash" value={money(nation.treasury)} tone={colors.primary} />
-        </View>
-        <Pressable onPress={() => setFocus({ key: `home-${Date.now()}`, ids: homeIds })} style={styles.hudTitle}>
-          <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
-            {nationName(world, playerId)}
-          </Text>
-          <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{dateLabel(world.tick)}</Text>
-        </Pressable>
-      </View>
-
-      <View style={[styles.menuBar, { bottom: layout.bottom, backgroundColor: BACKDROP, borderColor: colors.border }]}>
-        {MENUS.map((item) => {
-          const badge =
-            (item.key === 'diplomacy' && (pendingPeace || pendingRepairs)) || (item.key === 'market' && pendingDeals) ? true : false;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => {
-                setMenu(item.key);
-                void Haptics.selectionAsync();
-              }}
-              style={styles.menuButton}
-            >
-              <Ionicons name={item.icon} size={18} color={colors.foreground} />
-              <Text style={[styles.menuLabel, { color: colors.foreground }]}>{MENU_LABELS[item.key]}</Text>
-              {badge ? <View style={[styles.badge, { backgroundColor: colors.destructive }]} /> : null}
-            </Pressable>
-          );
-        })}
+        {layout.landscape ? null : <View style={[styles.hudRow, styles.hudMenuRow, { borderColor: colors.border }]}>{menuButtons}</View>}
       </View>
 
       {selectedId && !attackTarget ? (
@@ -490,7 +520,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
 
       {(world.winnerId || defeated) && !endDismissed ? (
         // نهاية الحملة: تنبيه صغير فقط، واللاعب يبقى على الخريطة ويخرج متى شاء من زر الرئيسية.
-        <View style={[styles.endNote, { top: layout.top + 54, backgroundColor: BACKDROP, borderColor: world.winnerId === playerId ? colors.success : colors.destructive }]}>
+        <View style={[styles.endNote, { top: layout.top + layout.hud, backgroundColor: BACKDROP, borderColor: world.winnerId === playerId ? colors.success : colors.destructive }]}>
           <Glyph name={world.winnerId === playerId ? 'trophy' : 'flag-outline'} size={16} color={world.winnerId === playerId ? colors.success : colors.destructive} />
           <Text style={[styles.endNoteText, { color: colors.foreground }]} numberOfLines={2}>
             {world.winnerId === playerId
@@ -505,7 +535,12 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         </View>
       ) : null}
 
-      <Sheet visible={!!menu} title={menu ? MENU_TITLES[menu] : ''} onClose={() => setMenu(null)}>
+      <Sheet
+        wide
+        visible={!!menu}
+        title={menu ? MENU_TITLES[menu] : ''}
+        onClose={() => setMenu(null)}
+      >
         {menu === 'military' ? <ForcesTab campaign={campaign} world={world} /> : null}
         {menu === 'economy' ? <EconomyPanel campaign={campaign} world={world} focusId={selectedId ?? undefined} /> : null}
         {menu === 'diplomacy' ? <WorldTab campaign={campaign} world={world} onExit={onExit} /> : null}
@@ -517,7 +552,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       <DeploySheet world={world} territoryId={attackTarget} pin={pin} hidden={pickingPin} onPickPin={() => setPickingPin(true)}
         onClose={() => setAttackTarget(null)} onLaunch={launch} />
       {pickingPin ? (
-        <View style={[styles.pinBanner, { bottom: layout.bottom + 70, backgroundColor: BACKDROP, borderColor: colors.warning }]}>
+        <View style={[styles.pinBanner, { bottom: layout.bottom + 8, backgroundColor: BACKDROP, borderColor: colors.warning }]}>
           <Glyph name="map-marker-radius" size={18} color={colors.warning} />
           <Text style={[styles.pinBannerText, { color: colors.foreground }]} numberOfLines={2}>
             {tr('اضغط داخل أرضك على الحدود لتحديد نقطة الانطلاق', 'Tap inside your land on the border to set the launch point')}
@@ -575,7 +610,7 @@ function DealAlertCard({
       : tr(`${nationName(world, item.proposal.fromId)} تعرض السلام`, `${nationName(world, item.proposal.fromId)} offers peace`);
   const tone = item.kind === 'deal' ? colors.primary : colors.success;
   return (
-    <View style={[styles.dealAlert, { top: layout.top + 54, backgroundColor: BACKDROP, borderColor: tone }]}>
+    <View style={[styles.dealAlert, { top: layout.top + layout.hud, backgroundColor: BACKDROP, borderColor: tone }]}>
       <Glyph name={item.kind === 'deal' ? 'cart' : 'handshake'} size={16} color={tone} />
       <Text style={[styles.dealAlertText, { color: colors.foreground }]} numberOfLines={1}>{title}</Text>
       <Pressable onPress={() => respond(true)} style={[styles.dealAlertButton, { backgroundColor: tone }]} accessibilityLabel={tr('قبول', 'Accept')}>
@@ -664,8 +699,10 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
         </Text>
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
           <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr(`النقاط المقدّمة (رصيدك ${wallet.points})`, `Points offered (you have ${wallet.points})`)}</Text>
-          <QuantityInput value={Math.min(bid, wallet.points)} max={wallet.points} step={5} onChange={setBid} />
+          <Text style={[ui.strong, { color: colors.warning }]}>{Math.min(bid, wallet.points)}</Text>
         </View>
+        <Slider value={wallet.points ? Math.min(bid, wallet.points) / wallet.points : 0} step={wallet.points ? 1 / Math.min(wallet.points, 100) : 0.05}
+          onChange={(v) => setBid(Math.round(v * wallet.points))} />
         <View style={ui.wrap}>
           {[0, 10, 25, 50, 100, 150].filter((n) => n <= wallet.points).map((n) => (
             <Chip key={n} label={n ? `${n}` : tr('مجاناً', 'Free')} active={Math.min(bid, wallet.points) === n} onPress={() => setBid(n)} />
@@ -701,7 +738,7 @@ function ToastView({ campaign }: { campaign: Campaign }) {
       style={[
         styles.toast,
         {
-          bottom: layout.bottom + 62,
+          bottom: layout.bottom + 8,
           backgroundColor: BACKDROP,
           borderColor: toast.ok ? colors.success : colors.destructive,
         },
@@ -735,7 +772,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
   // Playback controls read left-to-right in both languages, like any media player.
-  speedGroup: { flexDirection: 'row', direction: 'ltr', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: 2, gap: 2 },
+  speedGroup: {
+    flexDirection: 'row',
+    ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }),
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 10,
+    padding: 2,
+    gap: 2,
+  },
   speedButton: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   hudStats: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
   hudStat: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -743,19 +787,14 @@ const styles = StyleSheet.create({
   hudTitle: { alignItems: 'flex-start', maxWidth: 160 },
   hudNation: { fontSize: 14, fontWeight: '800' },
   hudDate: { fontSize: 10 },
-  menuBar: {
-    position: 'absolute',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    gap: 2,
-  },
-  menuButton: { minWidth: 62, alignItems: 'center', paddingVertical: 5, paddingHorizontal: 6, gap: 2 },
-  menuLabel: { fontSize: 10, fontWeight: '700' },
-  badge: { position: 'absolute', top: 3, right: 12, width: 8, height: 8, borderRadius: 4 },
+  hudMerged: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
+  hudRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
+  hudMenuRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 3 },
+  menuGroup: { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 10, padding: 1, gap: 1 },
+  menuGroupFull: { flex: 1, backgroundColor: 'transparent' },
+  menuButton: { minWidth: 46, alignItems: 'center', justifyContent: 'center', paddingVertical: 3, paddingHorizontal: 4, borderRadius: 9, gap: 1 },
+  menuLabel: { fontSize: 9, fontWeight: '700' },
+  badge: { position: 'absolute', top: 2, right: 6, width: 8, height: 8, borderRadius: 4 },
   panel: { position: 'absolute', borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   panelClose: { position: 'absolute', top: 8, left: 8, zIndex: 2, width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
   panelBody: { padding: 10, gap: 7 },

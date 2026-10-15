@@ -6,6 +6,8 @@ import {
   CAPITALS,
   CHOKEPOINTS,
   RESOURCE_SITES,
+  UNITS,
+  isAirUnit,
   areAllied,
   enemiesOf,
   isAtWar,
@@ -15,6 +17,7 @@ import {
   type BattleCondition,
   type BattleLog,
   type CombatOperation,
+  type Inventory,
   type ResourceKind,
   type Strategy,
   type World,
@@ -22,15 +25,13 @@ import {
 import { BOXES, CENTERS, type Point } from './geometry';
 import { capitalPoint, minePoint, oilPoint, portPoint, targetPoint } from './markers';
 import { borderPoints } from './mapShapes';
-import { occupationShape } from './occupation';
+import { occupationShape, type OccupationShape } from './occupation';
 
 /** How long a fresh battle plays on the map, in milliseconds. */
 /** Flights, interception and ground effects remain visible long enough to read as a battle. */
 const ANIMATION_MS = 12_000;
 /** At most this many battles animate at once; the player's own come first. */
 const MAX_ANIMATED = 3;
-/** Share of the animation loop a strike's flight takes. */
-const RAID_SPAN = 0.75;
 /** ~20 fps is plenty for map markers and keeps the JS thread free during wars. */
 const FRAME_MS = 33;
 const PLANE =
@@ -106,6 +107,110 @@ function Unit({ at, ux, uy, k, color }: { at: Point; ux: number; uy: number; k: 
     </G>
   );
 }
+
+/** A soldier on the ground, rifle forward, facing left or right like a map pictogram. */
+function Soldier({ at, facing, k, color, opacity = 1 }: { at: Point; facing: number; k: number; color: string; opacity?: number }) {
+  const sx = facing < 0 ? -1 : 1;
+  return (
+    <G transform={`translate(${at.x} ${at.y}) scale(${1.5 * k * sx} ${1.5 * k})`} opacity={opacity}>
+      <Line x1={-0.4} y1={-3.6} x2={4.6} y2={-4.7} stroke="#0B0F14" strokeWidth={1.1} strokeLinecap="round" />
+      <Path d="M-1.5,-5.3 L1.5,-5.3 L1.7,-0.9 L1,-0.9 L1.5,3.6 L0.3,3.6 L0,0.2 L-0.3,3.6 L-1.5,3.6 L-1,-0.9 L-1.7,-0.9 Z"
+        fill={color} stroke="#F4F6F8" strokeWidth={0.5} strokeLinejoin="round" />
+      <Circle cx={0} cy={-7} r={1.55} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
+      <Path d="M-1.9,-7.1 A1.9,1.9 0 0 1 1.9,-7.1 Z" fill="#2B3A2B" stroke="#F4F6F8" strokeWidth={0.4} />
+    </G>
+  );
+}
+
+/** A tank in profile: tracks, hull, turret and gun pointing at the enemy. */
+function Tank({ at, facing, k, color }: { at: Point; facing: number; k: number; color: string }) {
+  const sx = facing < 0 ? -1 : 1;
+  return (
+    <G transform={`translate(${at.x} ${at.y}) scale(${1.5 * k * sx} ${1.5 * k})`}>
+      <Line x1={1.5} y1={-3.4} x2={7.2} y2={-3.4} stroke="#0B0F14" strokeWidth={1.1} strokeLinecap="round" />
+      <Path d="M-5.6,0.4 L5.6,0.4 L4.4,2.6 L-4.4,2.6 Z" fill="#20262C" stroke="#F4F6F8" strokeWidth={0.4} />
+      <Rect x={-5} y={-2.2} width={10} height={2.8} rx={0.8} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
+      <Rect x={-2.4} y={-4.6} width={4.8} height={2.6} rx={1} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
+    </G>
+  );
+}
+
+/**
+ * Troops on the ground: the attacker's line just behind the contact line (tanks among them when
+ * armour rolled in), the defenders dug in across it, and a garrison on ground taken earlier.
+ */
+function Troops({ shape, k, color, defenderColor, armor }: {
+  shape: OccupationShape; k: number; color: string; defenderColor: string; armor: boolean;
+}) {
+  const gap = Math.max(shape.cell * 2.4, 20 * k);
+  return (
+    <G>
+      {shape.garrison.map((at, i) => (
+        <Soldier key={`g${i}`} at={at} facing={i % 2 ? 1 : -1} k={k * 0.8} color={color} opacity={0.85} />
+      ))}
+      {shape.units.map((unit, i) => {
+        const facing = Math.abs(unit.ux) > 0.2 ? unit.ux : i % 2 ? 1 : -1;
+        const across = { x: unit.at.x + unit.ux * gap, y: unit.at.y + unit.uy * gap };
+        return (
+          <G key={`u${i}`}>
+            {armor && i % 3 === 1 ? (
+              <Tank at={unit.at} facing={facing} k={k} color={color} />
+            ) : (
+              <>
+                <Soldier at={unit.at} facing={facing} k={k} color={color} />
+                <Soldier at={{ x: unit.at.x - unit.uy * 8 * k - unit.ux * 5 * k, y: unit.at.y + unit.ux * 8 * k - unit.uy * 5 * k }} facing={facing} k={k * 0.9} color={color} />
+              </>
+            )}
+            {i % 2 === 0 ? <Soldier at={across} facing={-facing} k={k * 0.9} color={defenderColor} /> : null}
+          </G>
+        );
+      })}
+    </G>
+  );
+}
+
+/**
+ * Small-arms fire and shell bursts flickering along fronts where fighting is going on. It ticks on
+ * its own slow timer, so only these few sparks redraw, not the map or the occupation shapes.
+ */
+const Skirmish = memo(function Skirmish({ zones, k }: { zones: { id: string; shape: OccupationShape | null }[]; k: number }) {
+  const [tick, setTick] = useState(0);
+  const any = zones.length > 0;
+  useEffect(() => {
+    if (!any) return;
+    const id = setInterval(() => setTick((n) => n + 1), 280);
+    return () => clearInterval(id);
+  }, [any]);
+  if (!any) return null;
+  return (
+    <G>
+      {zones.map(({ id, shape }) => (
+        <G key={id} clipPath={`url(#occ-${id})`}>
+        {(shape?.units ?? []).map((unit, i) => {
+          const roll = (tick * 7 + i * 13 + id.length * 5) % 6;
+          if (roll > 2) return null;
+          const gap = Math.max(shape!.cell * 2.4, 20 * k);
+          const muzzle = { x: unit.at.x + unit.ux * 7 * k, y: unit.at.y + unit.uy * 7 * k - 6 * k };
+          const across = { x: unit.at.x + unit.ux * (gap - 3 * k), y: unit.at.y + unit.uy * (gap - 3 * k) - 5 * k };
+          if (roll === 2) {
+            // قذيفة تسقط على خط المدافع.
+            return <Circle key={`${id}${i}`} cx={across.x + unit.uy * 3 * k} cy={across.y + 3 * k} r={3.2 * k} fill="#FF7A2A" opacity={0.75} />;
+          }
+          const from = roll === 0 ? muzzle : across;
+          const to = roll === 0 ? across : muzzle;
+          return (
+            <G key={`${id}${i}`}>
+              <Line x1={from.x} y1={from.y} x2={from.x + (to.x - from.x) * 0.7} y2={from.y + (to.y - from.y) * 0.7}
+                stroke="#FFE08A" strokeWidth={0.7 * k} opacity={0.85} />
+              <Circle cx={from.x} cy={from.y} r={1.4 * k} fill="#FFF3B0" />
+            </G>
+          );
+        })}
+        </G>
+      ))}
+    </G>
+  );
+});
 
 function Plane({ at, angle, k, color, opacity = 1 }: { at: Point; angle: number; k: number; color: string; opacity?: number }) {
   return (
@@ -363,11 +468,17 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           id: t.id, attackerId, strategy, depth, sources, launch: from ?? null, target, objectives,
           key: `${sourceIds.join(',')}|${from ? `${Math.round(from.x)},${Math.round(from.y)}` : ''}`,
         });
+        // معارك جارية فعلاً (لا تثبيت خط ولا هدنة): تظهر فيها نيران الاشتباك.
+        const fighting = !!op && !op.halted && truceWeeks(world, attackerId, t.ownerId) === 0;
+        const armor = Object.entries(op?.force ?? {}).some(([unitId, count]) => (count ?? 0) > 0 && UNITS[unitId as keyof typeof UNITS]?.category === 'armor');
         return {
           id: t.id,
           color: sideColor(world, attackerId, colors),
+          defenderColor: sideColor(world, t.ownerId, colors),
           geometry: shape,
           shape,
+          fighting,
+          armor,
         };
       })
       .filter((zone) => zone.geometry);
@@ -422,17 +533,16 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         />
       ))}
 
-      {occupied.map(({ id, color, shape }) => (
+      {occupied.map(({ id, color, defenderColor, shape, armor }) => (
         <G key={`o${id}`} clipPath={`url(#occ-${id})`}>
           <Path d={shape!.fill} fill={color} fillOpacity={0.78} />
           {/* The line of contact: an irregular trace following the land, not a ruler line. */}
           <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
           <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
-          {shape!.units.map((unit, i) => (
-            <Unit key={i} at={unit.at} ux={unit.ux} uy={unit.uy} k={k} color={color} />
-          ))}
+          <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} armor={armor} />
         </G>
       ))}
+      <Skirmish zones={occupied.filter((zone) => zone.fighting)} k={k} />
 
       <FrontMarkers world={world} px={px} />
 
@@ -452,10 +562,10 @@ function formationSlot(i: number, k: number): { back: number; side: number } {
 }
 
 /**
- * One straight pass at constant speed and fixed heading: in from the base, over the target,
- * and on beyond it while fading out. No mid-air U-turns or wobble.
+ * A real sortie: out from the base in a straight line, over the target (or short of it when the
+ * defence holds), a banked U-turn, and back home to land. Nothing simply flies off and vanishes.
  */
-function flightPath(base: Point, target: Point, k: number) {
+function sortiePath(base: Point, target: Point, k: number, abort: boolean) {
   let dx = target.x - base.x;
   let dy = target.y - base.y;
   let len = Math.hypot(dx, dy);
@@ -465,17 +575,53 @@ function flightPath(base: Point, target: Point, k: number) {
   // قاعدة ملاصقة للهدف: ابدأ الاقتراب من مسافة معقولة على نفس المحور.
   const approach = Math.max(len, 70 * k);
   const start = { x: target.x - ux * approach, y: target.y - uy * approach };
-  const overshoot = 45 * k;
-  const total = approach + overshoot;
-  return { start, ux, uy, total, arrive: approach / total, angle: (Math.atan2(uy, ux) * 180) / Math.PI };
+  // فوق الهدف ثم أبعد قليلاً لإلقاء الذخائر، أو استدارة قبله إذا صدّتها الدفاعات.
+  const turnAt = abort ? -26 * k : 10 * k;
+  const d1 = approach + turnAt;
+  const r = 7 * k;
+  const arc = Math.PI * r;
+  const total = 2 * d1 + arc;
+  return {
+    start, ux, uy, nx: -uy, ny: ux, d1, r, arc, total,
+    turn: { x: start.x + ux * d1, y: start.y + uy * d1 },
+    /** Share of the sortie when the lead plane is over the target (−1 when it turned back). */
+    hitT: abort ? -1 : approach / total,
+    /** Where fighters meet the raid, and where the flak is thickest. */
+    meetT: Math.max(0.05, (approach - 30 * k) / total),
+    flakT: Math.max(0.08, (approach - (abort ? 30 : 10) * k) / total),
+    meet: { x: target.x - ux * 30 * k, y: target.y - uy * 30 * k },
+  };
 }
+type Sortie = ReturnType<typeof sortiePath>;
 
-function flightPose(path: ReturnType<typeof flightPath>, t: number, slot: { back: number; side: number }) {
+function sortiePose(path: Sortie, t: number, slot: { back: number; side: number }) {
   if (t <= 0 || t >= 1) return null;
   const d = path.total * t - slot.back;
+  if (d < 0) return null;
+  let x: number; let y: number; let hx: number; let hy: number;
+  if (d <= path.d1) {
+    x = path.start.x + path.ux * d; y = path.start.y + path.uy * d; hx = path.ux; hy = path.uy;
+  } else if (d <= path.d1 + path.arc) {
+    const a = (d - path.d1) / path.r;
+    const cx = path.turn.x + path.nx * path.r;
+    const cy = path.turn.y + path.ny * path.r;
+    x = cx - path.nx * path.r * Math.cos(a) + path.ux * path.r * Math.sin(a);
+    y = cy - path.ny * path.r * Math.cos(a) + path.uy * path.r * Math.sin(a);
+    hx = path.ux * Math.cos(a) + path.nx * Math.sin(a);
+    hy = path.uy * Math.cos(a) + path.ny * Math.sin(a);
+  } else {
+    const e = d - path.d1 - path.arc;
+    if (e > path.d1) return null;
+    x = path.turn.x + path.nx * 2 * path.r - path.ux * e;
+    y = path.turn.y + path.ny * 2 * path.r - path.uy * e;
+    hx = -path.ux; hy = -path.uy;
+  }
+  // الطائرة الأخيرة تهبط في القاعدة: تتلاشى عند الوصول لا في منتصف الطريق.
+  const home = path.total - d;
   return {
-    at: { x: path.start.x + path.ux * d - path.uy * slot.side, y: path.start.y + path.uy * d + path.ux * slot.side },
-    opacity: Math.min(1, t / 0.08, (1 - t) / 0.15),
+    at: { x: x - hy * slot.side, y: y + hx * slot.side },
+    angle: (Math.atan2(hy, hx) * 180) / Math.PI,
+    opacity: Math.min(1, t / 0.05, home / (path.total * 0.06)),
   };
 }
 
@@ -483,6 +629,74 @@ function flightPose(path: ReturnType<typeof flightPath>, t: number, slot: { back
 function flightSize(count: number | undefined, max: number): number {
   if (!count || count <= 0) return 0;
   return Math.min(max, Math.max(1, Math.ceil(Math.log2(count + 1))));
+}
+
+function airLosses(losses: Inventory | undefined, keep: (unitId: keyof typeof UNITS) => boolean): number {
+  let lost = 0;
+  for (const [unitId, count] of Object.entries(losses ?? {}) as [keyof typeof UNITS, number][]) {
+    if (keep(unitId)) lost += count ?? 0;
+  }
+  return lost;
+}
+
+/**
+ * How many of the drawn planes go down, in proportion to the real losses: a raid that lost a few
+ * aircraft out of many shows one burning, a raid wiped out shows none coming home.
+ */
+function airWing(total: number | undefined, lost: number, max: number) {
+  let shown = flightSize(total, max);
+  if (!shown || !total) return { shown: 0, down: 0 };
+  if (lost >= total) return { shown, down: shown };
+  if (lost > 0 && total >= 2) shown = Math.max(2, shown);
+  const down = lost > 0 ? Math.min(shown - 1, Math.max(1, Math.round((shown * lost) / total))) : 0;
+  return { shown, down };
+}
+
+/** A plane hit by a missile or a fighter: a flash, then it spins down trailing smoke and is gone. */
+function Downed({ at, angle, q, k }: { at: Point; angle: number; q: number; k: number }) {
+  const rad = (angle * Math.PI) / 180;
+  const drift = { x: at.x + Math.cos(rad) * q * 9 * k, y: at.y + Math.sin(rad) * q * 9 * k };
+  return (
+    <G>
+      {q < 0.35 ? <Circle cx={at.x} cy={at.y} r={(2 + q * 18) * k} fill="#FFB347" opacity={0.9 * (1 - q / 0.35)} /> : null}
+      {[0.25, 0.55, 0.85].map((f, i) =>
+        q > f * 0.6 ? (
+          <Circle key={i} cx={at.x + (drift.x - at.x) * f} cy={at.y + (drift.y - at.y) * f} r={(1.6 + q * 3) * k} fill="#3A3F44" opacity={0.55 * (1 - q)} />
+        ) : null,
+      )}
+      <G transform={`translate(${drift.x} ${drift.y}) rotate(${angle + q * 480}) scale(${9 * k * (1 - 0.55 * q)})`} opacity={1 - q}>
+        <Path d={PLANE} fill="#4A4F55" stroke="#FF7A2A" strokeWidth={0.12} />
+      </G>
+    </G>
+  );
+}
+
+/**
+ * A formation flying one sortie. `down` of them are lost: to fighters at the meeting point when
+ * the defence scrambled any, otherwise to the air-defence belt nearer the target.
+ */
+function Formation({ path, t, shown, down, k, color, fighters, prefix }: {
+  path: Sortie; t: number; shown: number; down: number; k: number; color: string; fighters: boolean; prefix: string;
+}) {
+  return (
+    <>
+      {Array.from({ length: shown }, (_, i) => {
+        const slot = formationSlot(i, k);
+        const lostIndex = i - (shown - down);
+        if (lostIndex >= 0) {
+          const byFighter = fighters && lostIndex % 2 === 0;
+          const deathT = (byFighter ? path.meetT + 0.03 : path.flakT) + lostIndex * 0.025;
+          if (t >= deathT) {
+            const q = (t - deathT) / 0.12;
+            const pose = sortiePose(path, deathT, slot);
+            return pose && q < 1 ? <Downed key={`${prefix}${i}`} at={pose.at} angle={pose.angle} q={q} k={k} /> : null;
+          }
+        }
+        const pose = sortiePose(path, t, slot);
+        return pose ? <Plane key={`${prefix}${i}`} at={pose.at} angle={pose.angle} k={k} color={color} opacity={pose.opacity} /> : null;
+      })}
+    </>
+  );
 }
 
 /**
@@ -524,7 +738,8 @@ function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor 
   if (!entry || !line) return null;
   const { ux, uy, vx, vy } = line;
   const width = Math.min(line.half * 0.9, 34 * k);
-  const ground = battle.armor || !battle.air;
+  // ما إن يُفتح خط تماس داخل الإقليم حتى يرسم الجنود عليه بدل هذا النسق المستقيم.
+  const ground = (battle.armor || !battle.air) && battle.controlLeft >= 99;
   // يتقدم الخط من الحدود إلى الجبهة ثم يثبت عليها.
   const advance = Math.min(1, Math.max(0, (p - 0.08) / 0.5));
   const progress = battle.progress;
@@ -544,8 +759,12 @@ function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor 
   });
   const slots = [-1, -0.5, 0, 0.5, 1];
   const firing = p > 0.3 && p < 0.92;
-  const passes = flightSize(battle.attackingAircraft, 3);
-  const casHit = flightPath(base, along(line.front, 0, 14 * k), k).arrive * 0.7;
+  // إسناد جوي قريب: طلعة تمر فوق الجبهة وتعود لقاعدتها، وقد يسقط بعضها بالدفاع الجوي.
+  const penetrated = battle.airPenetrated !== false;
+  const cas = sortiePath(base, along(line.front, 0, 14 * k), k, !penetrated);
+  const wing = airWing(battle.attackingAircraft, airLosses(battle.attackerLosses, isAirUnit), 3);
+  const passes = wing.shown;
+  const casHit = penetrated ? cas.hitT * 0.95 : -1;
   return (
     <G>
       <Defs>
@@ -595,7 +814,7 @@ function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor 
           stroke="#62676C" strokeWidth={6 * k} strokeLinecap="round" opacity={0.35 * Math.min(1, (p - 0.35) * 5)}
         />
       ) : null}
-      {passes && p > casHit && p < casHit + 0.16
+      {passes && casHit > 0 && p > casHit && p < casHit + 0.16
         ? [-0.4, 0.4].map((s, i) => {
             const t = (p - casHit) / 0.16;
             const at = along(line.front, s * width, 14 * k);
@@ -603,17 +822,9 @@ function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor 
           })
         : null}
       </G>
-      {passes
-        ? (() => {
-            // إسناد جوي قريب: تشكيل صغير يمر فوق الجبهة في خط مستقيم ويكمل طريقه.
-            const path = flightPath(base, along(line.front, 0, 14 * k), k);
-            const t = p / 0.7;
-            return Array.from({ length: passes }, (_, i) => {
-              const pose = flightPose(path, t, formationSlot(i, k));
-              return pose ? <Plane key={`cas${i}`} at={pose.at} angle={path.angle} k={k} color="#E8EEF5" opacity={pose.opacity} /> : null;
-            });
-          })()
-        : null}
+      {passes ? (
+        <Formation path={cas} t={p / 0.95} shown={passes} down={wing.down} k={k} color="#E8EEF5" fighters={false} prefix="cas" />
+      ) : null}
       {battle.captured ? (
         <Path d={COUNTRY_BY_ID.get(battle.territoryId)?.path ?? ''} fill={color} fillOpacity={Math.max(0, (p - 0.7) / 0.3) * 0.8} />
       ) : null}
@@ -621,76 +832,111 @@ function FrontBattle({ clipId, battle, p, k, launch, base, color, defenderColor 
   );
 }
 
-/** An air or missile strike on a city, airport, port, oil field or mine. */
+/** Defending fighters: scramble from their base, fight round the meeting point, and fly home. */
+function interceptPose(home: Point, meet: Point, p: number, meetP: number, k: number, slot: { back: number; side: number }) {
+  const out0 = Math.max(0, meetP - 0.22);
+  const fight = 0.1;
+  const back = 0.25;
+  if (p < out0 || p > meetP + fight + back) return null;
+  const dx = meet.x - home.x;
+  const dy = meet.y - home.y;
+  const len = Math.hypot(dx, dy) || 1;
+  let x: number; let y: number; let hx: number; let hy: number;
+  if (p < meetP) {
+    const f = (p - out0) / (meetP - out0 || 1);
+    x = home.x + dx * f; y = home.y + dy * f; hx = dx / len; hy = dy / len;
+  } else if (p < meetP + fight) {
+    // اشتباك: دوائر ضيقة حول نقطة الالتقاء.
+    const a = ((p - meetP) / fight) * Math.PI * 2;
+    const r = 6 * k;
+    x = meet.x + Math.cos(a) * r - r; y = meet.y + Math.sin(a) * r;
+    hx = -Math.sin(a); hy = Math.cos(a);
+  } else {
+    const f = (p - meetP - fight) / back;
+    x = meet.x - dx * f; y = meet.y - dy * f; hx = -dx / len; hy = -dy / len;
+  }
+  return {
+    at: { x: x - hx * slot.back * 0.5 - hy * slot.side, y: y - hy * slot.back * 0.5 + hx * slot.side },
+    angle: (Math.atan2(hy, hx) * 180) / Math.PI,
+    opacity: Math.min(1, (p - out0) / 0.04, (meetP + fight + back - p) / 0.05),
+  };
+}
+
+/**
+ * An air or missile strike on a city, airport, port, oil field or mine. The raid flies out, meets
+ * the defence, strikes if it broke through (or turns back if it did not), and flies home; planes
+ * the defence actually shot down fall on the way, in proportion to the real losses.
+ */
 function StrikeBattle({ world, battle, p, k, base, defenderColor }: {
   world: World; battle: BattleLog; p: number; k: number; base: Point; defenderColor: string;
 }) {
   const target = targetPoint(battle.territoryId, battle.target) ?? CENTERS.get(battle.territoryId);
   if (!target) return null;
-  const dx = target.x - base.x;
-  const dy = target.y - base.y;
-  const length = Math.hypot(dx, dy) || 1;
-  const ux = dx / length;
-  const uy = dy / length;
   const boom = battle.target === 'capital' ? 1.4 : 1;
-  const raiders = battle.air ? flightSize(battle.attackingAircraft, 3) : 0;
-  const interceptors = battle.air ? flightSize(battle.defendingFighters, 2) : 0;
+  const penetrated = battle.airPenetrated !== false;
+  const raid = sortiePath(base, target, k, !penetrated);
+  const none = { shown: 0, down: 0 };
+  const wing = battle.air ? airWing(battle.attackingAircraft, airLosses(battle.attackerLosses, isAirUnit), 4) : none;
+  const fighterWing = battle.air
+    ? airWing(battle.defendingFighters, airLosses(battle.defenderLosses, (unitId) => UNITS[unitId].category === 'fighter'), 3)
+    : none;
+  const raiders = wing.shown;
+  const interceptors = fighterWing.shown;
   const flakGuns = battle.air ? Math.min(3, Math.ceil(Math.sqrt((battle.defendingAirDefense ?? 0) / 2))) : 0;
-  const raid = flightPath(base, target, k);
-  // نقطة الاعتراض على مسار الطائرات المهاجمة قبيل الهدف.
-  const ix = target.x - raid.ux * 18 * k;
-  const iy = target.y - raid.uy * 18 * k;
-  // بلا طائرات (صواريخ فقط) تقع الضربة في منتصف المشهد.
-  const hit = raiders ? raid.arrive * RAID_SPAN : 0.48;
+  const span = 0.95;
+  const meetP = raid.meetT * span;
+  const flakP = raid.flakT * span;
+  // بلا طائرات (صواريخ فقط) تقع الضربة في منتصف المشهد؛ وإن صُدّت الطلعة فلا انفجار على الهدف.
+  const hit = raiders ? (penetrated ? raid.hitT * span : -1) : 0.48;
+  const home = capitalPoint(world.nations[battle.defenderId]?.homeId ?? '') ?? target;
   return (
     <G>
-      {Array.from({ length: raiders }, (_, i) => {
-        // تشكيل V يتجه إلى الهدف في خط مستقيم، يطلق ذخائره فوقه ثم يكمل ويخرج.
-        const pose = flightPose(raid, p / RAID_SPAN, formationSlot(i, k));
-        return pose ? <Plane key={`raid${i}`} at={pose.at} angle={raid.angle} k={k} color="#E8EEF5" opacity={pose.opacity} /> : null;
-      })}
-      {interceptors
-        ? (() => {
-            const home = capitalPoint(world.nations[battle.defenderId]?.homeId ?? '') ?? target;
-            const ddx = ix - home.x;
-            const ddy = iy - home.y;
-            const dLen = Math.hypot(ddx, ddy) || 1;
-            const dAngle = (Math.atan2(ddy, ddx) * 180) / Math.PI;
-            const t = Math.min(1, Math.max(0, (p - 0.12) / 0.3));
-            if (t <= 0 || p > 0.7) return null;
-            return Array.from({ length: interceptors }, (_, i) => {
-              const slot = formationSlot(i, k);
-              return <Plane key={`int${i}`}
-                at={{ x: home.x + ddx * t - (ddx / dLen) * slot.back - (ddy / dLen) * slot.side,
-                  y: home.y + ddy * t - (ddy / dLen) * slot.back + (ddx / dLen) * slot.side }}
-                angle={dAngle} k={k} color={defenderColor} />;
-            });
-          })()
-        : null}
-      {interceptors && raiders && p > 0.38 && p < 0.5 ? (
-        <Circle cx={ix} cy={iy} r={(3 + (p - 0.38) * 40) * k} fill="#FFF6D8" opacity={0.6 * (1 - (p - 0.38) / 0.12)} />
+      {raiders ? (
+        <Formation path={raid} t={p / span} shown={raiders} down={wing.down} k={k} color="#E8EEF5" fighters={interceptors > 0} prefix="raid" />
       ) : null}
+      {Array.from({ length: interceptors }, (_, i) => {
+        const slot = formationSlot(i, k);
+        const lostIndex = i - (interceptors - fighterWing.down);
+        const deathP = meetP + 0.04 + Math.max(0, lostIndex) * 0.02;
+        if (lostIndex >= 0 && raiders && p >= deathP) {
+          const pose = interceptPose(home, raid.meet, deathP, meetP, k, slot);
+          const q = (p - deathP) / 0.12;
+          return pose && q < 1 ? <Downed key={`int${i}`} at={pose.at} angle={pose.angle} q={q} k={k} /> : null;
+        }
+        const pose = interceptPose(home, raid.meet, p, meetP, k, slot);
+        return pose ? <Plane key={`int${i}`} at={pose.at} angle={pose.angle} k={k} color={defenderColor} opacity={pose.opacity} /> : null;
+      })}
+      {interceptors && raiders && p > meetP && p < meetP + 0.1
+        ? [0, 1, 2].map((i) => {
+            // تبادل صواريخ جو-جو أثناء الاشتباك.
+            const t = ((p - meetP) / 0.1 + i / 3) % 1;
+            return (
+              <Circle key={`aam${i}`} cx={raid.meet.x + Math.cos(i * 2.1 + t * 6) * 6 * k} cy={raid.meet.y + Math.sin(i * 2.1 + t * 6) * 6 * k}
+                r={(1 + t * 3) * k} fill="#FFF6D8" opacity={0.7 * (1 - t)} />
+            );
+          })
+        : null}
       {Array.from({ length: flakGuns }, (_, i) => {
-        const phase = 0.25 + i * 0.07;
-        const t = (p - phase) / 0.1;
-        if (t <= 0 || t >= 1) return null;
-        const s = 0.7 + i * 0.08;
-        const fx = base.x + dx * s + (i - 1) * 9 * k * -uy;
-        const fy = base.y + dy * s + (i - 1) * 9 * k * ux;
+        // نيران الدفاع الجوي: انفجارات رمادية في الحزام الأخير قبل الهدف.
+        const t = (p - (flakP - 0.06 + i * 0.05)) / 0.1;
+        if (t <= 0 || t >= 1 || !raiders) return null;
+        const along = (14 + i * 7) * k;
+        const fx = target.x - raid.ux * along + raid.nx * (i - 1) * 7 * k;
+        const fy = target.y - raid.uy * along + raid.ny * (i - 1) * 7 * k;
         return <Circle key={`flak${i}`} cx={fx} cy={fy} r={(2 + t * 4) * k} fill="#3A3F44" opacity={0.7 * (1 - t)} />;
       })}
-      {p > hit - 0.08 && p < hit + 0.02 ? (
-        <Line x1={target.x - ux * 10 * k} y1={target.y - uy * 10 * k} x2={target.x} y2={target.y}
+      {hit > 0 && p > hit - 0.08 && p < hit + 0.02 ? (
+        <Line x1={target.x - raid.ux * 10 * k} y1={target.y - raid.uy * 10 * k} x2={target.x} y2={target.y}
           stroke="#FFB84D" strokeWidth={1.4 * k} opacity={0.9} />
       ) : null}
-      {p > hit && p < hit + 0.18 ? (
+      {hit > 0 && p > hit && p < hit + 0.18 ? (
         <Circle cx={target.x} cy={target.y} r={(6 + (p - hit) * 120) * boom * k} fill="#FF6A1A" opacity={0.8 * (1 - (p - hit) / 0.18)} />
       ) : null}
-      {p > hit && p < hit + 0.45 ? (
+      {hit > 0 && p > hit && p < hit + 0.45 ? (
         <Circle cx={target.x} cy={target.y} r={(8 + (p - hit) * 70) * boom * k} stroke="#FFD166"
           strokeWidth={2 * k} fill="none" opacity={0.6 * Math.max(0, 1 - (p - hit) / 0.45)} />
       ) : null}
-      {p > hit + 0.05 ? (
+      {hit > 0 && p > hit + 0.05 ? (
         <>
           <Circle cx={target.x} cy={target.y} r={4 * boom * k} fill="#FF6A1A" opacity={0.55} />
           <Circle cx={target.x + 3 * k} cy={target.y - (p - hit) * 30 * k} r={(4 + (p - hit) * 12) * k}

@@ -138,6 +138,29 @@ test('mountains blunt armour and reward dug-in artillery', () => {
   assert.ok(attackModifier(terrainFor('368'), 'armor') < attackModifier(terrainFor('250'), 'armor'), 'rivers slow armour');
 });
 
+test('fuel, ammunition shortages, and distant air supply reduce battle readiness and strength', () => {
+  const force = { infantry: 200000, m1a2: 200, artillery: 200, f15: 40 };
+  const supplied = fresh();
+  const suppliedPreview = previewBattle(supplied, '682', '887', force, { fromId: '682' });
+
+  const strained = fresh();
+  strained.nations['682'].milShare = 0.002;
+  strained.nations['682'].treasury = -1e12;
+  const strainedPreview = previewBattle(strained, '682', '887', force, { fromId: '682' });
+
+  assert.ok(strainedPreview.logistics.attacker.fuel < suppliedPreview.logistics.attacker.fuel);
+  assert.ok(strainedPreview.logistics.attacker.ammunition < suppliedPreview.logistics.attacker.ammunition);
+  assert.ok(strainedPreview.logistics.attacker.quality < suppliedPreview.logistics.attacker.quality);
+  assert.ok(strainedPreview.ratio < suppliedPreview.ratio, 'shortages reduce effective combat strength');
+  assert.ok(strainedPreview.conditions.includes('supply'));
+
+  const overseas = createWorld(countries, { playerId: '840', seed: 7, now: 0 });
+  const overseasPreview = previewBattle(overseas, '840', '192', { f35: 50 });
+  assert.equal(overseasPreview.logistics.attacker.line, 'air');
+  assert.ok(overseasPreview.logistics.attacker.distance > suppliedPreview.logistics.attacker.distance);
+  assert.ok(overseasPreview.logistics.attacker.quality < 1, 'airlifted forces face a long-line penalty');
+});
+
 test('overseas attacks only accept air power and commandos', () => {
   const world = fresh('840');
   const tanks = launchAttack(world, '840', '192', { m1a2: 100 });
