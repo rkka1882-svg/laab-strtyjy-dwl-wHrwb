@@ -1,6 +1,7 @@
 - [Mobile screen orientation](mobile-screen-orientation.md) — keep menu screens portrait and map/game screens landscape.
 - [Apex branding](apex-branding.md) — the supplied emblem is the app icon; keep the animated globe as the home-screen background.
 - [Apex store identity](apex-store-identity.md) — publish Apex with new Expo and Apple app records, not an existing store listing.
+- [Apex public site](apex-public-site.md) — apexes.digital is the intended public domain for Apex marketing and support links.
 - [Map rendering performance](map-rendering-performance.md) — cropped-SVG redraws still froze; keep camera motion independent of vector rendering.
 - [War and air-combat pacing](war-and-air-combat-pacing.md) — keep battle effects visible long enough to read, and show available defending fighters intercepting air raids.
 - [War supply readiness](war-supply-readiness.md) — derive fuel, ammunition, and route readiness from current military capacity, not stored inventories.
