@@ -9,9 +9,12 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "icon": "./assets/images/icon.png",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "com.rkk60.apex"
     },
-    "android": {},
+    "android": {
+      "package": "com.rkk60.apex"
+    },
     "web": {
       "favicon": "./assets/images/icon.png"
     },
@@ -30,6 +33,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "80d57b4b-f229-4d20-bc51-40cd8078b264"
+      }
+    },
+    "owner": "rkk.60"
   }
 }
