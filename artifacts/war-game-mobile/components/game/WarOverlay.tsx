@@ -12,6 +12,7 @@ import {
   areAllied,
   defenders,
   enemiesOf,
+  heldShare,
   isAtWar,
   truceWeeks,
   neighborsOf,
@@ -22,12 +23,14 @@ import {
   type Inventory,
   type ResourceKind,
   type Strategy,
+  type Hold,
+  type Territory,
   type World,
 } from '@/engine';
 import { BOXES, CENTERS, type Point } from './geometry';
 import { capitalPoint, minePoint, oilPoint, portPoint, targetPoint } from './markers';
 import { borderPoints } from './mapShapes';
-import { occupationShape, type OccupationShape } from './occupation';
+import { occupationShape, occupiedAt, type OccupationInput, type OccupationShape } from './occupation';
 
 /** How long a fresh battle plays on the map, in milliseconds. */
 /** Flights, interception and ground effects remain visible long enough to read as a battle. */
@@ -58,6 +61,60 @@ function sideColor(world: World, nationId: string, colors: Colors): string {
 
 function homeCenter(world: World, nationId: string): Point | undefined {
   return CENTERS.get(world.nations[nationId]?.homeId ?? nationId);
+}
+
+type LandZone = { holderId: string; settled: boolean; input: OccupationInput };
+
+/**
+ * Every nation's ground inside a territory as drawable inputs: invaders' fronts (`holds`) and
+ * partners' settled zones (`zones`), each pushed from that nation's own side of the border.
+ */
+export function landZones(world: World, t: Territory): LandZone[] {
+  const rows: [string, Hold, boolean][] = [
+    ...Object.entries(t.holds ?? {}).map(([id, hold]) => [id, hold, false] as [string, Hold, boolean]),
+    ...Object.entries(t.zones ?? {}).map(([id, zone]) => [id, zone, true] as [string, Hold, boolean]),
+  ];
+  return rows.filter(([id, hold]) => world.nations[id]?.alive && hold.share > 0.5).flatMap(([holderId, hold, settled]) => {
+    const from = hold.pin ?? (hold.from ? CENTERS.get(hold.from) : homeCenter(world, holderId));
+    // The plan of the assault holding this front, or of its last battle.
+    const op = world.operations.find((row) => row.status === 'active' && row.territoryId === t.id && row.attackerId === holderId);
+    const lastBattle = world.battles.find((b) => b.territoryId === t.id && b.attackerId === holderId);
+    const strategy: Strategy = op?.plan.strategy ?? lastBattle?.strategy ?? 'standard';
+    const pincerFromId = op?.visual.pincerFromId ?? lastBattle?.pincerFromId ?? null;
+    const target = capitalPoint(t.id) ?? CENTERS.get(t.id);
+    const box = BOXES.get(t.id);
+    if (!target) return [];
+    const step = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) / 45 : 1;
+    // The invasion comes across every stretch of border the holder has (both arms of a
+    // pincer included), or the side it first came from; with no land border it comes
+    // ashore on the coast nearest the launch.
+    const sourceIds = neighborsOf(t.id).filter((n) => world.territories[n]?.ownerId === holderId || n === pincerFromId || n === hold.from);
+    let sources = borderPoints(t.id, (n) => sourceIds.includes(n), sourceIds.join(','), step);
+    if (!sources.length && from) {
+      const coast = borderPoints(t.id, () => false, '', step, true);
+      const ranked = coast.map((p) => ({ p, d: Math.hypot(p.x - from.x, p.y - from.y) })).sort((x, y) => x.d - y.d);
+      sources = ranked.slice(0, Math.max(3, Math.ceil(ranked.length * 0.15))).map((row) => row.p);
+    }
+    if (!sources.length && from) sources = [from];
+    const objectives = [portPoint(t.id), ...SITES.filter((site) => site.territoryId === t.id)]
+      .filter((p): p is Point => !!p && Math.hypot(p.x - target.x, p.y - target.y) > step * 3);
+    return [{
+      holderId,
+      settled,
+      input: {
+        id: t.id, attackerId: holderId, strategy, depth: hold.share / 100, sources, launch: from ?? null, target, objectives,
+        key: `${sourceIds.join(',')}|${from ? `${Math.round(from.x)},${Math.round(from.y)}` : ''}`,
+      },
+    }];
+  });
+}
+
+/** Which nation holds the ground at a tapped map point inside a territory, if any invader or partner does. */
+export function holderAt(world: World, territoryId: string, point: Point): string | null {
+  const t = world.territories[territoryId];
+  if (!t) return null;
+  for (const zone of landZones(world, t)) if (occupiedAt(zone.input, point)) return zone.holderId;
+  return null;
 }
 
 /** Geometry of an advance into a territory: the axis of attack and how deep the front has moved. */
@@ -171,7 +228,7 @@ function Troops({ shape, k, color, defenderColor, attackers, defending }: {
  * Small-arms fire and shell bursts flickering along fronts where fighting is going on. It ticks on
  * its own slow timer, so only these few sparks redraw, not the map or the occupation shapes.
  */
-const Skirmish = memo(function Skirmish({ zones, k }: { zones: { id: string; shape: OccupationShape | null }[]; k: number }) {
+const Skirmish = memo(function Skirmish({ zones, k }: { zones: { id: string; key: string; shape: OccupationShape | null }[]; k: number }) {
   const [tick, setTick] = useState(0);
   const any = zones.length > 0;
   useEffect(() => {
@@ -182,8 +239,8 @@ const Skirmish = memo(function Skirmish({ zones, k }: { zones: { id: string; sha
   if (!any) return null;
   return (
     <G>
-      {zones.map(({ id, shape }) => (
-        <G key={id} clipPath={`url(#occ-${id})`}>
+      {zones.map(({ id, key, shape }) => (
+        <G key={key} clipPath={`url(#occ-${id})`}>
         {(shape?.contacts ?? []).filter((_, i) => i % 3 === 0).map((unit, i) => {
           const roll = (tick * 7 + i * 13 + id.length * 5) % 6;
           if (roll > 2) return null;
@@ -436,36 +493,11 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
     const frontIds = Object.values(world.territories)
       .filter((t) => enemies.has(t.ownerId) && neighborsOf(t.id).some((n) => world.territories[n]?.ownerId === playerId))
       .map((t) => t.id);
-    const occupiedZones = Object.values(world.territories)
-      .filter((t) => t.contestedBy && t.control < 100 && world.nations[t.contestedBy]?.alive)
-      .map((t) => {
-        const from = t.frontPin ?? (t.frontFrom ? CENTERS.get(t.frontFrom) : homeCenter(world, t.contestedBy!));
-        // The plan of the assault holding this front, or of its last battle.
-        const op = world.operations.find((row) => row.status === 'active' && row.territoryId === t.id && row.attackerId === t.contestedBy);
-        const lastBattle = world.battles.find((b) => b.territoryId === t.id && b.attackerId === t.contestedBy);
-        const strategy: Strategy = op?.plan.strategy ?? lastBattle?.strategy ?? 'standard';
-        const pincerFromId = op?.visual.pincerFromId ?? lastBattle?.pincerFromId ?? null;
-        const depth = 1 - t.control / 100;
-        const attackerId = t.contestedBy!;
-        const target = capitalPoint(t.id) ?? CENTERS.get(t.id)!;
-        const box = BOXES.get(t.id);
-        const step = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) / 45 : 1;
-        // The invasion comes across every stretch of border the attacker holds (both arms of a
-        // pincer included); with no land border it comes ashore on the coast nearest the launch.
-        const sourceIds = neighborsOf(t.id).filter((n) => world.territories[n]?.ownerId === attackerId || n === pincerFromId);
-        let sources = borderPoints(t.id, (n) => sourceIds.includes(n), sourceIds.join(','), step);
-        if (!sources.length && from) {
-          const coast = borderPoints(t.id, () => false, '', step, true);
-          const ranked = coast.map((p) => ({ p, d: Math.hypot(p.x - from.x, p.y - from.y) })).sort((x, y) => x.d - y.d);
-          sources = ranked.slice(0, Math.max(3, Math.ceil(ranked.length * 0.15))).map((row) => row.p);
-        }
-        if (!sources.length && from) sources = [from];
-        const objectives = [portPoint(t.id), ...SITES.filter((site) => site.territoryId === t.id)]
-          .filter((p): p is Point => !!p && Math.hypot(p.x - target.x, p.y - target.y) > step * 3);
-        const shape = occupationShape({
-          id: t.id, attackerId, strategy, depth, sources, launch: from ?? null, target, objectives,
-          key: `${sourceIds.join(',')}|${from ? `${Math.round(from.x)},${Math.round(from.y)}` : ''}`,
-        });
+    // One zone per holder: every invader's ground grows from its own border, and partners'
+    // settled zones stay drawn in their colour after the land changed hands.
+    const occupiedZones = Object.values(world.territories).flatMap((t) => landZones(world, t).map(({ holderId: attackerId, settled, input }) => {
+        const shape = occupationShape(input);
+        const op = settled ? undefined : world.operations.find((row) => row.status === 'active' && row.territoryId === t.id && row.attackerId === attackerId);
         // معارك جارية فعلاً (لا تثبيت خط ولا هدنة): تظهر فيها نيران الاشتباك.
         const fighting = !!op && !op.halted && truceWeeks(world, attackerId, t.ownerId) === 0;
         // كم جندياً على كل جانب: قوات العملية مقابل ما حشده المدافع (ويتضاعف مع التعبئة العامة).
@@ -474,9 +506,11 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           return def && !isAirUnit(unitId as keyof typeof UNITS) && !isNavalUnit(unitId as keyof typeof UNITS) && def.category !== 'airDefense' ? n + (count ?? 0) : n;
         }, 0);
         const attackers = op ? soldiers(op.force) : 0;
-        const defending = defenders(world, t.id, attackerId).reduce((n, row) => n + soldiers(row.force), 0);
+        const defending = settled ? 0 : defenders(world, t.id, attackerId).reduce((n, row) => n + soldiers(row.force), 0);
         return {
           id: t.id,
+          key: `${t.id}-${attackerId}`,
+          settled,
           color: sideColor(world, attackerId, colors),
           defenderColor: sideColor(world, t.ownerId, colors),
           geometry: shape,
@@ -485,7 +519,7 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           attackers,
           defending,
         };
-      })
+      }))
       .filter((zone) => zone.geometry);
     return { front: frontIds, occupied: occupiedZones };
   }, [world, playerId, colors, px]);
@@ -519,9 +553,9 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
   return (
     <G>
       <Defs>
-        {occupied.map((zone) => (
-          <ClipPath key={zone.id} id={`occ-${zone.id}`}>
-            <Path d={COUNTRY_BY_ID.get(zone.id)?.path ?? ''} />
+        {[...new Set(occupied.map((zone) => zone.id))].map((id) => (
+          <ClipPath key={id} id={`occ-${id}`}>
+            <Path d={COUNTRY_BY_ID.get(id)?.path ?? ''} />
           </ClipPath>
         ))}
       </Defs>
@@ -538,13 +572,20 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         />
       ))}
 
-      {occupied.map(({ id, color, defenderColor, shape, attackers, defending }) => (
-        <G key={`o${id}`} clipPath={`url(#occ-${id})`}>
+      {occupied.map(({ id, key, settled, color, defenderColor, shape, attackers, defending }) => (
+        <G key={`o${key}`} clipPath={`url(#occ-${id})`}>
           <Path d={shape!.fill} fill={color} fillOpacity={0.78} />
-          {/* The line of contact: an irregular trace following the land, not a ruler line. */}
-          <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
-          <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
-          <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} attackers={attackers} defending={defending} />
+          {settled ? (
+            // A partner's settled zone: a quiet border, no front line or troops.
+            <Path d={shape!.line} fill="none" stroke="#FFFFFF" strokeOpacity={0.7} strokeWidth={1.2 * k} strokeDasharray={`${3 * k},${2 * k}`} />
+          ) : (
+            <>
+              {/* The line of contact: an irregular trace following the land, not a ruler line. */}
+              <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
+              <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
+              <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} attackers={attackers} defending={defending} />
+            </>
+          )}
         </G>
       ))}
       <Skirmish zones={occupied.filter((zone) => zone.fighting)} k={k} />
@@ -962,10 +1003,10 @@ const FrontMarkers = memo(function FrontMarkers({ world, px }: { world: World; p
     .filter((op) => op.status === 'active')
     .flatMap((op) => {
       const territory = world.territories[op.territoryId];
-      const from = territory?.frontPin ?? op.visual.pin ?? (op.visual.fromId ? CENTERS.get(op.visual.fromId) : homeCenter(world, op.attackerId));
+      const from = territory?.holds?.[op.attackerId]?.pin ?? op.visual.pin ?? (op.visual.fromId ? CENTERS.get(op.visual.fromId) : homeCenter(world, op.attackerId));
       if (!territory || !from) return [];
-      const holds = territory.contestedBy === op.attackerId;
-      const line = advanceGeometry(op.territoryId, from, holds ? Math.max(0.06, 1 - territory.control / 100) : 0.05);
+      const held = heldShare(territory, op.attackerId);
+      const line = advanceGeometry(op.territoryId, from, held > 0 ? Math.max(0.06, held / 100) : 0.05);
       if (!line) return [];
       const frozen = !!op.halted || truceWeeks(world, op.attackerId, op.defenderId) > 0;
       return [{ op, tip: line.front, center: line.center, radius: line.half * 0.6, frozen }];

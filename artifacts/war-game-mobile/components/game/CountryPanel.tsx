@@ -29,6 +29,10 @@ import {
   activeSupports,
   describe,
   enemiesOf,
+  heldShare,
+  canRequestSupport,
+  requestSupport,
+  supportRequestWait,
   pendingSupportResponses,
   recallSupport,
   respondToSupport,
@@ -89,6 +93,8 @@ type Props = {
   campaign: Campaign;
   world: World;
   territoryId: string;
+  /** Nation holding the exact spot that was tapped, when it lies in an occupied zone. */
+  heldBy?: string | null;
   onAttack: (territoryId: string) => void;
   onTrade: (nationId: string) => void;
   onStrengthen: () => void;
@@ -212,7 +218,7 @@ function EconomyTrend({ world, nationId, trend, population }: { world: World; na
   );
 }
 
-export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, onStrengthen, onInvest }: Props) {
+export function CountryPanel({ campaign, world, territoryId, heldBy, onAttack, onTrade, onStrengthen, onInvest }: Props) {
   const colors = useColors();
   const [economyOf, setEconomyOf] = useState<string | null>(null);
   const [supportFor, setSupportFor] = useState<string | null>(null);
@@ -238,10 +244,27 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const myPrograms = activeSupports(world).filter((s) => s.supporterId === playerId && s.recipientId === owner.id);
   // What the world knows: open or exposed help flowing to this nation (plus the player's own).
   const knownHelp = activeSupports(world).filter((s) => s.recipientId === owner.id && (s.exposed || s.supporterId === playerId));
+  // At war yourself: ask an ally or close friend to help; it decides to join, send aid, or refuse.
+  const canAsk = !mine && canRequestSupport(world, playerId, owner.id);
+  const askWait = canAsk ? supportRequestWait(world, playerId, owner.id) : 0;
   const canSupport = !mine && !atWar && enemiesOf(world, owner.id).some((id) => id !== playerId);
   const chokepoint = CHOKEPOINTS[territoryId];
   // الطرف الآخر في جبهة هذا الإقليم بالنسبة للاعب، أياً كان المهاجم أو المحتل.
-  const contester = territory.contestedBy && world.nations[territory.contestedBy]?.alive ? territory.contestedBy : null;
+  // The player's own front comes first when it shares the territory with a stronger ally.
+  const contester = heldShare(territory, playerId) > 0 ? playerId
+    : territory.contestedBy && world.nations[territory.contestedBy]?.alive ? territory.contestedBy : null;
+  // Every nation's share of this land: invaders' fronts and partners' settled zones.
+  const shares = [
+    ...Object.entries(territory.holds ?? {}).map(([id, hold]) => ({ id, share: hold.share, settled: false })),
+    ...Object.entries(territory.zones ?? {}).map(([id, zone]) => ({ id, share: zone.share, settled: true })),
+  ].filter((row) => row.share >= 0.5 && world.nations[row.id]?.alive).sort((a, b) => b.share - a.share);
+  const ownerShare = Math.max(0, 100 - shares.reduce((sum, row) => sum + row.share, 0));
+  const sideTone = (id: string) => id === playerId ? colors.landPlayer
+    : areAllied(world, playerId, id) ? colors.landAlly
+    : isAtWar(world, playerId, id) ? colors.destructive
+    : '#5B6B7D';
+  // The tapped spot lies in a nation's held ground: say whose it is first.
+  const spot = heldBy ? shares.find((row) => row.id === heldBy) : undefined;
   const occupied = territory.ownerId !== territory.originalOwnerId;
   const other = contester === playerId ? owner.id
     : contester && owner.id === playerId ? contester
@@ -286,6 +309,19 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
           <Text style={[styles.statusText, { color: mine || atWar || allied ? '#FFFFFF' : INK }]} numberOfLines={1}>{status}</Text>
         </View>
       </View>
+
+      {spot ? (
+        <View style={[styles.spot, { borderColor: sideTone(spot.id), backgroundColor: `${sideTone(spot.id)}22` }]}>
+          <Glyph name={spot.id === playerId ? 'flag' : 'flag-outline'} size={14} color={sideTone(spot.id)} />
+          <Text style={[styles.spotText, { color: '#FFFFFF' }]} numberOfLines={2}>
+            {spot.id === playerId
+              ? tr(`هذه المنطقة تحت سيطرة قواتك: ${percent(spot.share / 100, 0)} من ${placeName(world, territoryId)}${spot.settled ? ' (حصتك بعد سقوطها)' : ''}.`,
+                `This ground is held by your forces: ${percent(spot.share / 100, 0)} of ${placeName(world, territoryId)}${spot.settled ? ' (your share after it fell)' : ''}.`)
+              : tr(`هذه المنطقة تحت سيطرة ${nationName(world, spot.id)}: ${percent(spot.share / 100, 0)} من ${placeName(world, territoryId)}.`,
+                `This ground is held by ${nationName(world, spot.id)}: ${percent(spot.share / 100, 0)} of ${placeName(world, territoryId)}.`)}
+          </Text>
+        </View>
+      ) : null}
 
       {/* الصف الثاني: أرقام مختصرة بأيقونات، تمرَّر أفقياً إن زادت. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
@@ -364,15 +400,27 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
 
       {showEconomy ? <EconomyTrend world={world} nationId={owner.id} trend={trend} population={population} /> : null}
 
-      {/* جبهة داخل الإقليم: شريط السيطرة بين الطرفين وأزرار الجبهة على نفس السطر. */}
-      {contester ? (
-        <View style={styles.front}>
-          <Text style={[styles.frontPct, { color: contester === playerId ? colors.landPlayer : colors.destructive }]}>{percent(1 - territory.control / 100, 0)}</Text>
-          <View style={[styles.split, { backgroundColor: mine ? colors.landPlayer : '#5B6B7D' }]}>
-            <View style={{ width: `${100 - territory.control}%`, backgroundColor: contester === playerId ? colors.landPlayer : colors.destructive }} />
+      {/* من يسيطر على الأرض: حصة كل دولة بلونها، حتى يُعرف لمن يتبع كل تقدم. */}
+      {shares.length ? (
+        <View style={{ gap: 4 }}>
+          <View style={styles.front}>
+            <View style={[styles.split, { backgroundColor: sideTone(owner.id) }]}>
+              {shares.map((row) => (
+                <View key={row.id} style={{ width: `${row.share}%`, backgroundColor: sideTone(row.id) }} />
+              ))}
+            </View>
+            {truceLeft ? <Glyph name="timer-sand" size={14} color={colors.warning} /> : myOp?.halted ? <Glyph name="pause-circle" size={14} color={colors.warning} /> : null}
           </View>
-          <Text style={[styles.frontPct, { color: MUTED }]}>{percent(territory.control / 100, 0)}</Text>
-          {truceLeft ? <Glyph name="timer-sand" size={14} color={colors.warning} /> : myOp?.halted ? <Glyph name="pause-circle" size={14} color={colors.warning} /> : null}
+          <View style={styles.legend}>
+            {[...shares, { id: owner.id, share: ownerShare, settled: false }].map((row) => (
+              <View key={row.id} style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: sideTone(row.id) }]} />
+                <Text style={[styles.legendText, row.id === playerId && { color: colors.landPlayer }]} numberOfLines={1}>
+                  {row.id === playerId ? tr('أنت', 'You') : nationName(world, row.id)} {percent(row.share / 100, 0)}
+                </Text>
+              </View>
+            ))}
+          </View>
         </View>
       ) : null}
 
@@ -409,6 +457,10 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
         {!mine && !atWar && !world.nations[playerId].intelPartners.includes(owner.id) ? (
           <Action icon="eye" label={tr('استخبارات', 'Intel')} color="#7FB3FF" onPress={() => campaign.apply(signIntelPact(world, playerId, owner.id))} />
         ) : null}
+        {canAsk ? (
+          <Action icon="bullhorn" label={askWait ? tr(`طلب دعم ${askWait}w`, `Ask help ${askWait}w`) : tr('طلب دعم', 'Ask for help')} color={colors.success}
+            disabled={askWait > 0} onPress={() => campaign.apply(requestSupport(world, playerId, owner.id))} />
+        ) : null}
         {canSupport ? <Action icon="hand-heart" label={tr('دعم', 'Support')} color="#7FB3FF" onPress={() => setSupportFor(owner.id)} /> : null}
         {!mine && !atWar ? <Action icon="cart" label={tr('شراء', 'Buy')} color="#C9D6E6" onPress={() => onTrade(owner.id)} /> : null}
       </ScrollView>
@@ -442,6 +494,12 @@ const styles = StyleSheet.create({
   spark: { marginStart: 'auto', flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: 26 },
   sparkBar: { width: 3, borderRadius: 1.5 },
   front: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontSize: 10, fontWeight: '700', color: INK },
+  spot: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5 },
+  spotText: { flex: 1, fontSize: 11, fontWeight: '800', textAlign: 'auto' },
   frontPct: { fontSize: 11, fontWeight: '800', minWidth: 30, textAlign: 'center' },
   split: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
   actions: { gap: 6, paddingEnd: 4 },

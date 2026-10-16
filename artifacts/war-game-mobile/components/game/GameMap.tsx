@@ -133,6 +133,7 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
   const pinched = useSharedValue(false);
   const lastFocus = useRef<string | undefined>(undefined);
   const ready = useRef(false);
+  const lastSize = useRef<{ width: number; height: number } | null>(null);
   const width = size.width;
   const height = size.height;
   const canvasHeight = width * MAP_H / MAP_W;
@@ -193,6 +194,8 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
 
   useLayoutEffect(() => {
     if (!width) return;
+    const old = lastSize.current;
+    lastSize.current = { width, height };
     if (!ready.current) {
       ready.current = true;
       y.value = (height - canvasHeight) / 2;
@@ -201,8 +204,20 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
     if (focusKey && focusIds?.length && lastFocus.current !== `${focusKey}:${width}:${height}`) {
       lastFocus.current = `${focusKey}:${width}:${height}`;
       frame(focusIds);
+    } else if (old && (old.width !== width || old.height !== height)) {
+      // The screen rotated (the menu is portrait, the map landscape) or the window was resized:
+      // keep the same spot in the middle at the same zoom, or the old offsets show the Arctic.
+      runOnUI(() => {
+        'worklet';
+        cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
+        const z = zoom.value;
+        const mx = (old.width / 2 - x.value) / (old.width * z);
+        const my = (old.height / 2 - y.value) / (old.width * z);
+        const next = clampCamera(width / 2 - mx * width * z, height / 2 - my * width * z, z, width, height);
+        x.value = next.x; y.value = next.y;
+      })();
     }
-  }, [focusKey, focusIds, frame, width, height, canvasHeight, y]);
+  }, [focusKey, focusIds, frame, width, height, canvasHeight, x, y, zoom]);
 
   const zoomBy = useCallback((factor: number) => {
     runOnUI(() => {

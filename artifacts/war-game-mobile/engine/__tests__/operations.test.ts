@@ -218,7 +218,7 @@ test('an assault short of parity still gains some ground, and a beaten one is pu
   const weak = setup();
   weak.nations['682'].inventory = { infantry: 200000 };
   weak.territories['887'].control = 60;
-  weak.territories['887'].contestedBy = '682';
+  weak.territories['887'].holds = { '682': { share: 40 } };
   const feeble = forceFor(weak, 0.3);
   const doomed = startOperation(weak, '682', '887', { infantry: feeble });
   assert.ok(doomed.ok, doomed.message);

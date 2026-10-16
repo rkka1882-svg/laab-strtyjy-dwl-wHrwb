@@ -36,6 +36,7 @@ import {
   type UnitId,
   type World,
 } from '@/engine';
+import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import { count, money, percent, power } from './format';
 import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, Slider, ProgressBar, Sheet, ui, type GlyphName } from './ui';
@@ -141,7 +142,7 @@ function UnitSliderRow({ unitId, free, value, onChange }: {
   return (
     <View style={[styles.unitRow, { backgroundColor: colors.card, borderColor: active ? colors.primary : colors.border }]}>
       <View style={ui.row}>
-        <Glyph name={CATEGORY_ICONS[def.category]} size={18} color={active ? colors.primary : colors.mutedForeground} />
+        <UnitIcon unitId={unitId} size={24} color={active ? colors.primary : colors.mutedForeground} />
         <View style={ui.flex}>
           <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>{def.name}</Text>
           <Text style={[styles.tileLabel, { color: colors.mutedForeground }]} numberOfLines={1}>{CATEGORY_LABELS[def.category]}</Text>

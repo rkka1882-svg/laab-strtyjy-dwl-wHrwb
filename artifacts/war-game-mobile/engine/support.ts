@@ -373,6 +373,154 @@ function aiOfferSupport(world: World): void {
   }
 }
 
+/** Weeks before the same friend can be asked for war support again. */
+export const SUPPORT_REQUEST_WEEKS = 8;
+
+export type SupportAnswer = 'war' | SupportKind | 'refuse';
+
+/** Friends a nation at war may ask for help: allies, or nations on excellent terms (60+). */
+export function canRequestSupport(world: World, requesterId: string, friendId: string): boolean {
+  return requesterId !== friendId && !!world.nations[friendId]?.alive && !isAtWar(world, requesterId, friendId) &&
+    enemiesOf(world, requesterId).length > 0 &&
+    (areAllied(world, requesterId, friendId) || getRelation(world, requesterId, friendId) >= 60);
+}
+
+/** Weeks left before `friendId` can be asked again (0 = ask now). */
+export function supportRequestWait(world: World, requesterId: string, friendId: string): number {
+  const asked = world.nations[requesterId]?.supportAsked?.[friendId];
+  return asked == null ? 0 : Math.max(0, asked + SUPPORT_REQUEST_WEEKS - world.tick);
+}
+
+/** The requester's enemy this friend is best placed to act against: the strongest one it may oppose. */
+function requestTarget(world: World, friendId: string, requesterId: string): string | null {
+  const options = enemiesOf(world, requesterId).filter((enemyId) => {
+    const blocker = supportBlocker(world, friendId, requesterId, enemyId);
+    return !blocker || blocker.includes(String(MAX_SUPPORTS));
+  });
+  options.sort((a, b) => militaryPower(world, b) - militaryPower(world, a));
+  return options[0] ?? null;
+}
+
+/**
+ * How a friend answers a call for help. Bonds, who started the war and the balance of power
+ * decide: close allies facing a beatable aggressor join in, friends send what they can spare,
+ * and a nation afraid of the enemy or not close enough says no and gives its reason.
+ */
+export function supportAnswer(world: World, friendId: string, requesterId: string, enemyId: string): { answer: SupportAnswer; reason: string } {
+  const allied = areAllied(world, friendId, requesterId);
+  const bond = getRelation(world, friendId, requesterId);
+  const enemyBond = getRelation(world, friendId, enemyId);
+  const war = world.wars.find((w) => (w.a === requesterId && w.b === enemyId) || (w.a === enemyId && w.b === requesterId));
+  const defensive = war?.initiatorId === enemyId;
+  const ratio = militaryPower(world, friendId) / Math.max(1, militaryPower(world, enemyId));
+  const busy = enemiesOf(world, friendId).length;
+  const programmes = activeSupports(world).filter((s) => s.supporterId === friendId).length;
+  const will = bond + (allied ? 25 : 0) + (defensive ? 15 : -15) - Math.max(0, enemyBond) * 0.5 + Math.min(20, (ratio - 1) * 10);
+  if (isAtWar(world, friendId, enemyId)) {
+    return { answer: 'refuse', reason: tr('تقاتل هذا العدو إلى جانبك بالفعل.', 'It is already fighting this enemy alongside you.') };
+  }
+  if (allied && will >= 85 && ratio >= 0.5 && busy < 2 && chance(world, defensive ? 0.7 : 0.4)) {
+    return { answer: 'war', reason: '' };
+  }
+  if (will < 40) {
+    return {
+      answer: 'refuse',
+      reason: ratio < 0.6
+        ? tr(`تخشى قوة ${nationName(world, enemyId)} ولا تريد استفزازها.`, `It fears ${nationName(world, enemyId)}'s strength and will not provoke it.`)
+        : !defensive
+          ? tr('لا تريد التورط في حرب بدأتها أنت.', 'It does not want to be dragged into a war you started.')
+          : tr('العلاقة بينكما لا تكفي لهذا الالتزام.', 'Your relations are not close enough for this commitment.'),
+    };
+  }
+  if (programmes >= MAX_SUPPORTS) {
+    return { answer: 'refuse', reason: tr('تدعم جبهات أخرى بكل ما تستطيع الآن.', 'It is already backing other fronts as far as it can.') };
+  }
+  const spare = spareUnits(world, friendId);
+  const valueOf = (kind: 'arms' | 'troops') => entries(spare)
+    .filter(([unitId]) => supportUnitFits(unitId, kind))
+    .reduce((sum, [unitId, n]) => sum + UNITS[unitId].cost * n, 0);
+  if (will >= 70 && !busy && valueOf('troops') > 200 && chance(world, 0.35)) return { answer: 'troops', reason: '' };
+  if (valueOf('arms') > 100 && chance(world, 0.6)) return { answer: 'arms', reason: '' };
+  const friend = world.nations[friendId];
+  if (Math.min(friend.treasury * 0.01, weeklyIncome(world, friend) * 0.5) >= 1) return { answer: 'money', reason: '' };
+  if (valueOf('arms') > 0) return { answer: 'arms', reason: '' };
+  return { answer: 'refuse', reason: tr('لا تملك مالاً أو سلاحاً فائضاً لترسله.', 'It has no spare money or weapons to send.') };
+}
+
+function supportUnitFits(unitId: UnitId, kind: 'arms' | 'troops'): boolean {
+  return kind === 'arms'
+    ? UNITS[unitId].source !== 'population' && UNITS[unitId].export !== 'never'
+    : ['infantry', 'heavyInfantry', 'special', 'armor', 'artillery', 'drone'].includes(UNITS[unitId].category);
+}
+
+/** A friend's package for an answered request: a meaningful slice of what it can spare. */
+function requestedDraft(world: World, friendId: string, requesterId: string, enemyId: string, kind: SupportKind): SupportDraft | null {
+  const friend = world.nations[friendId];
+  const covert = militaryPower(world, enemyId) > militaryPower(world, friendId) * 0.8;
+  if (kind === 'money') {
+    const weekly = Math.round(Math.min(friend.treasury * 0.015, weeklyIncome(world, friend) * 0.6) * 100) / 100;
+    return weekly >= 1 ? { supporterId: friendId, recipientId: requesterId, enemyId, kind, covert, weekly } : null;
+  }
+  const units: Inventory = {};
+  const options = entries(spareUnits(world, friendId))
+    .filter(([unitId]) => supportUnitFits(unitId, kind))
+    .sort(([a, na], [b, nb]) => UNITS[b].cost * nb - UNITS[a].cost * na)
+    .slice(0, 3);
+  for (const [unitId, free] of options) {
+    const n = Math.max(1, Math.floor(free * (kind === 'troops' ? 0.06 : 0.08)));
+    units[unitId] = n;
+  }
+  return entries(units).length ? { supporterId: friendId, recipientId: requesterId, enemyId, kind, covert, units } : null;
+}
+
+/** The requester (usually the player) asks a friend to back it in its war; the friend decides at once. */
+export function requestSupport(world: World, requesterId: string, friendId: string): ActionResult<SupportAnswer> {
+  if (!canRequestSupport(world, requesterId, friendId)) {
+    return { world, ok: false, message: tr('يمكنك طلب الدعم من حليف أو دولة صديقة (علاقة 60+) وأنت في حرب.', 'You can ask an ally or a close friend (relations 60+) for help while you are at war.') };
+  }
+  const wait = supportRequestWait(world, requesterId, friendId);
+  if (wait > 0) {
+    return { world, ok: false, message: tr(`طلبت منها مؤخراً؛ أعد المحاولة بعد ${wait} أسبوع.`, `You asked recently; try again in ${wait} weeks.`) };
+  }
+  const next = cloneWorld(world);
+  const requester = next.nations[requesterId];
+  requester.supportAsked = { ...requester.supportAsked, [friendId]: next.tick };
+  const enemyId = requestTarget(next, friendId, requesterId);
+  const friendName = nationName(next, friendId);
+  if (!enemyId) {
+    return { world: next, ok: false, data: 'refuse', message: tr(`${friendName} لا تستطيع العمل ضد أي من أعدائك (حليفة لهم أو في حرب معك).`, `${friendName} cannot act against any of your enemies (it is allied to them).`) };
+  }
+  let { answer, reason } = supportAnswer(next, friendId, requesterId, enemyId);
+  if (answer === 'war') {
+    const error = enterWar(next, friendId, requesterId, enemyId);
+    if (error) { answer = 'refuse'; reason = error; }
+  } else if (answer !== 'refuse') {
+    const draft = requestedDraft(next, friendId, requesterId, enemyId, answer);
+    const result = draft ? applySupport(next, draft) : tr('لا تملك ما يكفي لترسله.', 'It has too little to send.');
+    if (typeof result === 'string') { answer = 'refuse'; reason = result; }
+    else {
+      return {
+        world: next,
+        ok: true,
+        data: answer,
+        message: tr(
+          `${friendName} استجابت: ${describe(result)}${result.covert ? ' (سراً)' : ''} ضد ${nationName(next, enemyId)}.`,
+          `${friendName} answered: ${describe(result)}${result.covert ? ' (covertly)' : ''} against ${nationName(next, enemyId)}.`,
+        ),
+      };
+    }
+  }
+  if (answer === 'war') {
+    return { world: next, ok: true, data: answer, message: tr(`${friendName} دخلت الحرب إلى جانبك ضد ${nationName(next, enemyId)}!`, `${friendName} entered the war on your side against ${nationName(next, enemyId)}!`) };
+  }
+  adjustRelation(next, requesterId, friendId, -2);
+  logEvent(next, 'diplomacy', () => tr(
+    `${nationName(next, friendId)} رفضت طلب دعم ${nationName(next, requesterId)}: ${reason}`,
+    `${nationName(next, friendId)} turned down ${nationName(next, requesterId)}'s call for help: ${reason}`,
+  ), [requesterId, friendId]);
+  return { world: next, ok: false, data: 'refuse', message: tr(`${friendName} رفضت: ${reason}`, `${friendName} declined: ${reason}`) };
+}
+
 /** Weekly: pay money programmes, trace secrets, bring volunteers home, and let the AI act. */
 export function supportTick(world: World): void {
   world.embargoes = (world.embargoes ?? []).filter((e) => e.untilTick > world.tick && world.nations[e.by]?.alive && world.nations[e.on]?.alive);

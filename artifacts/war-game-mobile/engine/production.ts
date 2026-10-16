@@ -87,9 +87,12 @@ export function placeOrder(
   const cost = quantity * UNITS[unitId].cost;
   if (cost > nation.treasury) return tr('الخزينة لا تكفي لهذا الطلب.', 'Not enough treasury for this order.');
   nation.treasury -= cost;
-  const existing = nation.orders.find((order) => order.unitId === unitId);
-  if (existing) existing.remaining += quantity;
-  else nation.orders.push({ unitId, remaining: quantity, partial: 0 });
+  // A sustained-rate order ignores `remaining`, so prepaid units must go to their own order.
+  const existing = nation.orders.find((order) => order.unitId === unitId && !order.rate);
+  if (existing) {
+    existing.ordered = (existing.ordered ?? existing.remaining) + quantity;
+    existing.remaining += quantity;
+  } else nation.orders.push({ unitId, remaining: quantity, partial: 0, ordered: quantity });
   return null;
 }
 

@@ -3,6 +3,7 @@ import { WEEKS_PER_YEAR } from './calendar';
 import { MOBILIZATION_DRAG, isMobilized } from './mobilization';
 import { labels } from './i18n';
 import { between } from './rng';
+import { settleHolds } from './holds';
 import {
   BASE_INFLATION,
   inflationOf,
@@ -18,6 +19,7 @@ import {
   alliesOf,
   enemiesOf,
   invalidateAggregates,
+  isAtWar,
   nationGdp,
   recordGdp,
   territoriesOf,
@@ -246,11 +248,8 @@ export function economyTick(world: World): void {
     const underAttack = world.operations?.some((op) => op.status === 'active' && op.territoryId === territory.id);
     if (!underAttack) territory.control = Math.min(100, territory.control + CONTROL_RECOVERY);
     if (territory.outage) territory.outage -= 1;
-    if (territory.control >= 100) {
-      territory.contestedBy = null;
-      territory.frontFrom = null;
-      territory.frontPin = null;
-    }
+    // Each invader without its own assault here gives ground back; peace ends a hold.
+    settleHolds(world, territory, CONTROL_RECOVERY, (a, b) => isAtWar(world, a, b));
   }
   invalidateAggregates(world);
   recordGdp(world);

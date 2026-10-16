@@ -16,8 +16,24 @@ import {
 } from './world';
 import type { ActionResult, ArmsOffer, UnitId, World } from './types';
 
-/** A nation-run seller has this many weeks to answer before the buyer is refunded automatically. */
-export const PLAYER_RESPONSE_WEEKS = 4;
+/**
+ * A nation-run seller has this many weeks to answer before the buyer is refunded automatically:
+ * about five minutes at normal speed, so orders wait in the inbox until the player needs cash.
+ */
+export const PLAYER_RESPONSE_WEEKS = 50;
+/** At most this many orders wait on the player at once; buyers look elsewhere beyond that. */
+export const MAX_PLAYER_ORDERS = 6;
+
+/** Orders other nations placed with the player that still await an answer. */
+export function pendingOrdersFor(world: World, sellerId: string): ArmsOffer[] {
+  return world.offers.filter((offer) => offer.sellerId === sellerId && offer.status === 'pending');
+}
+
+/** Whether an AI buyer may queue another order with the player without flooding the inbox. */
+export function playerTakesOrders(world: World, buyerId: string): boolean {
+  const waiting = pendingOrdersFor(world, world.playerId ?? '');
+  return waiting.length < MAX_PLAYER_ORDERS && !waiting.some((offer) => offer.buyerId === buyerId);
+}
 const MIN_PRICE_RATIO = 0.9;
 const PREMIUM_PRICE_RATIO = 1.15;
 
@@ -106,8 +122,12 @@ export function submitOffer(
     createdTick: world.tick,
   };
   world.offers.unshift(offer);
-  world.offers = world.offers.slice(0, 60);
-  if (!involvesPlayer(world, offer)) return offer;
+  // Trim old history, never a pending deal: its escrow would vanish with it.
+  const pending = world.offers.filter((row) => row.status === 'pending');
+  world.offers = [...pending, ...world.offers.filter((row) => row.status !== 'pending').slice(0, Math.max(0, 60 - pending.length))]
+    .sort((a, b) => b.createdTick - a.createdTick);
+  // Orders to the player wait quietly in the market inbox instead of filling the chronicle.
+  if (!involvesPlayer(world, offer) || sellerId === world.playerId) return offer;
   logEvent(
     world,
     'market',
@@ -147,14 +167,14 @@ function involvesPlayer(world: World, offer: Pick<ArmsOffer, 'buyerId' | 'seller
   return offer.buyerId === world.playerId || offer.sellerId === world.playerId;
 }
 
-function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string): void {
+function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string, quiet = false): void {
   offer.status = accept ? 'accepted' : 'rejected';
   offer.resolvedTick = world.tick;
   offer.reason = reason || undefined;
   const buyer = world.nations[offer.buyerId];
   const seller = world.nations[offer.sellerId];
   const label = () => `${offer.quantity} × ${UNITS[offer.unitId].name}`;
-  const visible = involvesPlayer(world, offer);
+  const visible = involvesPlayer(world, offer) && !quiet;
   if (accept) {
     addUnits(buyer.inventory, offer.unitId, offer.quantity);
     seller.treasury += offer.total;
@@ -175,12 +195,35 @@ function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string)
 }
 
 /** The human player answers an incoming request to buy from them. */
+/** Sells every waiting order the player can fill, for a quick cash boost; returns how much came in. */
+export function sellAllOrders(world: World, sellerId: string): ActionResult {
+  let next = world;
+  let sold = 0;
+  let income = 0;
+  for (const offer of pendingOrdersFor(world, sellerId)) {
+    const result = respondToOffer(next, offer.id, true);
+    if (!result.ok) continue;
+    next = result.world;
+    sold += 1;
+    income += offer.total;
+  }
+  if (!sold) return { world, ok: false, message: tr('لا طلبات تستطيع تلبيتها الآن.', 'No orders you can fill right now.') };
+  return {
+    world: next,
+    ok: true,
+    message: tr(`بِعت ${sold} صفقة واستلمت ${Math.round(income).toLocaleString('en-US')} مليون $.`, `Sold ${sold} deals for $${Math.round(income).toLocaleString('en-US')}M.`),
+  };
+}
+
 export function respondToOffer(world: World, offerId: string, accept: boolean): ActionResult {
   const next = cloneWorld(world);
   const offer = next.offers.find((o) => o.id === offerId);
   if (!offer || offer.status !== 'pending') return { world, ok: false, message: tr('العرض لم يعد قائماً.', 'The offer no longer stands.') };
   if (accept) {
     const seller = next.nations[offer.sellerId];
+    if (isAtWar(next, offer.sellerId, offer.buyerId)) {
+      return { world, ok: false, message: tr('لا تبيع السلاح لدولة في حرب معك.', 'You cannot sell weapons to a nation at war with you.') };
+    }
     if (offer.quantity > annualCapacity(next, seller, offer.unitId)) {
       return { world, ok: false, message: tr('الكمية تتجاوز طاقة إنتاجك السنوية.', 'The quantity exceeds your annual production.') };
     }
@@ -198,7 +241,7 @@ export function resolveOffers(world: World): void {
     if (offer.status !== 'pending' || offer.createdTick >= world.tick) continue;
     if (offer.sellerId === world.playerId) {
       if (world.tick - offer.createdTick >= PLAYER_RESPONSE_WEEKS) {
-        settle(world, offer, false, bi(() => tr('انتهت مهلة الرد.', 'The reply deadline passed.')));
+        settle(world, offer, false, bi(() => tr('انتهت مهلة الرد.', 'The reply deadline passed.')), true);
       }
       continue;
     }

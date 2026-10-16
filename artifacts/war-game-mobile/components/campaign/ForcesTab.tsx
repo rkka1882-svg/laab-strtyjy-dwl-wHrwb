@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ProductionOrder } from '@/engine';
 import { Text, View } from 'react-native';
 import {
   CATEGORY_LABELS,
@@ -33,6 +34,7 @@ import {
   nationName,
   tr,
 } from '@/engine';
+import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, power, stars } from './format';
@@ -59,6 +61,10 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
           .map((p) => ({ ownerId: other.id, project: p }))
       : [],
   );
+  // Sustained lines bill the treasury every week; prepaid batches were paid when ordered.
+  const sustainedSpend = nation.orders.reduce(
+    (sum, order) => sum + (order.rate && !order.paused ? order.rate * UNITS[order.unitId].cost : 0), 0,
+  );
   const partners = Object.values(world.nations).filter(
     (other) =>
       other.alive &&
@@ -78,11 +84,15 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
       <Card>
         {inventory.length ? (
           inventory.map(([unitId, n]) => (
-            <Line
-              key={unitId}
-              label={`${UNITS[unitId].name} · ${CATEGORY_LABELS[UNITS[unitId].category]} · ${stars(survivability(unitId))}`}
-              value={tr(`${count(n)} · قوة ${power(unitPower(UNITS[unitId]) * n)}`, `${count(n)} · power ${power(unitPower(UNITS[unitId]) * n)}`)}
-            />
+            <View key={unitId} style={[ui.row, { gap: 8 }]}>
+              <UnitIcon unitId={unitId} size={22} color={colors.primary} />
+              <View style={ui.flex}>
+                <Line
+                  label={`${UNITS[unitId].name} · ${CATEGORY_LABELS[UNITS[unitId].category]} · ${stars(survivability(unitId))}`}
+                  value={tr(`${count(n)} · قوة ${power(unitPower(UNITS[unitId]) * n)}`, `${count(n)} · power ${power(unitPower(UNITS[unitId]) * n)}`)}
+                />
+              </View>
+            </View>
           ))
         ) : (
           <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('لا قوات متبقية.', 'No forces left.')}</Text>
@@ -93,31 +103,16 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
       {nation.orders.length ? (
         <Card>
           <Text style={[ui.strong, { color: colors.foreground }]}>{tr('قيد التصنيع', 'In production')}</Text>
-          {nation.orders.map((order) => {
-            if (order.rate) {
-              return (
-                <View key={order.unitId} style={{ gap: 2 }}>
-                  <Line
-                    label={UNITS[order.unitId].name}
-                    value={tr(
-                      `إنتاج مستمر: ${order.rate}/أسبوع · ${count(order.delivered ?? 0)} مسلّمة`,
-                      `Sustained: ${order.rate}/wk · ${count(order.delivered ?? 0)} delivered`,
-                    )}
-                    tone={order.paused ? colors.destructive : undefined}
-                  />
-                  {order.paused ? (
-                    <Text style={[ui.small, { color: colors.destructive }]}>
-                      {tr('متوقف مؤقتاً: الخزينة لا تغطي ثمن الوحدة، ويُستأنف عند توفر المال.', 'Paused: the treasury cannot cover the unit price; it resumes once money is available.')}
-                    </Text>
-                  ) : null}
-                </View>
-              );
-            }
-            const weeks = Math.ceil(
-              (order.remaining / Math.max(1, annualCapacity(world, nation, order.unitId))) * WEEKS_PER_YEAR,
-            );
-            return <Line key={order.unitId} label={UNITS[order.unitId].name} value={tr(`${count(order.remaining)} متبقية · ~${weeks} أسبوع`, `${count(order.remaining)} left · ~${weeks} wk`)} />;
-          })}
+          {nation.orders.map((order) => (
+            <OrderStatus key={`${order.unitId}-${order.rate ? 'rate' : 'batch'}`} world={world} order={order} showName />
+          ))}
+          {sustainedSpend > 0 ? (
+            <Line
+              label={tr('مجموع ما يستهلكه الإنتاج المستمر', 'Total sustained production spend')}
+              value={tr(`${money(sustainedSpend)} / أسبوع`, `${money(sustainedSpend)} / wk`)}
+              tone={colors.warning}
+            />
+          ) : null}
         </Card>
       ) : null}
       <Card>
@@ -129,7 +124,8 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
       <SectionTitle title={tr('أسلحة بلا خط إنتاج', 'Weapons without a line')} subtitle={tr('افتح خط إنتاج محلياً مقابل رسوم تأسيس، أو اشترها من السوق', 'Open a local line for a set-up fee, or buy on the market')} />
       <Card>
         {locked.map((unitId) => (
-          <View key={unitId} style={[ui.row, { minHeight: 40 }]}>
+          <View key={unitId} style={[ui.row, { minHeight: 40, gap: 8 }]}>
+            <UnitIcon unitId={unitId} size={22} color={colors.mutedForeground} />
             <View style={ui.flex}>
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
@@ -229,7 +225,7 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     if (!note) return;
-    const timer = setTimeout(() => setNote(null), 2500);
+    const timer = setTimeout(() => setNote(null), 4000);
     return () => clearTimeout(timer);
   }, [note]);
   const nation = world.nations[world.playerId!];
@@ -241,44 +237,58 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
   // موازنة السلاح: معدل أسبوعي ثابت يُسلّم تدريجياً ويُدفع ثمن كل وحدة عند تسليمها.
   const rateCap = productionRateCap(world, nation, unitId);
   const rateOrder = nation.orders.find((order) => order.unitId === unitId && order.rate);
+  const batch = nation.orders.find((order) => order.unitId === unitId && !order.rate);
+  const owned = nation.inventory[unitId] ?? 0;
   const targetRate = Number((rateShare * rateCap).toFixed(2));
-  const rateLabel = (rate: number) => (rate >= 1 ? (Number.isInteger(rate) ? String(rate) : rate.toFixed(1)) : rate.toFixed(2));
   return (
     <View style={{ gap: 4, paddingVertical: 4 }}>
-      <View style={ui.row}>
+      <View style={[ui.row, { gap: 8 }]}>
+        <UnitIcon unitId={unitId} size={24} color={colors.primary} />
         <View style={ui.flex}>
           <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]} numberOfLines={1}>{def.name}</Text>
           <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={1}>
-            {tr(`${money(def.cost)} للوحدة · ${count(capacity)} سنوياً${amount ? ` · ~${weeks} أسبوع` : ''}`, `${money(def.cost)} each · ${count(capacity)} a year${amount ? ` · ~${weeks} wk` : ''}`)}
+            {tr(`في الترسانة ${count(owned)} · ${money(def.cost)} للوحدة · ${count(capacity)} سنوياً`, `In arsenal ${count(owned)} · ${money(def.cost)} each · ${count(capacity)} a year`)}
           </Text>
         </View>
         <Button
           compact
           tone={amount ? 'primary' : 'secondary'}
           icon="construct-outline"
-          label={amount ? `${count(amount)} · ${money(amount * def.cost)}` : max ? '0'
+          label={amount ? `+${count(amount)} · ${money(amount * def.cost)}` : max ? '0'
             : nation.treasury < def.cost ? tr('لا رصيد', 'No funds')
             : def.source === 'population' ? tr('لا مجندين', 'No recruits')
             : tr('الخط ممتلئ', 'Line full')}
           disabled={amount <= 0}
           onPress={() => {
             const result = campaign.apply(queueProduction(world, world.playerId!, unitId, amount));
-            setNote({ ok: result.ok, text: result.ok ? tr(`أُضيف ${count(amount)} للإنتاج`, `${count(amount)} added to production`) : result.message });
+            const total = (batch?.remaining ?? 0) + amount;
+            setNote({
+              ok: result.ok,
+              text: result.ok
+                ? tr(`دُفع ${money(amount * def.cost)} · أُضيف ${count(amount)} للطلب · تبقى ${count(total)} تصل تدريجياً`, `Paid ${money(amount * def.cost)} · ${count(amount)} added · ${count(total)} left, arriving weekly`)
+                : result.message,
+            });
             if (result.ok) setShare(0.25);
           }}
         />
       </View>
       <Slider value={share} step={max ? 1 / Math.min(max, 100) : 0.05} onChange={setShare} />
+      {amount ? (
+        <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={2}>
+          {tr(
+            `دفعة واحدة: تُدفع ${money(amount * def.cost)} الآن، ثم تصل ${count(amount)} وحدة على ~${weeks} أسبوع${batch ? ` (تُضاف إلى ${count(batch.remaining)} في الطلب)` : ''}.`,
+            `One-off: ${money(amount * def.cost)} paid now, then ${count(amount)} units arrive over ~${weeks} wk${batch ? ` (added to ${count(batch.remaining)} already queued)` : ''}.`,
+          )}
+        </Text>
+      ) : null}
+      {batch ? <OrderStatus world={world} order={batch} /> : null}
       {rateCap > 0 ? (
         <>
           <View style={ui.row}>
-            <Text style={[ui.small, ui.flex, { color: rateOrder?.paused ? colors.destructive : colors.mutedForeground }]} numberOfLines={1}>
+            <Text style={[ui.small, ui.flex, { color: colors.mutedForeground }]} numberOfLines={1}>
               {rateOrder
-                ? tr(
-                    `إنتاج مستمر: ${rateLabel(rateOrder.rate!)}/أسبوع · ${count(rateOrder.delivered ?? 0)} مسلّمة${rateOrder.paused ? ' · متوقف مؤقتاً' : ''}`,
-                    `Sustained: ${rateLabel(rateOrder.rate!)}/wk · ${count(rateOrder.delivered ?? 0)} delivered${rateOrder.paused ? ' · paused' : ''}`,
-                  )
-                : tr(`معدل مستمر: ${rateLabel(targetRate)}/أسبوع · يُدفع ثمن الوحدة عند تسليمها`, `Sustained rate: ${rateLabel(targetRate)}/wk · each unit is paid on delivery`)}
+                ? tr('إنتاج مستمر يعمل', 'Sustained output running')
+                : tr(`معدل مستمر: ${rateText(targetRate)}/أسبوع`, `Sustained rate: ${rateText(targetRate)}/wk`)}
             </Text>
             <Button
               compact
@@ -296,19 +306,95 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
                   setNote({
                     ok: result.ok,
                     text: result.ok
-                      ? tr(`أُعدّ الخط على ${rateLabel(targetRate)} وحدة أسبوعياً`, `Line set to ${rateLabel(targetRate)} units a week`)
+                      ? tr(`أُعدّ الخط على ${rateText(targetRate)} وحدة أسبوعياً`, `Line set to ${rateText(targetRate)} units a week`)
                       : result.message,
                   });
                 }
               }}
             />
           </View>
-          {rateOrder ? null : (
-            <Slider value={rateShare} step={rateCap >= 1 ? 1 / Math.min(Math.ceil(rateCap), 100) : 0.05} onChange={setRateShare} />
+          {rateOrder ? (
+            <OrderStatus world={world} order={rateOrder} />
+          ) : (
+            <>
+              <Slider value={rateShare} step={rateCap >= 1 ? 1 / Math.min(Math.ceil(rateCap), 100) : 0.05} onChange={setRateShare} />
+              {targetRate > 0 ? <SpendBox cost={targetRate * def.cost} preview /> : null}
+            </>
           )}
         </>
       ) : null}
       {note ? <Text style={[ui.small, { color: note.ok ? colors.success : colors.destructive }]} numberOfLines={1}>{note.text}</Text> : null}
+    </View>
+  );
+}
+
+const rateText = (rate: number) => (rate >= 1 ? (Number.isInteger(rate) ? String(rate) : rate.toFixed(1)) : rate.toFixed(2));
+
+/** What a sustained line takes from the treasury, shown beside it so the drain is never hidden. */
+function SpendBox({ cost, preview, paused }: { cost: number; preview?: boolean; paused?: boolean }) {
+  const colors = useColors();
+  const tone = paused ? colors.destructive : colors.warning;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: tone }}>
+      <View style={ui.flex}>
+        <Text style={[ui.small, { color: colors.mutedForeground }]}>
+          {preview ? tr('سيستهلك من الخزينة', 'Will draw from the treasury') : tr('يستهلك من الخزينة', 'Drawing from the treasury')}
+        </Text>
+        <Text style={[ui.strong, { color: tone }]}>{tr(`${money(cost)} / أسبوع`, `${money(cost)} / week`)}</Text>
+      </View>
+      <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`≈ ${money(cost * WEEKS_PER_YEAR)} سنوياً`, `≈ ${money(cost * WEEKS_PER_YEAR)} a year`)}</Text>
+    </View>
+  );
+}
+
+/**
+ * Progress of one order. A prepaid batch is paid in full when ordered and counts down as units
+ * reach the arsenal each week; a sustained line charges per unit as it delivers.
+ */
+function OrderStatus({ world, order, showName }: { world: World; order: ProductionOrder; showName?: boolean }) {
+  const colors = useColors();
+  const nation = world.nations[world.playerId!];
+  const def = UNITS[order.unitId];
+  const name = showName ? `${def.name} · ` : '';
+  if (order.rate) {
+    return (
+      <View style={{ gap: 4, paddingVertical: 2 }}>
+        <Text style={[ui.small, { color: order.paused ? colors.destructive : colors.foreground }]}>
+          {tr(
+            `${name}${rateText(order.rate)} وحدة كل أسبوع · سُلّم ${count(order.delivered ?? 0)} حتى الآن`,
+            `${name}${rateText(order.rate)} units a week · ${count(order.delivered ?? 0)} delivered so far`,
+          )}
+        </Text>
+        <SpendBox cost={order.rate * def.cost} paused={order.paused} />
+        {order.paused ? (
+          <Text style={[ui.small, { color: colors.destructive }]}>
+            {tr('متوقف مؤقتاً: الخزينة لا تغطي ثمن الوحدة، ويُستأنف عند توفر المال.', 'Paused: the treasury cannot cover the unit price; it resumes once money is available.')}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+  const total = Math.max(order.ordered ?? order.remaining, order.remaining);
+  const delivered = total - order.remaining;
+  const perWeek = annualCapacity(world, nation, order.unitId) / WEEKS_PER_YEAR;
+  const weeks = Math.ceil(order.remaining / Math.max(1e-6, perWeek));
+  return (
+    <View style={{ gap: 4, paddingVertical: 2 }}>
+      <View style={ui.row}>
+        <Text style={[ui.small, ui.flex, { color: colors.foreground }]} numberOfLines={1}>
+          {tr(`${name}وصل ${count(delivered)} من ${count(total)} إلى الترسانة`, `${name}${count(delivered)} of ${count(total)} in the arsenal`)}
+        </Text>
+        <Text style={[ui.small, { color: colors.primary }]}>
+          {tr(`تبقى ${count(order.remaining)} · ~${weeks} أسبوع`, `${count(order.remaining)} left · ~${weeks} wk`)}
+        </Text>
+      </View>
+      <ProgressBar value={total ? delivered / total : 0} color={colors.success} />
+      <Text style={[ui.small, { color: colors.mutedForeground }]}>
+        {tr(
+          `مدفوع مسبقاً بالكامل · تصل ~${rateText(perWeek)} وحدة كل أسبوع`,
+          `Fully prepaid · ~${rateText(perWeek)} units arrive each week`,
+        )}
+      </Text>
     </View>
   );
 }

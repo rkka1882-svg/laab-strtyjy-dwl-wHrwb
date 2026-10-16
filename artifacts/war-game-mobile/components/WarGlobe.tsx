@@ -1,5 +1,6 @@
 import { geoGraticule10, geoInterpolate, geoOrthographic, geoPath, geoRotation } from 'd3-geo';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { AppState, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, G, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { feature } from 'topojson-client';
 import landTopology from 'world-atlas/land-110m.json';
@@ -70,31 +71,44 @@ function toView(rotate: (p: [number, number]) => [number, number], lon: number, 
   };
 }
 
+/** ~24 fps is smooth for a slow spin and leaves the JS thread free for touches; paused in the background. */
+const FRAME_MS = 42;
+
 function useClock(): number {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     let frame = 0;
     let last = 0;
-    const start = Date.now();
+    let elapsed = 0;
+    let active = AppState.currentState === 'active';
     const loop = () => {
       const now = Date.now();
-      if (now - last > 33) {
+      if (active && now - last > FRAME_MS) {
+        // Advance by real time, but never jump after a pause.
+        if (last) elapsed += Math.min(now - last, 100);
         last = now;
-        setSeconds((now - start) / 1000);
+        setSeconds(elapsed / 1000);
       }
       frame = requestAnimationFrame(loop);
     };
+    const subscription = AppState.addEventListener('change', (state) => {
+      active = state === 'active';
+      last = 0;
+    });
     frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      subscription.remove();
+    };
   }, []);
   return seconds;
 }
 
-export function WarGlobe({ width, height }: { width: number; height: number }) {
-  const t = useClock();
-  const cx = width / 2;
-  const cy = height * (width > height ? 0.4 : 0.44);
-  const radius = Math.min(width, height) * (width > height ? 0.34 : 0.38);
+/**
+ * Everything that never moves: the starfield, a soft halo behind the globe and a vignette
+ * that darkens the edges. Drawn once, so each animation frame only redraws the globe itself.
+ */
+const Sky = memo(function Sky({ width, height, cx, cy, radius }: { width: number; height: number; cx: number; cy: number; radius: number }) {
   const stars = useMemo(
     () =>
       Array.from({ length: 160 }, (_, i) => ({
@@ -104,6 +118,40 @@ export function WarGlobe({ width, height }: { width: number; height: number }) {
       })),
     [],
   );
+  return (
+    <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
+      <Defs>
+        <RadialGradient id="halo" cx={cx} cy={cy} r={radius * 1.9} gradientUnits="userSpaceOnUse">
+          <Stop offset="0.45" stopColor="#1E5AA8" stopOpacity="0.35" />
+          <Stop offset="1" stopColor="#1E5AA8" stopOpacity="0" />
+        </RadialGradient>
+        <RadialGradient id="vignette" cx="50%" cy="50%" r="75%">
+          <Stop offset="0.55" stopColor="#000" stopOpacity="0" />
+          <Stop offset="1" stopColor="#000" stopOpacity="0.85" />
+        </RadialGradient>
+      </Defs>
+      {stars.map((star, i) => (
+        <Circle
+          key={`st${i}`}
+          cx={star.x * width}
+          cy={star.y * height}
+          r={star.r}
+          fill="#FFFFFF"
+          opacity={0.25 + (star.r - 0.4) * 0.5}
+        />
+      ))}
+      <Circle cx={cx} cy={cy} r={radius * 1.9} fill="url(#halo)" />
+      <Rect width={width} height={height} fill="url(#vignette)" />
+    </Svg>
+  );
+});
+
+export function WarGlobe({ width, height }: { width: number; height: number }) {
+  const t = useClock();
+  const cx = width / 2;
+  // Centred on the screen, so the Play button sits on the globe's heart.
+  const cy = height / 2;
+  const radius = Math.min(width, height) * (width > height ? 0.34 : 0.38);
 
   const spin = t * SPIN_DEG_PER_SEC;
   const angles: [number, number] = [spin, TILT];
@@ -226,7 +274,9 @@ export function WarGlobe({ width, height }: { width: number; height: number }) {
   });
 
   return (
-    <Svg width={width} height={height}>
+    <View style={{ width, height }}>
+    <Sky width={width} height={height} cx={cx} cy={cy} radius={radius} />
+    <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
       <Defs>
         <RadialGradient id="ocean" cx="40%" cy="35%" r="70%">
           <Stop offset="0" stopColor="#2E6BB8" />
@@ -243,16 +293,6 @@ export function WarGlobe({ width, height }: { width: number; height: number }) {
           <Stop offset="1" stopColor="#000" stopOpacity="0.55" />
         </RadialGradient>
       </Defs>
-      {stars.map((star, i) => (
-        <Circle
-          key={`st${i}`}
-          cx={star.x * width}
-          cy={star.y * height}
-          r={star.r}
-          fill="#FFFFFF"
-          opacity={0.25 + (star.r - 0.4) * 0.5}
-        />
-      ))}
       {back}
       <Circle cx={cx} cy={cy} r={radius * 1.12} fill="url(#atmosphere)" />
       <Circle cx={cx} cy={cy} r={radius} fill="url(#ocean)" />
@@ -261,5 +301,6 @@ export function WarGlobe({ width, height }: { width: number; height: number }) {
       <Circle cx={cx} cy={cy} r={radius} fill="url(#shade)" />
       {front}
     </Svg>
+    </View>
   );
 }

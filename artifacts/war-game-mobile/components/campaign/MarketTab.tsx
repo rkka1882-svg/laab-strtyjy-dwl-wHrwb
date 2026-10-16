@@ -17,6 +17,7 @@ import {
   placeArmsOffer,
   requestLicense,
   respondToOffer,
+  sellAllOrders,
   sellersOf,
   type ArmsOffer,
   type UnitCategory,
@@ -25,6 +26,7 @@ import {
   say,
   tr,
 } from '@/engine';
+import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
 import { count, money, percent, relationLabel, stars } from './format';
@@ -57,8 +59,11 @@ export function MarketTab({
   const [segment, setSegment] = useState<Segment>('buy');
   const [category, setCategory] = useState<UnitCategory>('fighter');
   const [unitId, setUnitId] = useState<UnitId | null>(null);
-  const incoming = world.offers.filter((o) => o.sellerId === playerId);
+  // Waiting orders first, then the most recent outcomes.
+  const incoming = world.offers.filter((o) => o.sellerId === playerId)
+    .sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'));
   const pendingIncoming = incoming.filter((o) => o.status === 'pending').length;
+  const pendingValue = incoming.filter((o) => o.status === 'pending').reduce((sum, o) => sum + o.total, 0);
   const mine = world.offers.filter((o) => o.buyerId === playerId);
   const landlocked = NAVAL.includes(category) && !nationHasCoast(world, playerId);
   const units = UNIT_IDS.filter((id) => UNITS[id].category === category).filter((id) => {
@@ -99,7 +104,10 @@ export function MarketTab({
                 <Pressable key={id} onPress={() => setUnitId(id)}>
                   <Card>
                     <View style={[ui.row, { justifyContent: 'space-between' }]}>
-                      <Text style={[ui.strong, { color: colors.foreground }]}>{UNITS[id].name}</Text>
+                      <View style={[ui.row, ui.flex, { gap: 8 }]}>
+                        <UnitIcon unitId={id} size={26} color={colors.primary} />
+                        <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>{UNITS[id].name}</Text>
+                      </View>
                       <Text style={[ui.strong, { color: colors.primary }]}>{money(UNITS[id].cost)}</Text>
                     </View>
                     <Text style={[ui.small, { color: colors.warning }]}>
@@ -132,7 +140,19 @@ export function MarketTab({
 
       {segment === 'incoming' ? (
         incoming.length ? (
-          incoming.map((offer) => (
+          <>
+          {pendingIncoming ? (
+            <Card>
+              <Line label={tr('طلبات بانتظارك', 'Orders waiting')} value={`${pendingIncoming} · ${money(pendingValue)}`} tone={colors.warning} />
+              <Text style={[ui.small, { color: colors.mutedForeground }]}>
+                {tr(`لا داعي للرد فوراً: كل طلب ينتظر ${PLAYER_RESPONSE_WEEKS} أسبوعاً (~5 دقائق بالسرعة العادية). بِعها عندما تحتاج مالاً لتقوية اقتصادك.`,
+                  `No need to answer at once: each order waits ${PLAYER_RESPONSE_WEEKS} weeks (~5 minutes at normal speed). Sell when you need cash to boost your economy.`)}
+              </Text>
+              <Button icon="cash-outline" tone="success" label={tr(`بيع الكل · ${money(pendingValue)}`, `Sell all · ${money(pendingValue)}`)}
+                onPress={() => campaign.apply(sellAllOrders(world, playerId))} />
+            </Card>
+          ) : null}
+          {incoming.map((offer) => (
             <OfferCard key={offer.id} world={world} offer={offer}>
               {offer.status === 'pending' ? (
                 <View style={ui.wrap}>
@@ -141,12 +161,13 @@ export function MarketTab({
                 </View>
               ) : null}
             </OfferCard>
-          ))
+          ))}
+          </>
         ) : (
           <Empty
             icon="mail-outline"
             title={tr('لا طلبات شراء واردة', 'No incoming orders')}
-            subtitle={tr('عندما تصنع أسلحة تطلبها دول أخرى ستصل طلباتها هنا، ولديك مهلة أربعة أسابيع للرد.', 'When other nations want weapons you make, their orders arrive here; you have four weeks to reply.')}
+            subtitle={tr('عندما تصنع أسلحة تطلبها دول أخرى ستصل طلباتها هنا، وتنتظرك هنا حتى تقرر البيع.', 'When other nations want weapons you make, their orders wait here until you decide to sell.')}
           />
         )
       ) : null}
@@ -163,15 +184,18 @@ function OfferCard({ world, offer, children }: { world: World; offer: ArmsOffer;
   return (
     <Card>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
-        <Text style={[ui.strong, { color: colors.foreground }]}>
-          {count(offer.quantity)} × {UNITS[offer.unitId].name}
-        </Text>
+        <View style={[ui.row, ui.flex, { gap: 8 }]}>
+          <UnitIcon unitId={offer.unitId} size={22} color={colors.foreground} />
+          <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>
+            {count(offer.quantity)} × {UNITS[offer.unitId].name}
+          </Text>
+        </View>
         <Pill label={label} color={tone} />
       </View>
       <Text style={[ui.small, { color: colors.mutedForeground }]}>
         {tr(`${nationName(world, offer.buyerId)} ← ${nationName(world, offer.sellerId)}`, `${nationName(world, offer.sellerId)} → ${nationName(world, offer.buyerId)}`)} · {money(offer.total)} · {monthLabel(offer.createdTick)}
         {offer.status === 'pending' && offer.sellerId === world.playerId
-          ? tr(` · يُلغى تلقائياً بعد ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسابيع`, ` · auto-cancels in ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} weeks`)
+          ? tr(` · ينتظر ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسبوعاً أخرى`, ` · waits ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} more weeks`)
           : ''}
       </Text>
       {offer.reason ? <Text style={[ui.small, { color: colors.destructive }]}>{say(offer.reason)}</Text> : null}

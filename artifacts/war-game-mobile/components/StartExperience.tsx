@@ -292,6 +292,48 @@ export function StartExperience({
           <WarGlobe width={width} height={height} />
         </View>
       )}
+      {page === 'home' ? (
+        // The home screen never scrolls: the globe behind it stays put and nothing drags.
+        <View style={[styles.homePage, { paddingTop: safeTop + 8, paddingBottom: safeBottom + 24 }]}>
+          <View>
+            {/* Language choice, first thing on the first screen. English is the default. */}
+            <View style={styles.langBar} accessibilityRole="radiogroup">
+              {LANGS.map((option) => (
+                <Pressable
+                  key={option.key}
+                  onPress={() => {
+                    if (option.key !== lang) setLang(option.key);
+                    void Haptics.selectionAsync();
+                  }}
+                  style={[styles.langOption, lang === option.key && styles.langOptionActive]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: lang === option.key }}
+                >
+                  <Ionicons name="language" size={14} color={lang === option.key ? '#111111' : '#ADAEB4'} />
+                  <Text style={[styles.langText, lang === option.key && styles.langTextActive]}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.brandName}>Apex</Text>
+          </View>
+          {/* Play sits in the middle of the screen, over the globe. */}
+          <View style={styles.playCenter} pointerEvents="box-none">
+            <Pressable
+              onPress={() => {
+                setPage('modes');
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              }}
+              style={({ pressed }) => [
+                styles.playButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="play" size={19} color="#111111" />
+              <Text style={styles.playButtonText}>{tr('ابدأ اللعب', 'Play')}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
       <ScrollView
         contentContainerStyle={[
           styles.content,
@@ -300,7 +342,6 @@ export function StartExperience({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {page !== 'home' && (
         <View style={styles.topBar}>
           <View style={styles.onlineBadge}>
             <View style={styles.onlineDot} />
@@ -316,46 +357,6 @@ export function StartExperience({
             <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={19} color="#E1E2E4" />
           </Pressable>
         </View>
-        )}
-
-        {page === 'home' && (
-          <View style={styles.brandHome}>
-            <View>
-              {/* Language choice, first thing on the first screen. English is the default. */}
-              <View style={styles.langBar} accessibilityRole="radiogroup">
-                {LANGS.map((option) => (
-                  <Pressable
-                    key={option.key}
-                    onPress={() => {
-                      if (option.key !== lang) setLang(option.key);
-                      void Haptics.selectionAsync();
-                    }}
-                    style={[styles.langOption, lang === option.key && styles.langOptionActive]}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: lang === option.key }}
-                  >
-                    <Ionicons name="language" size={14} color={lang === option.key ? '#111111' : '#ADAEB4'} />
-                    <Text style={[styles.langText, lang === option.key && styles.langTextActive]}>{option.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <Text style={styles.brandName}>Apex</Text>
-            </View>
-            <Pressable
-              onPress={() => {
-                setPage('modes');
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              }}
-              style={({ pressed }) => [
-                styles.playButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="play" size={19} color="#111111" />
-              <Text style={styles.playButtonText}>{tr('ابدأ اللعب', 'Play')}</Text>
-            </Pressable>
-          </View>
-        )}
 
         {page === 'modes' && (
           <View style={styles.section}>
@@ -484,6 +485,7 @@ export function StartExperience({
           </View>
         )}
       </ScrollView>
+      )}
     </LinearGradient>
   );
 }
@@ -995,7 +997,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#1D1D1F',
   },
-  brandHome: { flex: 1, alignItems: 'center', justifyContent: 'space-between' },
+  homePage: { flex: 1, paddingHorizontal: 20, alignItems: 'center' },
+  playCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   langBar: {
     flexDirection: 'row',
     alignSelf: 'center',
@@ -1022,16 +1025,20 @@ const styles = StyleSheet.create({
   },
   playButton: {
     width: '100%',
-    maxWidth: 380,
+    maxWidth: 280,
     alignSelf: 'center',
-    minHeight: 55,
-    borderRadius: 16,
+    minHeight: 56,
+    borderRadius: 18,
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 9,
-    marginBottom: 12,
+    shadowColor: '#5AA9FF',
+    shadowOpacity: 0.55,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 10,
   },
   playButtonText: { color: '#111111', fontSize: 15, fontWeight: '800' },
   home: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 14 },

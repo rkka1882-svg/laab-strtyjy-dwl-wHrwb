@@ -54,7 +54,7 @@ import { VICTORY_REWARD, type Wallet } from '@/hooks/useWallet';
 import { CountryPanel, Tile } from './CountryPanel';
 import { EconomyPanel } from './EconomyPanel';
 import { GameMap } from './GameMap';
-import { WarOverlay } from './WarOverlay';
+import { WarOverlay, holderAt } from './WarOverlay';
 import { borderPoint } from './geometry';
 
 type Menu = 'military' | 'economy' | 'diplomacy' | 'market' | 'log';
@@ -244,6 +244,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   }, [attackTarget, chosenPin, pinOptions]);
   const [report, setReport] = useState<BattleReport | null>(null);
   const [sellerFilter, setSellerFilter] = useState<string | null>(null);
+  const [tappedHolder, setTappedHolder] = useState<string | null>(null);
   const [focus, setFocus] = useState(() => ({ key: 'start', ids: territoriesOf(world, playerId).map((t) => t.id) }));
   // عند بدء اللعب: تكبير على دولة اللاعب وإبراز حدودها كاملة بالأحمر حتى يتعرّف عليها.
   const [intro, setIntro] = useState(true);
@@ -314,6 +315,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
     );
     if ((newOperation || latest.captured) && !selectedId && !attackTarget && !myOperations.length && !menu) {
       setSelectedId(latest.territoryId);
+      setTappedHolder(null);
       setFocus({ key: `battle-${latest.tick}-${latest.territoryId}`, ids: [latest.territoryId, ...(latest.fromId ? [latest.fromId] : [])] });
     }
     if (newOperation || latest.captured) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -324,11 +326,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const seenDealIds = useRef(new Set<string>());
   useEffect(() => {
     const fresh: DealAlertItem[] = [];
-    for (const offer of world.offers) {
-      if (offer.sellerId !== playerId || offer.status !== 'pending' || seenDealIds.current.has(offer.id)) continue;
-      seenDealIds.current.add(offer.id);
-      fresh.push({ kind: 'deal', offer });
-    }
+    // Arms orders no longer pop up: they wait in the market's incoming list (badge on the menu).
     for (const proposal of world.proposals) {
       if (proposal.toId !== playerId || seenDealIds.current.has(proposal.id)) continue;
       seenDealIds.current.add(proposal.id);
@@ -363,7 +361,11 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           >
             <Ionicons name={item.icon} size={16} color={colors.foreground} />
             <Text style={[styles.menuLabel, { color: colors.foreground }]} numberOfLines={1}>{MENU_LABELS[item.key]}</Text>
-            {badge ? <View style={[styles.badge, { backgroundColor: colors.destructive }]} /> : null}
+            {item.key === 'market' && pendingDeals ? (
+              <View style={[styles.countBadge, { backgroundColor: colors.warning }]}>
+                <Text style={styles.countBadgeText}>{pendingDeals}</Text>
+              </View>
+            ) : badge ? <View style={[styles.badge, { backgroundColor: colors.destructive }]} /> : null}
           </Pressable>
         );
       })}
@@ -400,6 +402,8 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           }
           setIntro(false);
           setSelectedId(id);
+          // Inside an occupied zone the tap is about whoever holds that ground, not the owner.
+          setTappedHolder(holderAt(world, id, point));
           void Haptics.selectionAsync();
         }}
         labelFor={labels}
@@ -516,6 +520,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
             campaign={campaign}
             world={world}
             territoryId={selectedId}
+            heldBy={tappedHolder}
             onAttack={setAttackTarget}
             onTrade={(id) => {
               setSellerFilter(id);
@@ -574,7 +579,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       <BattleReportSheet world={world} report={report} onClose={() => setReport(null)} />
       {dealAlerts[0] ? (
         <DealAlertCard campaign={campaign} world={world} item={dealAlerts[0]} onDone={dismissDealAlert}
-          onOpen={(nationId) => setSelectedId(world.nations[nationId]?.homeId ?? nationId)} />
+          onOpen={(nationId) => { setTappedHolder(null); setSelectedId(world.nations[nationId]?.homeId ?? nationId); }} />
       ) : null}
     </>
   );
@@ -816,6 +821,8 @@ const styles = StyleSheet.create({
   menuButton: { minWidth: 46, alignItems: 'center', justifyContent: 'center', paddingVertical: 3, paddingHorizontal: 4, borderRadius: 9, gap: 1 },
   menuLabel: { fontSize: 9, fontWeight: '700' },
   badge: { position: 'absolute', top: 2, right: 6, width: 8, height: 8, borderRadius: 4 },
+  countBadge: { position: 'absolute', top: 0, right: 2, minWidth: 15, height: 15, paddingHorizontal: 3, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  countBadgeText: { color: '#1A1300', fontSize: 9, fontWeight: '800' },
   panel: { position: 'absolute', alignSelf: 'center', borderRadius: 16, borderWidth: 1, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 14, elevation: 12 },
   panelClose: { position: 'absolute', top: 7, end: 7, zIndex: 2, width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
   panelBody: { padding: 9, gap: 7 },

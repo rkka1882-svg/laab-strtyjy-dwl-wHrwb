@@ -237,6 +237,10 @@ export function migrateWorld(world: World): World {
   world.campaignId ??= `c${world.rngState}`;
   world.oilPrice ??= 62;
   for (const territory of Object.values(world.territories)) {
+    // Older saves kept a single front; it becomes the invader's own share of the land.
+    if (!territory.holds && territory.contestedBy && territory.control < 100) {
+      territory.holds = { [territory.contestedBy]: { share: 100 - territory.control, from: territory.frontFrom ?? null, pin: territory.frontPin ?? null } };
+    }
     territory.airport ??= 0;
     territory.port ??= 0;
     territory.extraction ??= 0;
@@ -330,9 +334,18 @@ function totals(world: World): Aggregates {
   if (!cached) {
     cached = { gdp: new Map(), population: new Map() };
     for (const territory of Object.values(world.territories)) {
+      const output = territoryYield(territory, world.tick);
+      // Partners holding a settled zone take that share of the land's output and people.
+      let ownerShare = 1;
+      for (const [id, zone] of Object.entries(territory.zones ?? {})) {
+        const share = Math.min(ownerShare, zone.share / 100);
+        ownerShare -= share;
+        cached.gdp.set(id, (cached.gdp.get(id) ?? 0) + output * share);
+        cached.population.set(id, (cached.population.get(id) ?? 0) + territory.population * share);
+      }
       const owner = territory.ownerId;
-      cached.gdp.set(owner, (cached.gdp.get(owner) ?? 0) + territoryYield(territory, world.tick));
-      cached.population.set(owner, (cached.population.get(owner) ?? 0) + territory.population);
+      cached.gdp.set(owner, (cached.gdp.get(owner) ?? 0) + output * ownerShare);
+      cached.population.set(owner, (cached.population.get(owner) ?? 0) + territory.population * ownerShare);
     }
     aggregates.set(world, cached);
   }

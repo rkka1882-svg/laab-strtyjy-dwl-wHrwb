@@ -10,6 +10,7 @@ import { weeklyIncome } from './economy';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
+import { advanceHold, heldShare, partitionOnCapture, totalHeld } from './holds';
 import { isMobilized } from './mobilization';
 import { oilOutput } from './investments';
 import { estimateAttrition } from './attrition';
@@ -639,7 +640,7 @@ export function battleConditions(
     out.list.push('mobilized');
   }
   // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
-  if (territory.contestedBy === attackerId && territory.control < 25) {
+  if (heldShare(territory, attackerId) > 0 && territory.control < 25) {
     out.defenderLosses *= 1.5;
     out.list.push('collapse');
   }
@@ -844,7 +845,7 @@ export function previewBattle(
     forecast: forecastEngagement(world, attackers, defending, evaluation, conditions,
       effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'), terrainOf(territoryId),
       plan.strategy ?? 'standard', true, hasOccupier, world.territories[territoryId].control,
-      world.territories[territoryId].contestedBy === attackerId),
+      heldShare(world.territories[territoryId], attackerId) > 0),
     conditions: conditions.list,
     mode,
     ratio: evaluation.ratio,
@@ -1182,21 +1183,13 @@ export function performAttack(
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   const attackerWon = ratio > 1;
   const forecast = forecastEngagement(world, attackers, defending, evaluation, conditions, strategy, terrain,
-    strategyKey, ongoing, hasOccupier, territory.control, territory.contestedBy === attackerId);
+    strategyKey, ongoing, hasOccupier, territory.control, heldShare(territory, attackerId) > 0);
   const progress = forecast.progress;
   territory.control = clamp(territory.control - progress, 0, 100);
   const controlDamage = Math.max(0, progress);
+  // كل مهاجم يتقدم من حدوده ويحتفظ بحصته؛ الصدّ يعيد له الأرض حتى الحدود.
+  if (hasOccupier) advanceHold(territory, attackerId, progress, fromId, plan.pin ?? null);
   const captured = hasOccupier && territory.control <= 0;
-  if (hasOccupier && !captured && progress > 0) {
-    territory.contestedBy = attackerId;
-    territory.frontFrom = fromId;
-    territory.frontPin = plan.pin ?? null;
-  } else if (territory.contestedBy === attackerId && territory.control >= 100) {
-    // صُدّ الهجوم بالكامل: عاد الخط إلى الحدود.
-    territory.contestedBy = null;
-    territory.frontFrom = null;
-    territory.frontPin = null;
-  }
   // Losses fall on every attacking contributor in proportion; the report (and the operation's
   // force) only counts the attacker's own units, while volunteers' losses come off their lender.
   const attackerForce = merge(attackers);
@@ -1281,12 +1274,15 @@ export function performAttack(
   const name = () => placeName(world, territoryId);
   const attackerName = () => nationName(world, attackerId);
   const defenderName = () => nationName(world, defenderId);
+  const winnerName = () => nationName(world, winnerId);
+  // Who ends up owning it: the largest holder, not simply whoever struck last.
+  let winnerId = attackerId;
+  let partners: [string, number][] = [];
   if (captured) {
-    territory.ownerId = attackerId;
-    territory.control = CONTROL_AFTER_CAPTURE;
-    territory.contestedBy = null;
-    territory.frontFrom = null;
-    territory.frontPin = null;
+    winnerId = partitionOnCapture(world, territory, attackerId, (a, b) => isAtWar(world, a, b));
+    partners = Object.entries(territory.zones ?? {}).map(([id, zone]) => [id, zone.share]);
+    territory.ownerId = winnerId;
+    territory.control = Math.min(CONTROL_AFTER_CAPTURE, 100 - totalHeld(territory));
     territory.gdp *= 0.85;
     territory.annexedTick = world.tick;
     const defender = world.nations[defenderId];
@@ -1303,14 +1299,20 @@ export function performAttack(
     ].filter(Boolean);
     if (gains().length) {
       logEvent(world, 'economy', () => tr(
-        `${attackerName()} ضمّت مرافق ${name()}: ${gains().join('، ')}. عائداتها صارت لها، وخسرتها ${defenderName()}.`,
-        `${attackerName()} annexed the assets of ${name()}: ${gains().join(', ')}. Their revenue is now its own; ${defenderName()} lost it.`,
-      ), [attackerId, defenderId]);
+        `${winnerName()} ضمّت مرافق ${name()}: ${gains().join('، ')}. عائداتها صارت لها، وخسرتها ${defenderName()}.`,
+        `${winnerName()} annexed the assets of ${name()}: ${gains().join(', ')}. Their revenue is now its own; ${defenderName()} lost it.`,
+      ), [winnerId, defenderId]);
     }
-    logEvent(world, 'war', () => tr(`${attackerName()} سيطرت على ${name()} بعد معركة مع ${defenderName()}.`, `${attackerName()} took ${name()} after a battle with ${defenderName()}.`), [attackerId, defenderId]);
+    logEvent(world, 'war', () => tr(`${winnerName()} سيطرت على ${name()} بعد معركة مع ${defenderName()}.`, `${winnerName()} took ${name()} after a battle with ${defenderName()}.`), [winnerId, defenderId]);
+    for (const [partnerId, share] of partners) {
+      logEvent(world, 'war', () => tr(
+        `${nationName(world, partnerId)} تحتفظ بالأرض التي حررتها في ${name()} (${Math.round(share)}٪) ونصيبها من اقتصادها.`,
+        `${nationName(world, partnerId)} keeps the ground it took in ${name()} (${Math.round(share)}%) and that share of its economy.`,
+      ), [partnerId, winnerId]);
+    }
     const remaining = territoriesOf(world, defenderId);
     if (!remaining.length) {
-      eliminate(world, defenderId, attackerId);
+      eliminate(world, defenderId, winnerId);
       eliminated = true;
     } else if (defender.homeId === territoryId) {
       const fallback =

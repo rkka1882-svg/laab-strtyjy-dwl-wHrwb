@@ -11,7 +11,7 @@ import { aiInvest } from './investments';
 import { sellWarBonds, warBondsBlocker } from './wareconomy';
 import { mobilizationBlocker, mobilizeInPlace } from './mobilization';
 import { neighborsOf } from './geography';
-import { exportDecision, sellersOf, submitOffer } from './market';
+import { exportDecision, playerTakesOrders, sellersOf, submitOffer } from './market';
 import { militaryPower, unitPower } from './power';
 import { annualCapacity, placeOrder } from './production';
 import { researchBlocker } from './research';
@@ -29,6 +29,7 @@ import {
   territoriesOf,
   truceWeeks,
 } from './world';
+import { heldShare } from './holds';
 import type { Difficulty, Inventory, Nation, StrikeTarget, UnitCategory, UnitId, World } from './types';
 
 const SPENDING_WEIGHTS: Partial<Record<UnitCategory, number>> = {
@@ -116,7 +117,7 @@ function importArms(world: World, nation: Nation, category: UnitCategory, budget
     );
     if (quantity <= 0) continue;
     const request = { buyerId: nation.id, sellerId: choice.seller.nationId, unitId: choice.unitId, quantity, total: quantity * price };
-    if (choice.seller.nationId !== world.playerId && !exportDecision(world, request).accept) continue;
+    if (choice.seller.nationId === world.playerId ? !playerTakesOrders(world, nation.id) : !exportDecision(world, request).accept) continue;
     submitOffer(world, nation.id, choice.seller.nationId, choice.unitId, quantity, price);
     return;
   }
@@ -212,7 +213,7 @@ function wageWar(world: World, nation: Nation): void {
 
     // رد فعل على الغزو: إن دخل العدو أرضها تعلن التعبئة العامة غالباً، لا عند فارق القوة فقط.
     const invaded = Object.values(world.territories).some(
-      (territory) => territory.ownerId === nation.id && territory.contestedBy === enemyId && territory.control < 92,
+      (territory) => territory.ownerId === nation.id && heldShare(territory, enemyId) > 0 && territory.control < 92,
     );
     if (
       !mobilizationBlocker(world, nation) &&

@@ -18,6 +18,7 @@ import {
   truceWeeks,
   nationHasCoast,
 } from './world';
+import { heldShare } from './holds';
 import type { ActionResult, UnitId, World } from './types';
 
 const MAX_INTEL_PARTNERS = 3;
@@ -303,7 +304,7 @@ export function truceDecision(world: World, aiId: string, otherId: string): { ac
   if (peace.accept) return { accept: true, reason: peace.reason };
   const ratio = militaryPower(world, aiId) / Math.max(1, militaryPower(world, otherId));
   if (ratio < 1.6) return { accept: true, reason: tr('تحتاج وقتاً لإعادة تنظيم قواتها', 'it needs time to regroup') };
-  const losingGround = Object.values(world.territories).some((t) => t.ownerId === aiId && t.contestedBy === otherId);
+  const losingGround = Object.values(world.territories).some((t) => t.ownerId === aiId && heldShare(t, otherId) > 0);
   if (losingGround && ratio < 2.5) return { accept: true, reason: tr('تريد وقف نزيف جبهتها', 'it wants to stop the bleeding at its front') };
   return { accept: false, reason: tr('تتفوق عسكرياً وتريد مواصلة التقدم', 'it has the upper hand and wants to keep advancing') };
 }

@@ -211,8 +211,7 @@ function buildField(input: OccupationInput): Field | null {
   return { nx, ny, x0, y0, cell, cost, inside, sorted: Float32Array.from(insideCosts.sort((a, b) => a - b)) };
 }
 
-export function occupationShape(input: OccupationInput): OccupationShape | null {
-  if (input.depth <= 0.005) return null;
+function fieldFor(input: OccupationInput): Field | null {
   const cacheKey = `${input.id}|${input.attackerId}|${input.strategy}|${input.key}`;
   let field = fieldCache.get(cacheKey);
   if (!field) {
@@ -222,8 +221,30 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
     if (fieldCache.size > 60) fieldCache.clear();
     fieldCache.set(cacheKey, field);
   }
-  const { nx, ny, x0, y0, cell, cost, inside, sorted } = field;
-  const threshold = sorted[Math.min(sorted.length - 1, Math.floor(Math.min(1, input.depth) * (sorted.length - 1)))];
+  return field;
+}
+
+function thresholdOf(field: Field, depth: number): number {
+  return field.sorted[Math.min(field.sorted.length - 1, Math.floor(Math.min(1, depth) * (field.sorted.length - 1)))];
+}
+
+/** Whether a map point lies in the ground this invader holds (same field as the drawn zone). */
+export function occupiedAt(input: OccupationInput, point: Point): boolean {
+  if (input.depth <= 0.005) return false;
+  const field = fieldFor(input);
+  if (!field) return false;
+  const i = Math.round((point.x - field.x0) / field.cell);
+  const j = Math.round((point.y - field.y0) / field.cell);
+  if (i < 0 || j < 0 || i >= field.nx || j >= field.ny) return false;
+  return field.cost[j * field.nx + i] <= thresholdOf(field, input.depth);
+}
+
+export function occupationShape(input: OccupationInput): OccupationShape | null {
+  if (input.depth <= 0.005) return null;
+  const field = fieldFor(input);
+  if (!field) return null;
+  const { nx, ny, x0, y0, cell, cost, inside } = field;
+  const threshold = thresholdOf(field, input.depth);
   const f = (i: number, j: number) => threshold - cost[j * nx + i];
   const X = (i: number) => x0 + i * cell;
   const Y = (j: number) => y0 + j * cell;

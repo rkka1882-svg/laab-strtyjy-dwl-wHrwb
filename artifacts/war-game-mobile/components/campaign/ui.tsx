@@ -544,7 +544,8 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 9, fontWeight: '700' },
   disabled: { opacity: 0.45 },
   // Always left-to-right: drag right to send more, in both languages.
-  sliderHit: { height: 30, justifyContent: 'center', direction: 'ltr' },
+  // react-native-web rejects `direction` (it logs an error toast); native needs it so sliders fill left-to-right in Arabic.
+  sliderHit: { height: 30, justifyContent: 'center', ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }) },
   sliderTrack: { height: 8, borderRadius: 4, overflow: 'hidden', flexDirection: 'row', direction: 'ltr' },
   sliderFill: { height: '100%', borderRadius: 4 },
   sliderTick: { position: 'absolute', width: 2, height: 8, marginLeft: -1, top: 11, borderRadius: 1 },

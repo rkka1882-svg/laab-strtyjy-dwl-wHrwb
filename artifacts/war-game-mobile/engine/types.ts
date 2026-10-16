@@ -117,6 +117,9 @@ export type UnitDef = {
   export: ExportPolicy;
 };
 
+/** One nation's share of a territory's land and the side it came from. */
+export type Hold = { share: number; from?: string | null; pin?: MapPoint | null };
+
 export type Territory = {
   id: string;
   name: string;
@@ -133,7 +136,11 @@ export type Territory = {
   port: number;
   extraction: number;
   mining: number;
-  /** Nation pushing into this territory, and the neighbour its advance comes from. */
+  /** Ground each invader holds here (0–100 share), pushed from its own border. */
+  holds?: Record<string, Hold>;
+  /** Shares settled to the new owner's friends when a jointly invaded territory fell. */
+  zones?: Record<string, Hold>;
+  /** Largest invader (derived from `holds`), and the neighbour its advance comes from. */
   contestedBy?: string | null;
   frontFrom?: string | null;
   /** Week the current owner annexed this land; its economy integrates over the following months. */
@@ -159,6 +166,8 @@ export type ProductionOrder = {
    * Absent means a prepaid one-off order that pays up front in `placeOrder`.
    */
   rate?: number;
+  /** Units bought in the current prepaid batch (delivered + remaining), for progress display. */
+  ordered?: number;
   /** Units delivered so far under a sustained rate, for progress display. */
   delivered?: number;
   /** Sustained order skipped this week because the treasury could not cover a unit. */
@@ -194,6 +203,8 @@ export type Nation = {
   camp: 'W' | 'E' | 'C' | 'M';
   /** Tick of the last general mobilization (forced conscription). */
   lastMobilized?: number;
+  /** Tick this nation last asked each friend for war support, so it cannot pester them weekly. */
+  supportAsked?: Record<string, number>;
   /** Weeks the treasury failed to cover command/upkeep costs; unmaintained forces fight worse. */
   unmaintainedWeeks?: number;
   /** Nation GDP at the end of each recent week, oldest first (up to a year), for the economy trend. */
