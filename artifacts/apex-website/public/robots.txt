@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://apexes.digital/sitemap.xml

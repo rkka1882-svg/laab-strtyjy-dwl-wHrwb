@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Apex | Official Website"
+description = "The official Apex strategy game website, with a bilingual game overview, user support information, and privacy policy pages for the App Store listing."
+version = "1.0.0"
+id = "artifacts/apex-website"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 21852
+
+[services.development]
+run = "pnpm --filter @workspace/apex-website run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/apex-website", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/apex-website/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "21852"
+BASE_PATH = "/"
