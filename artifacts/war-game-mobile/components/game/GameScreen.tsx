@@ -244,7 +244,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   }, [attackTarget, chosenPin, pinOptions]);
   const [report, setReport] = useState<BattleReport | null>(null);
   const [sellerFilter, setSellerFilter] = useState<string | null>(null);
-  const [tappedHolder, setTappedHolder] = useState<string | null>(null);
+  const [tappedHolder, setTappedHolder] = useState<{ territoryId: string; holderId: string } | null>(null);
   const [focus, setFocus] = useState(() => ({ key: 'start', ids: territoriesOf(world, playerId).map((t) => t.id) }));
   // عند بدء اللعب: تكبير على دولة اللاعب وإبراز حدودها كاملة بالأحمر حتى يتعرّف عليها.
   const [intro, setIntro] = useState(true);
@@ -401,9 +401,11 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
             return;
           }
           setIntro(false);
-          setSelectedId(id);
-          // Inside an occupied zone the tap is about whoever holds that ground, not the owner.
-          setTappedHolder(holderAt(world, id, point));
+          // Ground already taken belongs to its occupier: a tap there opens the occupier's panel
+          // (Russia, not Azerbaijan, inside Russia's zone), noting which land it holds.
+          const holder = holderAt(world, id, point);
+          setSelectedId(holder ? world.nations[holder]?.homeId ?? id : id);
+          setTappedHolder(holder ? { territoryId: id, holderId: holder } : null);
           void Haptics.selectionAsync();
         }}
         labelFor={labels}
@@ -520,7 +522,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
             campaign={campaign}
             world={world}
             territoryId={selectedId}
-            heldBy={tappedHolder}
+            zone={tappedHolder}
             onAttack={setAttackTarget}
             onTrade={(id) => {
               setSellerFilter(id);

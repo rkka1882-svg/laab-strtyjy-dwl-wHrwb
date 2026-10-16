@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Platform, View } from 'react-native';
-import { setLang as setEngineLang, type Lang } from '@/engine/i18n';
+import { getLang as getEngineLang, setLang as setEngineLang, type Lang } from '@/engine/i18n';
 
 const LANG_KEY = 'war-game-lang';
 
@@ -36,6 +36,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, []);
 
   if (!lang) return null;
+  // Keep the engine on the chosen language even if its module was reloaded behind our back.
+  if (getEngineLang() !== lang) setEngineLang(lang);
   return (
     <LanguageContext.Provider value={{ lang, setLang }}>
       <View

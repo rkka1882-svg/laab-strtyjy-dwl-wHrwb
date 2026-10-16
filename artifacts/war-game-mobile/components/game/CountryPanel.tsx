@@ -93,8 +93,8 @@ type Props = {
   campaign: Campaign;
   world: World;
   territoryId: string;
-  /** Nation holding the exact spot that was tapped, when it lies in an occupied zone. */
-  heldBy?: string | null;
+  /** The tap landed in ground this nation holds inside another territory (shown on its panel). */
+  zone?: { territoryId: string; holderId: string } | null;
   onAttack: (territoryId: string) => void;
   onTrade: (nationId: string) => void;
   onStrengthen: () => void;
@@ -218,7 +218,7 @@ function EconomyTrend({ world, nationId, trend, population }: { world: World; na
   );
 }
 
-export function CountryPanel({ campaign, world, territoryId, heldBy, onAttack, onTrade, onStrengthen, onInvest }: Props) {
+export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onTrade, onStrengthen, onInvest }: Props) {
   const colors = useColors();
   const [economyOf, setEconomyOf] = useState<string | null>(null);
   const [supportFor, setSupportFor] = useState<string | null>(null);
@@ -263,8 +263,13 @@ export function CountryPanel({ campaign, world, territoryId, heldBy, onAttack, o
     : areAllied(world, playerId, id) ? colors.landAlly
     : isAtWar(world, playerId, id) ? colors.destructive
     : '#5B6B7D';
-  // The tapped spot lies in a nation's held ground: say whose it is first.
-  const spot = heldBy ? shares.find((row) => row.id === heldBy) : undefined;
+  // Opened from a tap in this nation's occupied ground elsewhere: say which land it took.
+  const zoneLand = zone && zone.holderId === owner.id ? world.territories[zone.territoryId] : undefined;
+  const spot = zoneLand ? {
+    id: owner.id,
+    territoryId: zoneLand.id,
+    share: zoneLand.holds?.[owner.id]?.share ?? zoneLand.zones?.[owner.id]?.share ?? 0,
+  } : undefined;
   const occupied = territory.ownerId !== territory.originalOwnerId;
   const other = contester === playerId ? owner.id
     : contester && owner.id === playerId ? contester
@@ -315,10 +320,10 @@ export function CountryPanel({ campaign, world, territoryId, heldBy, onAttack, o
           <Glyph name={spot.id === playerId ? 'flag' : 'flag-outline'} size={14} color={sideTone(spot.id)} />
           <Text style={[styles.spotText, { color: '#FFFFFF' }]} numberOfLines={2}>
             {spot.id === playerId
-              ? tr(`هذه المنطقة تحت سيطرة قواتك: ${percent(spot.share / 100, 0)} من ${placeName(world, territoryId)}${spot.settled ? ' (حصتك بعد سقوطها)' : ''}.`,
-                `This ground is held by your forces: ${percent(spot.share / 100, 0)} of ${placeName(world, territoryId)}${spot.settled ? ' (your share after it fell)' : ''}.`)
-              : tr(`هذه المنطقة تحت سيطرة ${nationName(world, spot.id)}: ${percent(spot.share / 100, 0)} من ${placeName(world, territoryId)}.`,
-                `This ground is held by ${nationName(world, spot.id)}: ${percent(spot.share / 100, 0)} of ${placeName(world, territoryId)}.`)}
+              ? tr(`أرضك: سيطرت قواتك على ${percent(spot.share / 100, 0)} من ${placeName(world, spot.territoryId)}.`,
+                `Your land: your forces hold ${percent(spot.share / 100, 0)} of ${placeName(world, spot.territoryId)}.`)
+              : tr(`أرض ${nationName(world, spot.id)}: سيطرت على ${percent(spot.share / 100, 0)} من ${placeName(world, spot.territoryId)}.`,
+                `${nationName(world, spot.id)}'s land: it holds ${percent(spot.share / 100, 0)} of ${placeName(world, spot.territoryId)}.`)}
           </Text>
         </View>
       ) : null}

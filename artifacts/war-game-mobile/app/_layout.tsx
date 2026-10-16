@@ -6,6 +6,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LanguageProvider } from '@/hooks/useLanguage';
+import { IntroTitle } from '@/components/IntroTitle';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -45,6 +46,8 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   const [orientationReady, setOrientationReady] = useState(Platform.OS === 'web');
+  // The typed APEX title plays once per launch, over the first screen.
+  const [intro, setIntro] = useState(true);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -78,6 +81,7 @@ export default function RootLayout() {
               <LanguageProvider>
                 <RootLayoutNav />
               </LanguageProvider>
+              {intro ? <IntroTitle onDone={() => setIntro(false)} /> : null}
             </KeyboardProvider>
           </GestureHandlerRootView>
         </QueryClientProvider>

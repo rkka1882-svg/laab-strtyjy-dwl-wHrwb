@@ -12,7 +12,12 @@ export type Lang = 'en' | 'ar';
 /** Joins the Arabic and English renderings of a stored string. */
 const SEP = '␟';
 
-let current: Lang = 'en';
+/**
+ * The chosen language also lives on the global object: when a module is reloaded (hot reload
+ * while playing), a fresh `current` would otherwise snap back to English under an Arabic UI.
+ */
+const store = globalThis as { __warGameLang?: Lang };
+let current: Lang = store.__warGameLang ?? 'en';
 
 export function getLang(): Lang {
   return current;
@@ -20,6 +25,7 @@ export function getLang(): Lang {
 
 export function setLang(lang: Lang): void {
   current = lang;
+  store.__warGameLang = lang;
 }
 
 export function isArabic(): boolean {
