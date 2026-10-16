@@ -24,6 +24,15 @@ import {
   type GdpTrend,
   inflationOf,
   pendingRebuild,
+  RESPONSE_LABELS,
+  SUPPORT_LABELS,
+  activeSupports,
+  describe,
+  enemiesOf,
+  pendingSupportResponses,
+  recallSupport,
+  respondToSupport,
+  type SupportResponse,
   peaceReparations,
   proposeAlliance,
   proposePeace,
@@ -45,6 +54,7 @@ import {
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import { GrowthFactors } from './GrowthFactors';
+import { SupportSheet } from './SupportSheet';
 import type { Campaign } from '@/hooks/useCampaign';
 
 const SITE_ICONS: Record<ResourceKind, { icon: GlyphName; color: string }> = {
@@ -205,6 +215,7 @@ function EconomyTrend({ world, nationId, trend, population }: { world: World; na
 export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, onStrengthen, onInvest }: Props) {
   const colors = useColors();
   const [economyOf, setEconomyOf] = useState<string | null>(null);
+  const [supportFor, setSupportFor] = useState<string | null>(null);
   const playerId = world.playerId!;
   const territory = world.territories[territoryId];
   const owner = world.nations[territory?.ownerId ?? ''];
@@ -222,6 +233,12 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const rising = direction(trend) >= 0;
   const population = nationPopulation(world, owner.id);
   const showEconomy = economyOf === owner.id;
+  // Support exposed against the player that awaits an answer, and the player's own programmes here.
+  const exposedAgainstMe = pendingSupportResponses(world, playerId).filter((s) => s.supporterId === owner.id);
+  const myPrograms = activeSupports(world).filter((s) => s.supporterId === playerId && s.recipientId === owner.id);
+  // What the world knows: open or exposed help flowing to this nation (plus the player's own).
+  const knownHelp = activeSupports(world).filter((s) => s.recipientId === owner.id && (s.exposed || s.supporterId === playerId));
+  const canSupport = !mine && !atWar && enemiesOf(world, owner.id).some((id) => id !== playerId);
   const chokepoint = CHOKEPOINTS[territoryId];
   // الطرف الآخر في جبهة هذا الإقليم بالنسبة للاعب، أياً كان المهاجم أو المحتل.
   const contester = territory.contestedBy && world.nations[territory.contestedBy]?.alive ? territory.contestedBy : null;
@@ -289,6 +306,7 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
         </Pressable>
         <Tile icon="account-multiple" value={count(population * 1e6)} label={tr('السكان', 'Population')} />
         <Tile icon="account-cash" value={perCapita(nationGdp(world, owner.id), population)} label={tr('الناتج للفرد', 'GDP per person')} />
+        {knownHelp.length ? <Tile icon="hand-heart" value={String(knownHelp.length)} color="#7FB3FF" label={tr('دعم خارجي معروف', 'Known foreign support')} /> : null}
         {owner.sanctions ? <Tile icon="cancel" value={percent(owner.sanctions, 0)} color={colors.destructive} label={tr('عقوبات', 'Sanctions')} /> : null}
         {owner.blockade ? <Tile icon="ferry" value={percent(owner.blockade, 0)} color={colors.destructive} label={tr('حصار بحري', 'Blockade')} /> : null}
         {inflationOf(owner) > 0.04 ? <Tile icon="cash-minus" value={percent(inflationOf(owner), 0)} color={colors.warning} label={tr('التضخم', 'Inflation')} /> : null}
@@ -307,6 +325,42 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
           <Tile key={category} icon={CATEGORY_ICONS[category]} value={count(total)} label={CATEGORY_LABELS[category]} />
         ))}
       </ScrollView>
+
+      {exposedAgainstMe.map((support) => (
+        <View key={support.id} style={[styles.alert, { borderColor: colors.destructive }]}>
+          <Text style={[styles.alertText, { color: colors.destructive }]}>
+            {support.covert
+              ? tr(`انكشف: ${nationName(world, owner.id)} ترسل سراً ${describe(support)} إلى ${nationName(world, support.recipientId)} ضدك.`, `Exposed: ${nationName(world, owner.id)} is secretly sending ${describe(support)} to ${nationName(world, support.recipientId)} against you.`)
+              : tr(`${nationName(world, owner.id)} تدعم علناً ${nationName(world, support.recipientId)} ضدك: ${describe(support)}.`, `${nationName(world, owner.id)} openly backs ${nationName(world, support.recipientId)} against you: ${describe(support)}.`)}
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
+            {(['protest', 'sanctions', 'war', 'ignored'] as SupportResponse[]).map((response) => (
+              <Action key={response}
+                icon={response === 'protest' ? 'bullhorn' : response === 'sanctions' ? 'cancel' : response === 'war' ? 'lightning-bolt' : 'eye-off'}
+                label={RESPONSE_LABELS[response]}
+                color={response === 'war' ? colors.destructive : response === 'sanctions' ? colors.warning : '#7FB3FF'}
+                onPress={() => campaign.apply(respondToSupport(world, support.id, response, playerId))} />
+            ))}
+          </ScrollView>
+        </View>
+      ))}
+
+      {myPrograms.map((support) => (
+        <View key={support.id} style={styles.program}>
+          <Glyph name="hand-heart" size={14} color={support.exposed ? colors.warning : colors.success} />
+          <Text style={styles.programText} numberOfLines={2}>
+            {describe(support)} · {support.covert
+              ? support.exposed ? tr('سري · انكشف', 'covert · exposed') : tr('سري · لم يُكشف', 'covert · hidden')
+              : tr('علني', 'open')} · {tr(`${Math.max(0, support.untilTick - world.tick)} أسبوع`, `${Math.max(0, support.untilTick - world.tick)} wk`)}
+          </Text>
+          {support.kind !== 'arms' ? (
+            <Pressable onPress={() => campaign.apply(recallSupport(world, support.id, playerId))} style={styles.recall} accessibilityLabel={tr('إيقاف الدعم', 'Stop support')}>
+              <Glyph name="undo-variant" size={13} color={colors.destructive} />
+              <Text style={[styles.programText, { color: colors.destructive, flex: 0 }]}>{support.kind === 'troops' ? tr('سحب', 'Recall') : tr('إيقاف', 'Stop')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ))}
 
       {showEconomy ? <EconomyTrend world={world} nationId={owner.id} trend={trend} population={population} /> : null}
 
@@ -355,8 +409,10 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
         {!mine && !atWar && !world.nations[playerId].intelPartners.includes(owner.id) ? (
           <Action icon="eye" label={tr('استخبارات', 'Intel')} color="#7FB3FF" onPress={() => campaign.apply(signIntelPact(world, playerId, owner.id))} />
         ) : null}
+        {canSupport ? <Action icon="hand-heart" label={tr('دعم', 'Support')} color="#7FB3FF" onPress={() => setSupportFor(owner.id)} /> : null}
         {!mine && !atWar ? <Action icon="cart" label={tr('شراء', 'Buy')} color="#C9D6E6" onPress={() => onTrade(owner.id)} /> : null}
       </ScrollView>
+      {supportFor === owner.id ? <SupportSheet campaign={campaign} world={world} recipientId={owner.id} onClose={() => setSupportFor(null)} /> : null}
     </View>
   );
 }
@@ -377,6 +433,11 @@ const styles = StyleSheet.create({
   trendTitle: { fontSize: 13, fontWeight: '800', textAlign: 'auto' },
   trendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 },
   trendCell: { color: MUTED, fontSize: 11, fontWeight: '700' },
+  alert: { borderWidth: 1, borderRadius: 12, padding: 7, gap: 6, backgroundColor: 'rgba(255,80,80,0.08)' },
+  alertText: { fontSize: 11, fontWeight: '800', textAlign: 'auto' },
+  program: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 5 },
+  programText: { flex: 1, color: INK, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
+  recall: { flexDirection: 'row', alignItems: 'center', gap: 3, flex: 0 },
   trendNote: { color: MUTED, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
   spark: { marginStart: 'auto', flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: 26 },
   sparkBar: { width: 3, borderRadius: 1.5 },

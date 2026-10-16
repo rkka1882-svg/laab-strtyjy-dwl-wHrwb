@@ -16,6 +16,8 @@ export * from './tick';
 export * from './mobilization';
 export * from './investments';
 export * from './wareconomy';
+export * from './support';
+export { activeSupports, loanedTroops } from './supportForces';
 export * from './repairs';
 export { CHOKEPOINTS, HUBS, LANDLOCKED, OIL, hasCoast } from './data/assets';
 export { RESOURCE_LABELS, RESOURCE_SITES, miningBase, sitesIn, type ResourceKind, type ResourceSite } from './data/resources';

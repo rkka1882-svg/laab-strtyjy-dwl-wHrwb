@@ -184,7 +184,7 @@ export function growthFactors(world: World, nation: Nation): GrowthFactor[] {
     { key: 'mobilization', value: isMobilized(world, nation) ? -MOBILIZATION_DRAG : 0 },
     { key: 'sanctions', value: -Math.min(0.1, (nation.sanctions ?? 0) * 0.18) },
     { key: 'blockade', value: -0.07 * (nation.blockade ?? 0) },
-    { key: 'inflation', value: -Math.max(0, inflationOf(nation) - 0.03) * 0.5 },
+    { key: 'inflation', value: -Math.min(0.06, Math.max(0, inflationOf(nation) - 0.03) * 0.35) },
     { key: 'reconstruction', value: Math.min(0.15, rebuild) },
   ];
   return rows;

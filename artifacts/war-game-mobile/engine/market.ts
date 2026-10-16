@@ -54,7 +54,8 @@ export function exportDecision(
     return { accept: false, reason: bi(() => tr(`المشتري في حرب مع ${nationName(world, allyAtWar)} حليفة البائع.`, `The buyer is at war with ${nationName(world, allyAtWar)}, the seller's ally.`)) };
   }
   if (def.export === 'never') return { accept: false, reason: bi(() => tr('سلاح استراتيجي لا يُصدَّر.', 'A strategic weapon that is never exported.')) };
-  if (world.nations[buyerId].sanctions && world.nations[buyerId].sanctionedBy?.includes(sellerId)) {
+  const embargo = (world.embargoes ?? []).some((e) => e.by === sellerId && e.on === buyerId && e.untilTick > world.tick);
+  if (embargo || (world.nations[buyerId].sanctions && world.nations[buyerId].sanctionedBy?.includes(sellerId))) {
     return { accept: false, reason: bi(() => tr('البائع يفرض عقوبات وحظر سلاح على المشتري.', 'The seller has sanctions and an arms embargo on the buyer.')) };
   }
   if (isNavalUnit(unitId) && !nationHasCoast(world, buyerId)) {

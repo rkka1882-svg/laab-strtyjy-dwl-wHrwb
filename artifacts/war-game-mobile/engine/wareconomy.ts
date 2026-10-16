@@ -31,8 +31,10 @@ export const REBUILDABLE_SHARE = 0.7;
 /** Weekly share of pending damage rebuilt in peace, and while the country still fights elsewhere. */
 const REBUILD_PEACE = 0.03;
 const REBUILD_WARTIME = 0.01;
-/** Weekly share of a front-line territory's people who flee, at zero control. */
+/** Weekly share of a front-line territory's people who flee, at zero control… */
 const FLIGHT_RATE = 0.004;
+/** …capped per front: flight scales with the war zone, not a whole giant nation (Ukraine 2022 peaked near this). */
+const MAX_WEEKLY_FLIGHT = 0.3;
 /** Enemy fleets need at least this much naval strength to close a coast. */
 const MIN_BLOCKADE_FLEET = 400;
 /** War bonds: share of GDP raised, what is owed back, and the weeks between issues. */
@@ -68,10 +70,19 @@ function victimsOf(world: World, nationId: string): string[] {
  */
 export function sanctionsOn(world: World, nationId: string, worldGdp: number): { pressure: number; by: string[] } {
   const victims = victimsOf(world, nationId);
-  if (!victims.length) return { pressure: 0, by: [] };
+  // Embargoes imposed in answer to exposed war support count as well.
+  const embargoes = (world.embargoes ?? [])
+    .filter((e) => e.on === nationId && e.untilTick > world.tick && world.nations[e.by]?.alive)
+    .map((e) => e.by);
+  if (!victims.length && !embargoes.length) return { pressure: 0, by: [] };
   const by: string[] = [];
   let gdp = 0;
+  for (const id of new Set(embargoes)) {
+    by.push(id);
+    gdp += nationGdp(world, id);
+  }
   for (const other of Object.values(world.nations)) {
+    if (by.includes(other.id) || !victims.length) continue;
     if (!other.alive || other.id === nationId || victims.includes(other.id)) continue;
     if (areAllied(world, other.id, nationId) || isAtWar(world, other.id, nationId)) continue;
     if (getRelation(world, other.id, nationId) >= 40) continue;
@@ -158,7 +169,7 @@ function newsworthy(world: World, nationId: string): boolean {
 function displacement(world: World): void {
   for (const territory of Object.values(world.territories)) {
     if (!territory.contestedBy || territory.control >= 100) continue;
-    const flee = territory.population * (1 - territory.control / 100) * FLIGHT_RATE;
+    const flee = Math.min(MAX_WEEKLY_FLIGHT, territory.population * (1 - territory.control / 100) * FLIGHT_RATE);
     if (flee <= 0) continue;
     const owner = world.nations[territory.ownerId];
     const host = neighborsOf(territory.id)

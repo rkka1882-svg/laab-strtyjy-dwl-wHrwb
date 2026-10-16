@@ -7,6 +7,7 @@ import {
   MAX_LEVEL,
   OIL,
   allianceTrade,
+  enemiesOf,
   assetIncome,
   invest,
   investmentBlocker,
@@ -31,10 +32,6 @@ import {
 import { useColors } from '@/hooks/useColors';
 import { GrowthFactors } from './GrowthFactors';
 import type { Campaign } from '@/hooks/useCampaign';
-
-function GrowthFactorsBox({ world, nationId }: { world: World; nationId: string }) {
-  return <View style={{ flex: 1 }}><GrowthFactors world={world} nationId={nationId} /></View>;
-}
 
 const SPENDING = [0.01, 0.02, 0.035, 0.05, 0.08, 0.12];
 const KIND_ICONS: Record<InvestmentKind, GlyphName> = {
@@ -112,10 +109,10 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
       </View>
 
       <View style={[styles.trade, { backgroundColor: colors.secondary }]}>
-        <GrowthFactorsBox world={world} nationId={playerId} />
+        <View style={ui.flex}><GrowthFactors world={world} nationId={playerId} /></View>
       </View>
 
-      {warBondsBlocker(world, nation) !== tr('سندات الحرب تُطرح فقط أثناء الحرب.', 'War bonds can only be issued in wartime.') ? (
+      {enemiesOf(world, playerId).length ? (
         <View style={[styles.trade, { backgroundColor: colors.secondary }]}>
           <Glyph name="file-document-outline" size={14} color={colors.warning} />
           <Text style={[styles.tradeText, { color: colors.foreground }]} numberOfLines={3}>

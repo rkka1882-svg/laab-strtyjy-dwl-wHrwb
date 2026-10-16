@@ -14,6 +14,7 @@ import { isMobilized } from './mobilization';
 import { oilOutput } from './investments';
 import { estimateAttrition } from './attrition';
 import { REBUILDABLE_SHARE, warDeclarationShock } from './wareconomy';
+import { expeditionaryContributors, loanedTroops } from './supportForces';
 import {
   addUnits,
   adjustRelation,
@@ -371,6 +372,8 @@ export function defenders(world: World, territoryId: string, attackerId: string)
     return (base + (peak - base) * rally) * groundSplit;
   });
   const contributors: Contributor[] = [{ nationId: owner.id, force: garrison }];
+  // Foreign volunteers sent to help the owner against this attacker man the defence.
+  contributors.push(...expeditionaryContributors(world, owner.id, attackerId, home ? 0.6 : 0.3));
   for (const allyId of alliesOf(world, owner.id)) {
     if (allyId === attackerId || areAllied(world, allyId, attackerId)) continue;
     const ally = world.nations[allyId];
@@ -750,6 +753,10 @@ export function committedForce(world: World, nationId: string, excludeOperationI
       if (count > 0) committed[unitId] = (committed[unitId] ?? 0) + count;
     }
   }
+  // Volunteers lent to another country's war are away from home too.
+  for (const [unitId, count] of Object.entries(loanedTroops(world, nationId)) as [UnitId, number][]) {
+    committed[unitId] = (committed[unitId] ?? 0) + count;
+  }
   return committed;
 }
 
@@ -809,6 +816,10 @@ export function previewBattle(
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   const mode = typeof launch === 'string' ? attackMode(world, attackerId, territoryId) : launch.mode;
   const defending = defenders(world, territoryId, attackerId);
+  const attackers: Contributor[] = [
+    { nationId: attackerId, force },
+    ...expeditionaryContributors(world, attackerId, world.territories[territoryId].ownerId, 0.5),
+  ];
   const conditions = battleConditions(
     world,
     attackerId,
@@ -820,7 +831,7 @@ export function previewBattle(
   );
   const evaluation = evaluate(
     world,
-    [{ nationId: attackerId, force }],
+    attackers,
     defending,
     terrainOf(territoryId),
     mode,
@@ -830,7 +841,7 @@ export function previewBattle(
   );
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   return {
-    forecast: forecastEngagement(world, [{ nationId: attackerId, force }], defending, evaluation, conditions,
+    forecast: forecastEngagement(world, attackers, defending, evaluation, conditions,
       effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'), terrainOf(territoryId),
       plan.strategy ?? 'standard', true, hasOccupier, world.territories[territoryId].control,
       world.territories[territoryId].contestedBy === attackerId),
@@ -1152,7 +1163,8 @@ export function performAttack(
   declareWar(world, attackerId, defenderId);
   if (alreadyAtWar) adjustRelation(world, defenderId, attackerId, -12);
 
-  const attackers: Contributor[] = [{ nationId: attackerId, force }];
+  // Volunteers lent to the attacker join its offensives with half their strength.
+  const attackers: Contributor[] = [{ nationId: attackerId, force }, ...expeditionaryContributors(world, attackerId, defenderId, 0.5)];
   const defending = defenders(world, territoryId, attackerId);
   for (const ally of defending.slice(1)) adjustRelation(world, attackerId, ally.nationId, -5);
   const conditions = battleConditions(world, attackerId, territoryId, force, fromId, operationId);
@@ -1185,7 +1197,12 @@ export function performAttack(
     territory.frontFrom = null;
     territory.frontPin = null;
   }
-  const attackerLosses = applyLosses(world, attackers, (id) => (forecast.attackerLosses[id] ?? 0) / Math.max(1, force[id] ?? 0));
+  // Losses fall on every attacking contributor in proportion; the report (and the operation's
+  // force) only counts the attacker's own units, while volunteers' losses come off their lender.
+  const attackerForce = merge(attackers);
+  const attackerShare = (id: UnitId) => (forecast.attackerLosses[id] ?? 0) / Math.max(1, attackerForce[id] ?? 0);
+  const attackerLosses = applyLosses(world, attackers.slice(0, 1), attackerShare);
+  applyLosses(world, attackers.slice(1), attackerShare);
   const defenderForce = merge(defending);
   const defenderLosses = applyLosses(world, defending, (id) => (forecast.defenderLosses[id] ?? 0) / Math.max(1, defenderForce[id] ?? 0));
 

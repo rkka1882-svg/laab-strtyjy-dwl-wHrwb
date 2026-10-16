@@ -14,6 +14,8 @@ import { COUNTRIES, getTerrainColor } from '@/constants/game';
 import {
   VICTORY_SHARE,
   answerPeace,
+  pendingSupportResponses,
+  type Support,
   isPlayable,
   launchOptions,
   proposePeace,
@@ -332,11 +334,17 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       seenDealIds.current.add(proposal.id);
       fresh.push({ kind: 'peace', proposal });
     }
+    // دعم مكشوف لأعداء اللاعب: تنبيه يفتح لوحة الدولة الداعمة للرد عليها.
+    for (const support of pendingSupportResponses(world, playerId ?? '')) {
+      if (seenDealIds.current.has(support.id)) continue;
+      seenDealIds.current.add(support.id);
+      fresh.push({ kind: 'support', support });
+    }
     if (fresh.length) {
       setDealAlerts((queue) => [...queue, ...fresh]);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     }
-  }, [world.offers, world.proposals, playerId]);
+  }, [world, playerId]);
   const dismissDealAlert = useCallback(() => setDealAlerts((queue) => queue.slice(1)), []);
 
   const menuButtons = (
@@ -565,13 +573,17 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       ) : null}
       <BattleReportSheet world={world} report={report} onClose={() => setReport(null)} />
       {dealAlerts[0] ? (
-        <DealAlertCard campaign={campaign} world={world} item={dealAlerts[0]} onDone={dismissDealAlert} />
+        <DealAlertCard campaign={campaign} world={world} item={dealAlerts[0]} onDone={dismissDealAlert}
+          onOpen={(nationId) => setSelectedId(world.nations[nationId]?.homeId ?? nationId)} />
       ) : null}
     </>
   );
 }
 
-type DealAlertItem = { kind: 'deal'; offer: ArmsOffer } | { kind: 'peace'; proposal: Proposal };
+type DealAlertItem =
+  | { kind: 'deal'; offer: ArmsOffer }
+  | { kind: 'peace'; proposal: Proposal }
+  | { kind: 'support'; support: Support };
 
 /**
  * A small one-line alert for incoming arms orders and peace offers, with accept / reject.
@@ -582,22 +594,27 @@ function DealAlertCard({
   world,
   item,
   onDone,
+  onOpen,
 }: {
   campaign: Campaign;
   world: World;
   item: DealAlertItem;
   onDone: () => void;
+  /** Opens a nation's panel (used to answer exposed support). */
+  onOpen: (nationId: string) => void;
 }) {
   const colors = useColors();
   const layout = useLayout();
-  const itemKey = item.kind === 'deal' ? item.offer.id : item.proposal.id;
+  const itemKey = item.kind === 'deal' ? item.offer.id : item.kind === 'peace' ? item.proposal.id : item.support.id;
   useEffect(() => {
     const timer = setTimeout(onDone, 6000);
     return () => clearTimeout(timer);
   }, [itemKey, onDone]);
 
   function respond(accept: boolean) {
-    if (item.kind === 'deal') {
+    if (item.kind === 'support') {
+      if (accept) onOpen(item.support.supporterId);
+    } else if (item.kind === 'deal') {
       campaign.apply(respondToOffer(world, item.offer.id, accept));
     } else {
       campaign.apply(answerPeace(world, item.proposal.id, accept));
@@ -608,11 +625,13 @@ function DealAlertCard({
   const title =
     item.kind === 'deal'
       ? `${nationName(world, item.offer.buyerId)}: ${item.offer.quantity.toLocaleString('en-US')} × ${UNITS[item.offer.unitId].name} · ${money(item.offer.total)}`
-      : tr(`${nationName(world, item.proposal.fromId)} تعرض السلام`, `${nationName(world, item.proposal.fromId)} offers peace`);
-  const tone = item.kind === 'deal' ? colors.primary : colors.success;
+      : item.kind === 'support'
+        ? tr(`انكشف: ${nationName(world, item.support.supporterId)} تدعم ${nationName(world, item.support.recipientId)} ضدك`, `Exposed: ${nationName(world, item.support.supporterId)} backs ${nationName(world, item.support.recipientId)} against you`)
+        : tr(`${nationName(world, item.proposal.fromId)} تعرض السلام`, `${nationName(world, item.proposal.fromId)} offers peace`);
+  const tone = item.kind === 'deal' ? colors.primary : item.kind === 'support' ? colors.destructive : colors.success;
   return (
     <View style={[styles.dealAlert, { top: layout.top + layout.hud, backgroundColor: BACKDROP, borderColor: tone }]}>
-      <Glyph name={item.kind === 'deal' ? 'cart' : 'handshake'} size={16} color={tone} />
+      <Glyph name={item.kind === 'deal' ? 'cart' : item.kind === 'support' ? 'incognito' : 'handshake'} size={16} color={tone} />
       <Text style={[styles.dealAlertText, { color: colors.foreground }]} numberOfLines={1}>{title}</Text>
       <Pressable onPress={() => respond(true)} style={[styles.dealAlertButton, { backgroundColor: tone }]} accessibilityLabel={tr('قبول', 'Accept')}>
         <Glyph name="check-bold" size={15} color={colors.primaryForeground} />

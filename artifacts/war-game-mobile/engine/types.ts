@@ -343,6 +343,40 @@ export type ArmsOffer = {
   reason?: string;
 };
 
+/** Help one side of a war: weekly money, a weapons shipment, or volunteer troops fighting alongside it. */
+export type SupportKind = 'money' | 'arms' | 'troops';
+
+/** How the side being worked against answers exposed support. */
+export type SupportResponse = 'protest' | 'sanctions' | 'war' | 'ignored';
+
+export type Support = {
+  id: string;
+  kind: SupportKind;
+  supporterId: string;
+  recipientId: string;
+  /** The side the support works against. */
+  enemyId: string;
+  /** Secret support risks exposure every week; open support is known from day one. */
+  covert: boolean;
+  startTick: number;
+  /** Money stops, arms leave the detection window, or troops come home at this tick. */
+  untilTick: number;
+  /** Money per week, millions of USD. */
+  weekly?: number;
+  /** Weapons delivered, or troops on loan (they stay in the supporter's inventory). */
+  units?: Inventory;
+  /** Total paid or the value delivered so far, millions of USD. */
+  delivered?: number;
+  exposed: boolean;
+  exposedTick?: number;
+  response?: SupportResponse;
+  status: 'active' | 'ended';
+  endedTick?: number;
+};
+
+/** Sanctions one nation imposes on another outside the aggression rules (e.g. over exposed support). */
+export type Embargo = { by: string; on: string; untilTick: number };
+
 export type Proposal = {
   id: string;
   kind: 'peace';
@@ -398,6 +432,10 @@ export type World = {
   peaceCooldowns?: Record<string, number>;
   /** Temporary ceasefires: the war stands, but fronts freeze until `untilTick`. */
   truces?: { a: string; b: string; untilTick: number }[];
+  /** Money, arms and troops nations send to one side of a war, openly or in secret. */
+  supports?: Support[];
+  /** Sanctions imposed in answer to exposed support. */
+  embargoes?: Embargo[];
   /** Starting fleets were handed out (older saves get them on load). */
   naviesSeeded?: boolean;
 };
