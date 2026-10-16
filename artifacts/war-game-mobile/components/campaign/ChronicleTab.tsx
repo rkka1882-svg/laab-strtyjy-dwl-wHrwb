@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { answerRepairClaim, dateLabel, nationName, placeName, say, tr, withdrawOperation, type BattleReport, type EventKind, type World } from '@/engine';
+import { Ionicons } from '@expo/vector-icons';
+import { answerRepairClaim, dateLabel, nationName, placeName, say, tr, withdrawOperation, PLAYER_RESPONSE_WEEKS, respondToOffer, UNITS, type ArmsOffer, type BattleReport, type EventKind, type World } from '@/engine';
 import { BattleReportSheet } from './DeploySheet';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
@@ -41,6 +42,27 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
   const claims = world.repairClaims.filter(
     (claim) => claim.payerId === world.playerId || claim.recipientId === world.playerId,
   );
+  // Pending orders waiting on the player's answer as the seller: surface them on the matching
+  // chronicle row so the deal can be approved straight from the log, like the market tab does.
+  const offerByEvent = new Map<number, ArmsOffer>();
+  if (world.playerId) {
+    const pool = world.offers.filter((offer) => offer.status === 'pending' && offer.sellerId === world.playerId);
+    events.forEach((event, index) => {
+      if (event.kind !== 'market') return;
+      const at = pool.findIndex(
+        (offer) =>
+          offer.createdTick === event.tick &&
+          event.actors.includes(offer.buyerId) &&
+          event.actors.includes(offer.sellerId) &&
+          (event.text.includes('طلبت') || event.text.includes('ordered')) &&
+          (event.text.includes(UNITS[offer.unitId].name) || event.text.includes(UNITS[offer.unitId].nameEn)),
+      );
+      if (at >= 0) {
+        offerByEvent.set(index, pool[at]);
+        pool.splice(at, 1);
+      }
+    });
+  }
 
   return (
     <View style={ui.gap}>
@@ -100,18 +122,40 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
         ))}
       </View>
       {events.length ? (
-        events.map((event, index) => (
-          <View key={`${event.tick}-${index}`} style={styles.row}>
-            <View style={styles.rail}>
-              <View style={[styles.dot, { backgroundColor: tone[event.kind] }]} />
-              {index < events.length - 1 ? <View style={[styles.line, { backgroundColor: colors.border }]} /> : null}
+        events.map((event, index) => {
+          const offer = offerByEvent.get(index);
+          return (
+            <View key={`${event.tick}-${index}`} style={styles.row}>
+              <View style={styles.rail}>
+                <View style={[styles.dot, { backgroundColor: tone[event.kind] }]} />
+                {index < events.length - 1 ? <View style={[styles.line, { backgroundColor: colors.border }]} /> : null}
+              </View>
+              <View style={[styles.card, { backgroundColor: colors.card }]}>
+                <View style={[ui.row, { justifyContent: 'space-between' }]}>
+                  <View style={ui.row}>
+                    {offer ? <Ionicons name="cart-outline" size={11} color={tone[event.kind]} /> : null}
+                    <Text style={[styles.date, { color: tone[event.kind] }]}>{dateLabel(event.tick)}</Text>
+                  </View>
+                  {offer ? (
+                    <Text style={[ui.small, { color: colors.warning }]}>
+                      {tr(
+                        `بانتظار ردّك — يُلغى تلقائياً بعد ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسابيع`,
+                        `Awaiting your reply — auto-cancels in ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} weeks`,
+                      )}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[ui.text, { color: colors.foreground }]}>{say(event.text)}</Text>
+                {offer ? (
+                  <View style={ui.wrap}>
+                    <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.apply(respondToOffer(world, offer.id, true))} />
+                    <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.apply(respondToOffer(world, offer.id, false))} />
+                  </View>
+                ) : null}
+              </View>
             </View>
-            <View style={[styles.card, { backgroundColor: colors.card }]}>
-              <Text style={[styles.date, { color: tone[event.kind] }]}>{dateLabel(event.tick)}</Text>
-              <Text style={[ui.text, { color: colors.foreground }]}>{say(event.text)}</Text>
-            </View>
-          </View>
-        ))
+          );
+        })
       ) : (
         <Empty icon="time-outline" title={tr('لا أحداث بعد', 'No events yet')} subtitle={tr('سيظهر هنا سجل قراراتك وأحداث العالم.', 'Your decisions and world events will appear here.')} />
       )}

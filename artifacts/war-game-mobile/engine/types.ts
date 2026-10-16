@@ -23,7 +23,10 @@ export type UnitCategory =
   | 'airDefense'
   | 'drone'
   | 'fighter'
-  | 'bomber';
+  | 'bomber'
+  | 'warship'
+  | 'submarine'
+  | 'carrier';
 
 export type UnitId =
   | 'infantry'
@@ -65,7 +68,28 @@ export type UnitId =
   | 'b52'
   | 'h6'
   | 'tu160'
-  | 'b2';
+  | 'b2'
+  | 'patrolBoat'
+  | 'milgem'
+  | 'daegu'
+  | 'type054a'
+  | 'meko'
+  | 'gorshkov'
+  | 'fremm'
+  | 'type45'
+  | 'arleighBurke'
+  | 'type055'
+  | 'kilo'
+  | 'type039'
+  | 'type214'
+  | 'scorpene'
+  | 'yasen'
+  | 'virginia'
+  | 'mistral'
+  | 'juanCarlos'
+  | 'queenElizabeth'
+  | 'fujian'
+  | 'ford';
 
 export type Inventory = Partial<Record<UnitId, number>>;
 
@@ -82,8 +106,10 @@ export type UnitDef = {
   defense: number;
   air: number;
   antiAir: number;
-  /** 0–1: share of air-defence fire the unit evades. */
+  /** 0–1: share of air-defence fire the unit evades (for ships and submarines: share of anti-ship fire). */
   stealth: number;
+  /** Sea-control strength: fights enemy fleets for the coast before ships can strike the shore. */
+  naval: number;
   /** Annual production capacity per manufacturing nation at the 2020 start. */
   makers: Record<string, number>;
   /** Units every nation can raise; capacity scales with population or GDP. */
@@ -120,12 +146,23 @@ export type Territory = {
   reserves: number;
   /** Base crude output, millions of barrels per day. */
   output: number;
+  /** War damage still waiting to be rebuilt, millions of USD of GDP. */
+  warDamage?: number;
 };
 
 export type ProductionOrder = {
   unitId: UnitId;
   remaining: number;
   partial: number;
+  /**
+   * Sustained mode (موازنة السلاح): units to deliver per week, charged per unit on delivery.
+   * Absent means a prepaid one-off order that pays up front in `placeOrder`.
+   */
+  rate?: number;
+  /** Units delivered so far under a sustained rate, for progress display. */
+  delivered?: number;
+  /** Sustained order skipped this week because the treasury could not cover a unit. */
+  paused?: boolean;
 };
 
 export type ResearchProject = {
@@ -157,6 +194,24 @@ export type Nation = {
   camp: 'W' | 'E' | 'C' | 'M';
   /** Tick of the last general mobilization (forced conscription). */
   lastMobilized?: number;
+  /** Weeks the treasury failed to cover command/upkeep costs; unmaintained forces fight worse. */
+  unmaintainedWeeks?: number;
+  /** Nation GDP at the end of each recent week, oldest first (up to a year), for the economy trend. */
+  gdpHistory?: number[];
+  /** Annual inflation, e.g. 0.02; wars, blockades, sanctions and money printing push it up. */
+  inflation?: number;
+  /** 0–1 share of the world economy enforcing sanctions on this nation, refreshed weekly. */
+  sanctions?: number;
+  /** Nations currently sanctioning this one. */
+  sanctionedBy?: string[];
+  /** 0–1 strength of an enemy naval blockade on this nation's coast, refreshed weekly. */
+  blockade?: number;
+  /** Millions of people who have fled this nation's war-torn land since the start. */
+  displaced?: number;
+  /** War bonds still owed, millions of USD; repaid weekly from the treasury. */
+  bondDebt?: number;
+  /** Tick of the last war-bond issue. */
+  lastBonds?: number;
 };
 
 export type War = { a: string; b: string; startTick: number; initiatorId?: string };
@@ -343,6 +398,8 @@ export type World = {
   peaceCooldowns?: Record<string, number>;
   /** Temporary ceasefires: the war stands, but fronts freeze until `untilTick`. */
   truces?: { a: string; b: string; untilTick: number }[];
+  /** Starting fleets were handed out (older saves get them on load). */
+  naviesSeeded?: boolean;
 };
 
 export type CountryInput = {

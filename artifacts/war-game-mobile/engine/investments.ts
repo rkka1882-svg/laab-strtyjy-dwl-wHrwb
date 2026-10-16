@@ -53,12 +53,14 @@ export function oilOutput(territory: Territory): number {
 /** Weekly war-chest income from a territory's assets, millions of USD. */
 export function assetIncome(world: World, territory: Territory) {
   const gdpB = territory.gdp / 1000;
-  const oil = oilOutput(territory) * 7 * world.oilPrice * OIL_TO_CHEST;
+  // An enemy blockade closes the ports and strands most crude exports.
+  const blockade = world.nations[territory.ownerId]?.blockade ?? 0;
+  const oil = oilOutput(territory) * 7 * world.oilPrice * OIL_TO_CHEST * (1 - 0.7 * blockade);
   const airport = territory.airport * 3 * (HUBS[territory.id] ?? 1) * (1 + gdpB / 1500);
   const chokepoint = CHOKEPOINTS[territory.id];
-  const port = chokepoint
+  const port = (chokepoint
     ? chokepoint.base * 0.35 * (1 + 0.3 * territory.port)
-    : territory.port * 1.5 * (1 + gdpB / 2000);
+    : territory.port * 1.5 * (1 + gdpB / 2000)) * (1 - blockade);
   const mining = miningBase(territory.id) * (1 + 0.3 * territory.mining);
   return { oil, airport, port, mining, total: oil + airport + port + mining };
 }

@@ -8,7 +8,9 @@ import {
   RESOURCE_SITES,
   UNITS,
   isAirUnit,
+  isNavalUnit,
   areAllied,
+  defenders,
   enemiesOf,
   isAtWar,
   truceWeeks,
@@ -108,62 +110,58 @@ function Unit({ at, ux, uy, k, color }: { at: Point; ux: number; uy: number; k: 
   );
 }
 
-/** A soldier on the ground, rifle forward, facing left or right like a map pictogram. */
-function Soldier({ at, facing, k, color, opacity = 1 }: { at: Point; facing: number; k: number; color: string; opacity?: number }) {
-  const sx = facing < 0 ? -1 : 1;
-  return (
-    <G transform={`translate(${at.x} ${at.y}) scale(${1.5 * k * sx} ${1.5 * k})`} opacity={opacity}>
-      <Line x1={-0.4} y1={-3.6} x2={4.6} y2={-4.7} stroke="#0B0F14" strokeWidth={1.1} strokeLinecap="round" />
-      <Path d="M-1.5,-5.3 L1.5,-5.3 L1.7,-0.9 L1,-0.9 L1.5,3.6 L0.3,3.6 L0,0.2 L-0.3,3.6 L-1.5,3.6 L-1,-0.9 L-1.7,-0.9 Z"
-        fill={color} stroke="#F4F6F8" strokeWidth={0.5} strokeLinejoin="round" />
-      <Circle cx={0} cy={-7} r={1.55} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
-      <Path d="M-1.9,-7.1 A1.9,1.9 0 0 1 1.9,-7.1 Z" fill="#2B3A2B" stroke="#F4F6F8" strokeWidth={0.4} />
-    </G>
-  );
+/** One dot stands for this many soldiers; a mobilized army visibly floods the front. */
+const TROOPS_PER_DOT = 1200;
+const MAX_DOTS = 120;
+
+function dotCount(troops: number): number {
+  return Math.max(3, Math.min(MAX_DOTS, Math.round(troops / TROOPS_PER_DOT)));
 }
 
-/** A tank in profile: tracks, hull, turret and gun pointing at the enemy. */
-function Tank({ at, facing, k, color }: { at: Point; facing: number; k: number; color: string }) {
-  const sx = facing < 0 ? -1 : 1;
-  return (
-    <G transform={`translate(${at.x} ${at.y}) scale(${1.5 * k * sx} ${1.5 * k})`}>
-      <Line x1={1.5} y1={-3.4} x2={7.2} y2={-3.4} stroke="#0B0F14" strokeWidth={1.1} strokeLinecap="round" />
-      <Path d="M-5.6,0.4 L5.6,0.4 L4.4,2.6 L-4.4,2.6 Z" fill="#20262C" stroke="#F4F6F8" strokeWidth={0.4} />
-      <Rect x={-5} y={-2.2} width={10} height={2.8} rx={0.8} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
-      <Rect x={-2.4} y={-4.6} width={4.8} height={2.6} rx={1} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
-    </G>
-  );
+/** Small deterministic jitter in −1…1, so dots stay put between frames and renders. */
+function wobble(i: number, salt: number): number {
+  const x = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
 }
 
 /**
- * Troops on the ground: the attacker's line just behind the contact line (tanks among them when
- * armour rolled in), the defenders dug in across it, and a garrison on ground taken earlier.
+ * Troops as dots on both sides of the contact line, as many as each side has soldiers there:
+ * the attacker's ranks behind the line, the defender's massed across it, filling deeper rows
+ * as the numbers grow, plus small clusters holding ground taken earlier.
  */
-function Troops({ shape, k, color, defenderColor, armor }: {
-  shape: OccupationShape; k: number; color: string; defenderColor: string; armor: boolean;
+function Troops({ shape, k, color, defenderColor, attackers, defending }: {
+  shape: OccupationShape; k: number; color: string; defenderColor: string; attackers: number; defending: number;
 }) {
-  const gap = Math.max(shape.cell * 2.4, 20 * k);
+  const contacts = shape.contacts.length ? shape.contacts : shape.units;
+  if (!contacts.length) return null;
+  const row = Math.max(shape.cell * 0.9, 4.5 * k);
+  const r = 2.4 * k;
+  const place = (j: number, side: 1 | -1, salt: number) => {
+    const c = contacts[j % contacts.length];
+    const layer = Math.floor(j / contacts.length);
+    const depth = row * (0.8 + layer * 0.85) + wobble(j, salt) * row * 0.25;
+    const lateral = wobble(j, salt + 7) * row * 0.45;
+    return {
+      x: c.at.x + c.ux * depth * side - c.uy * lateral,
+      y: c.at.y + c.uy * depth * side + c.ux * lateral,
+    };
+  };
   return (
     <G>
-      {shape.garrison.map((at, i) => (
-        <Soldier key={`g${i}`} at={at} facing={i % 2 ? 1 : -1} k={k * 0.8} color={color} opacity={0.85} />
-      ))}
-      {shape.units.map((unit, i) => {
-        const facing = Math.abs(unit.ux) > 0.2 ? unit.ux : i % 2 ? 1 : -1;
-        const across = { x: unit.at.x + unit.ux * gap, y: unit.at.y + unit.uy * gap };
-        return (
-          <G key={`u${i}`}>
-            {armor && i % 3 === 1 ? (
-              <Tank at={unit.at} facing={facing} k={k} color={color} />
-            ) : (
-              <>
-                <Soldier at={unit.at} facing={facing} k={k} color={color} />
-                <Soldier at={{ x: unit.at.x - unit.uy * 8 * k - unit.ux * 5 * k, y: unit.at.y + unit.ux * 8 * k - unit.uy * 5 * k }} facing={facing} k={k * 0.9} color={color} />
-              </>
-            )}
-            {i % 2 === 0 ? <Soldier at={across} facing={-facing} k={k * 0.9} color={defenderColor} /> : null}
-          </G>
-        );
+      {shape.garrison.flatMap((at, i) =>
+        [0, 1, 2].map((n) => (
+          <Circle key={`g${i}-${n}`} cx={at.x + wobble(i * 3 + n, 3) * 3 * k} cy={at.y + wobble(i * 3 + n, 5) * 3 * k}
+            r={r * 0.8} fill={color} stroke="#FFFFFF" strokeWidth={0.7 * k} opacity={0.85} />
+        )),
+      )}
+      {Array.from({ length: dotCount(defending) }, (_, j) => {
+        const at = place(j, 1, 11);
+        // المدافع: نقاط بحافة سوداء؛ المهاجم: نقاط بحافة بيضاء، فيتميزان حتى فوق أرض بلونهما.
+        return <Circle key={`d${j}`} cx={at.x} cy={at.y} r={r} fill={defenderColor} stroke="#05070A" strokeWidth={0.9 * k} />;
+      })}
+      {Array.from({ length: dotCount(attackers) }, (_, j) => {
+        const at = place(j, -1, 23);
+        return <Circle key={`a${j}`} cx={at.x} cy={at.y} r={r} fill={color} stroke="#FFFFFF" strokeWidth={0.9 * k} />;
       })}
     </G>
   );
@@ -186,15 +184,15 @@ const Skirmish = memo(function Skirmish({ zones, k }: { zones: { id: string; sha
     <G>
       {zones.map(({ id, shape }) => (
         <G key={id} clipPath={`url(#occ-${id})`}>
-        {(shape?.units ?? []).map((unit, i) => {
+        {(shape?.contacts ?? []).filter((_, i) => i % 3 === 0).map((unit, i) => {
           const roll = (tick * 7 + i * 13 + id.length * 5) % 6;
           if (roll > 2) return null;
-          const gap = Math.max(shape!.cell * 2.4, 20 * k);
-          const muzzle = { x: unit.at.x + unit.ux * 7 * k, y: unit.at.y + unit.uy * 7 * k - 6 * k };
-          const across = { x: unit.at.x + unit.ux * (gap - 3 * k), y: unit.at.y + unit.uy * (gap - 3 * k) - 5 * k };
+          const row = Math.max(shape!.cell * 0.9, 4.5 * k);
+          const muzzle = { x: unit.at.x - unit.ux * row * 0.8, y: unit.at.y - unit.uy * row * 0.8 };
+          const across = { x: unit.at.x + unit.ux * row * 0.8, y: unit.at.y + unit.uy * row * 0.8 };
           if (roll === 2) {
             // قذيفة تسقط على خط المدافع.
-            return <Circle key={`${id}${i}`} cx={across.x + unit.uy * 3 * k} cy={across.y + 3 * k} r={3.2 * k} fill="#FF7A2A" opacity={0.75} />;
+            return <Circle key={`${id}${i}`} cx={across.x + unit.ux * row} cy={across.y + unit.uy * row} r={3.2 * k} fill="#FF7A2A" opacity={0.75} />;
           }
           const from = roll === 0 ? muzzle : across;
           const to = roll === 0 ? across : muzzle;
@@ -470,7 +468,13 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         });
         // معارك جارية فعلاً (لا تثبيت خط ولا هدنة): تظهر فيها نيران الاشتباك.
         const fighting = !!op && !op.halted && truceWeeks(world, attackerId, t.ownerId) === 0;
-        const armor = Object.entries(op?.force ?? {}).some(([unitId, count]) => (count ?? 0) > 0 && UNITS[unitId as keyof typeof UNITS]?.category === 'armor');
+        // كم جندياً على كل جانب: قوات العملية مقابل ما حشده المدافع (ويتضاعف مع التعبئة العامة).
+        const soldiers = (force: Inventory) => Object.entries(force).reduce((n, [unitId, count]) => {
+          const def = UNITS[unitId as keyof typeof UNITS];
+          return def && !isAirUnit(unitId as keyof typeof UNITS) && !isNavalUnit(unitId as keyof typeof UNITS) && def.category !== 'airDefense' ? n + (count ?? 0) : n;
+        }, 0);
+        const attackers = op ? soldiers(op.force) : 0;
+        const defending = defenders(world, t.id, attackerId).reduce((n, row) => n + soldiers(row.force), 0);
         return {
           id: t.id,
           color: sideColor(world, attackerId, colors),
@@ -478,7 +482,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           geometry: shape,
           shape,
           fighting,
-          armor,
+          attackers,
+          defending,
         };
       })
       .filter((zone) => zone.geometry);
@@ -533,13 +538,13 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         />
       ))}
 
-      {occupied.map(({ id, color, defenderColor, shape, armor }) => (
+      {occupied.map(({ id, color, defenderColor, shape, attackers, defending }) => (
         <G key={`o${id}`} clipPath={`url(#occ-${id})`}>
           <Path d={shape!.fill} fill={color} fillOpacity={0.78} />
           {/* The line of contact: an irregular trace following the land, not a ruler line. */}
           <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
           <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
-          <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} armor={armor} />
+          <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} attackers={attackers} defending={defending} />
         </G>
       ))}
       <Skirmish zones={occupied.filter((zone) => zone.fighting)} k={k} />
@@ -988,9 +993,9 @@ const FrontMarkers = memo(function FrontMarkers({ world, px }: { world: World; p
   );
 });
 
-const BADGE_ORDER: BattleCondition[] = ['collapse', 'urban', 'winter', 'mud', 'supply', 'entrenched', 'fatigue'];
+const BADGE_ORDER: BattleCondition[] = ['mobilized', 'collapse', 'urban', 'winter', 'mud', 'supply', 'entrenched', 'fatigue'];
 const BADGE_COLORS: Partial<Record<BattleCondition, string>> = {
-  collapse: '#2E7D32', urban: '#6B5B95', winter: '#2F80ED', mud: '#7A5230', supply: '#C0392B', entrenched: '#5D6D7E', fatigue: '#B9770E',
+  mobilized: '#A93226', collapse: '#2E7D32', urban: '#6B5B95', winter: '#2F80ED', mud: '#7A5230', supply: '#C0392B', entrenched: '#5D6D7E', fatigue: '#B9770E',
 };
 
 /** Tiny pictogram for a battlefield condition, drawn in a unit box (−5…5). */
@@ -1013,6 +1018,10 @@ function ConditionSymbol({ kind }: { kind: BattleCondition }) {
   }
   if (kind === 'mud') {
     return <G {...w}><Path d="M-4,-1 Q-2,-3 0,-1 T4,-1" /><Path d="M-4,2.5 Q-2,0.5 0,2.5 T4,2.5" /></G>;
+  }
+  if (kind === 'mobilized') {
+    // حشود: ثلاث رؤوس متجاورة.
+    return <G fill="#FFFFFF"><Circle cx={-2.8} cy={-0.5} r={1.4} /><Circle cx={0} cy={-1.6} r={1.6} /><Circle cx={2.8} cy={-0.5} r={1.4} /><Rect x={-4.2} y={1.2} width={8.4} height={2.6} rx={1.2} /></G>;
   }
   if (kind === 'supply') {
     return <G {...w}><Line x1={-4} y1={0} x2={-1.2} y2={0} /><Line x1={1.2} y1={0} x2={4} y2={0} /><Line x1={-1.5} y1={-2.5} x2={1.5} y2={2.5} /></G>;

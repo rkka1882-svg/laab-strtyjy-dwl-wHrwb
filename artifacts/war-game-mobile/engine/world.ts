@@ -1,8 +1,8 @@
-import { OIL } from './data/assets';
+import { OIL, hasCoast } from './data/assets';
 import { ALLIANCES_2020, RELATIONS_2020 } from './data/geopolitics';
-import { ARSENALS, DEPENDENCIES, NATION_TABLE, TECH_LEVEL_2020, type Supplier } from './data/nations';
+import { ARSENALS, DEPENDENCIES, NATION_TABLE, NAVIES, TECH_LEVEL_2020, type Supplier } from './data/nations';
 import { RESEARCH_2020 } from './data/techs';
-import { UNIT_IDS, UNITS } from './data/units';
+import { UNIT_IDS, UNITS, isNavalUnit } from './data/units';
 import { countryName, countryNameEn, neighborsOf, registerCountries } from './geography';
 import { bi, tr } from './i18n';
 import type {
@@ -82,9 +82,10 @@ export function createWorld(
       milShare,
       growth: growthPct / 100,
       techLevel: TECH_LEVEL_2020[country.id] ?? 1,
-      inventory:
-        ARSENALS[country.id] ??
-        generateArsenal(gdpB, popM, milPct, personnelK, supplier),
+      inventory: {
+        ...(ARSENALS[country.id] ?? generateArsenal(gdpB, popM, milPct, personnelK, supplier)),
+        ...startingNavy(country.id),
+      },
       orders: [],
       makers,
       research: (RESEARCH_2020[country.id] ?? []).map((project) => ({ ...project })),
@@ -120,6 +121,7 @@ export function createWorld(
     difficulty: options.difficulty ?? 'normal',
     lastTickAt: options.now ?? Date.now(),
     nextId: 1,
+    naviesSeeded: true,
   };
 
   for (const alliance of world.alliances) {
@@ -172,6 +174,43 @@ function generateArsenal(
   return inventory;
 }
 
+/** The fleet a nation starts with: the 2020 table, or for other coastal nations a budget-sized one. */
+export function startingNavy(countryId: string): Inventory {
+  if (NAVIES[countryId]) return { ...NAVIES[countryId] };
+  if (!hasCoast(countryId)) return {};
+  const [gdpB, , milPct, , , supplier] = NATION_TABLE[countryId] ?? [0.5, 0.1, 0, 2, null, 'W'];
+  const budgetB = (gdpB * milPct) / 100;
+  const frigate: Record<Supplier, UnitId> = { W: 'meko', E: 'gorshkov', C: 'type054a', M: 'milgem' };
+  const raw: Inventory = {
+    patrolBoat: Math.min(60, budgetB * 3),
+    [frigate[supplier]]: budgetB >= 2 ? Math.min(12, budgetB * 0.4) : 0,
+  };
+  const navy: Inventory = {};
+  for (const [unitId, count] of Object.entries(raw) as [UnitId, number][]) {
+    const rounded = Math.round(count);
+    if (rounded > 0) navy[unitId] = rounded;
+  }
+  return navy;
+}
+
+/** Whether the nation holds any coastline, and so can buy, build and base warships. */
+export function nationHasCoast(world: World, nationId: string): boolean {
+  return Object.values(world.territories).some((territory) => territory.ownerId === nationId && hasCoast(territory.id));
+}
+
+/** Records the nation's GDP for the week; the panel reads the trend from it. */
+export function recordGdp(world: World): void {
+  for (const nation of Object.values(world.nations)) {
+    if (!nation.alive) continue;
+    const history = (nation.gdpHistory ??= []);
+    history.push(Math.round(nationGdp(world, nation.id)));
+    if (history.length > GDP_HISTORY_WEEKS) history.splice(0, history.length - GDP_HISTORY_WEEKS);
+  }
+}
+
+/** A year of weekly GDP readings plus the week before it. */
+export const GDP_HISTORY_WEEKS = 53;
+
 /** Fills fields added after a save was written, so older campaigns keep loading. */
 export function migrateWorld(world: World): World {
   world.operations ??= [];
@@ -204,6 +243,23 @@ export function migrateWorld(world: World): World {
     territory.mining ??= 0;
     territory.reserves ??= OIL[territory.id]?.[1] ?? 0;
     territory.output ??= OIL[territory.id]?.[0] ?? 0;
+  }
+  // Saves from before the navy update: hand each surviving nation its starting fleet once.
+  if (!world.naviesSeeded) {
+    for (const nation of Object.values(world.nations)) {
+      if (!nation.alive || Object.keys(nation.inventory).some((id) => isNavalUnit(id as UnitId))) continue;
+      if (!nationHasCoast(world, nation.id)) continue;
+      for (const [unitId, count] of Object.entries(startingNavy(nation.homeId)) as [UnitId, number][]) {
+        addUnits(nation.inventory, unitId, count);
+      }
+    }
+    for (const nation of Object.values(world.nations)) {
+      for (const unitId of UNIT_IDS) {
+        const capacity = UNITS[unitId].makers[nation.homeId];
+        if (capacity && isNavalUnit(unitId) && !nation.makers[unitId]) nation.makers[unitId] = capacity;
+      }
+    }
+    world.naviesSeeded = true;
   }
   return world;
 }

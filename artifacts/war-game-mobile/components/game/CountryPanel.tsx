@@ -1,6 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, Text, View } from 'react-native';
-import { Button, CATEGORY_ICONS, Glyph, Line, Pill, ProgressBar, ui } from '@/components/campaign/ui';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { CATEGORY_ICONS, Glyph, type GlyphName } from '@/components/campaign/ui';
 import { count, money, percent, power, relationLabel } from '@/components/campaign/format';
 import {
   CATEGORY_LABELS,
@@ -17,7 +18,12 @@ import {
   improveRelations,
   isAtWar,
   militaryPower,
+  gdpTrend,
   nationGdp,
+  nationPopulation,
+  type GdpTrend,
+  inflationOf,
+  pendingRebuild,
   peaceReparations,
   proposeAlliance,
   proposePeace,
@@ -32,14 +38,32 @@ import {
   signIntelPact,
   terrainOf,
   type Inventory,
+  type TerrainKey,
   type UnitCategory,
   type UnitId,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
+import { GrowthFactors } from './GrowthFactors';
 import type { Campaign } from '@/hooks/useCampaign';
 
-const SITE_COLORS: Record<ResourceKind, string> = { oil: '#111111', gas: '#7FD1FF', gold: '#F5C542', minerals: '#B8C4CC' };
+const SITE_ICONS: Record<ResourceKind, { icon: GlyphName; color: string }> = {
+  oil: { icon: 'barrel', color: '#F5A524' },
+  gas: { icon: 'fire', color: '#7FD1FF' },
+  gold: { icon: 'gold', color: '#F5C542' },
+  minerals: { icon: 'diamond-stone', color: '#B8C4CC' },
+};
+const TERRAIN_ICONS: Record<TerrainKey, GlyphName> = {
+  desert: 'weather-sunny',
+  mountain: 'image-filter-hdr',
+  forest: 'pine-tree',
+  jungle: 'palm-tree',
+  plain: 'grass',
+  tundra: 'snowflake',
+};
+const INK = '#E8EEF6';
+const MUTED = '#9FB2C8';
+const TILE = 'rgba(255,255,255,0.07)';
 
 /** Totals per category, e.g. all tank models summed under one armour figure. */
 export function forceSummary(inventory: Inventory): { category: UnitCategory; total: number }[] {
@@ -61,8 +85,126 @@ type Props = {
   onInvest: () => void;
 };
 
+/** Small value with an icon: the card is read at a glance, not as sentences. */
+export function Tile({ icon, value, color = INK, label }: { icon: GlyphName; value: string; color?: string; label: string }) {
+  return (
+    <View style={styles.tile} accessibilityLabel={`${label} ${value}`}>
+      <Glyph name={icon} size={13} color={color === INK ? MUTED : color} />
+      <Text style={[styles.tileText, { color }]} numberOfLines={1}>{value}</Text>
+    </View>
+  );
+}
+
+/** Square action: icon over one short word. */
+function Action({ icon, label, color, onPress, disabled, strong }: {
+  icon: GlyphName; label: string; color: string; onPress: () => void; disabled?: boolean; strong?: boolean;
+}) {
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      style={[styles.action, { backgroundColor: strong ? color : `${color}26`, borderColor: `${color}66`, opacity: disabled ? 0.45 : 1 }, strong && styles.actionStrong]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Glyph name={icon} size={strong ? 18 : 16} color={strong ? '#FFFFFF' : color} />
+      <Text style={[styles.actionText, { color: strong ? '#FFFFFF' : INK }]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** GDP per person, in whole dollars. */
+function perCapita(gdpMillions: number, populationMillions: number): string {
+  const usd = populationMillions > 0 ? gdpMillions / populationMillions : 0;
+  const text = Math.round(usd).toLocaleString('en-US');
+  return tr(`${text} $`, `$${text}`);
+}
+
+function signed(share: number | null): string {
+  if (share === null) return '—';
+  const sign = share > 0 ? '+' : share < 0 ? '−' : '';
+  return `${sign}${percent(Math.abs(share), Math.abs(share) < 0.01 ? 2 : 1)}`;
+}
+
+/** Rising or falling: the latest recorded change, else the growth the economy is heading for. */
+function direction(trend: GdpTrend): number {
+  return trend.quarter ?? trend.weekly ?? trend.outlook;
+}
+
+/** Economy card opened by tapping the GDP tile: arrow, recent change, outlook and a small chart. */
+function EconomyTrend({ world, nationId, trend, population }: { world: World; nationId: string; trend: GdpTrend; population: number }) {
+  const colors = useColors();
+  const nation = world.nations[nationId];
+  const inflation = inflationOf(nation);
+  const rebuild = pendingRebuild(world, nationId);
+  const sanctioners = (nation.sanctionedBy ?? []).slice(0, 3).map((id) => nationName(world, id)).join(tr('، ', ', '));
+  const rising = direction(trend) >= 0;
+  const tone = rising ? colors.success : colors.destructive;
+  const points = trend.history.slice(-26);
+  const low = Math.min(...points);
+  const high = Math.max(...points);
+  const tone2 = (share: number | null) => (share === null ? MUTED : share >= 0 ? colors.success : colors.destructive);
+  return (
+    <View style={[styles.trend, { borderColor: `${tone}66`, backgroundColor: `${tone}14` }]}>
+      <View style={styles.trendHead}>
+        <Glyph name={rising ? 'trending-up' : 'trending-down'} size={22} color={tone} />
+        <View style={{ flexShrink: 1 }}>
+          <Text style={[styles.trendTitle, { color: tone }]}>
+            {rising ? tr('الاقتصاد في صعود', 'Economy rising') : tr('الاقتصاد في نزول', 'Economy falling')}
+          </Text>
+          <Text style={styles.sub}>
+            {money(trend.gdp)} · {tr('للفرد', 'per person')} {perCapita(trend.gdp, population)}
+          </Text>
+        </View>
+        {points.length > 1 ? (
+          <View style={styles.spark}>
+            {points.map((value, index) => {
+              const prev = points[index - 1] ?? value;
+              const height = high > low ? 4 + ((value - low) / (high - low)) * 22 : 14;
+              return <View key={index} style={[styles.sparkBar, { height, backgroundColor: value >= prev ? colors.success : colors.destructive }]} />;
+            })}
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.trendRow}>
+        <Text style={styles.trendCell}>{tr('أسبوع', 'Week')} <Text style={{ color: tone2(trend.weekly) }}>{signed(trend.weekly)}</Text></Text>
+        <Text style={styles.trendCell}>{tr('3 أشهر', '3 months')} <Text style={{ color: tone2(trend.quarter) }}>{signed(trend.quarter)}</Text></Text>
+        <Text style={styles.trendCell}>{tr('سنة', 'Year')} <Text style={{ color: tone2(trend.year) }}>{signed(trend.year)}</Text></Text>
+        <Text style={styles.trendCell}>{tr('النمو المتوقع', 'Outlook')} <Text style={{ color: tone2(trend.outlook) }}>{signed(trend.outlook)}{tr('/سنة', '/yr')}</Text></Text>
+        <Text style={styles.trendCell}>{tr('التضخم', 'Inflation')} <Text style={{ color: inflation > 0.06 ? colors.destructive : inflation > 0.035 ? colors.warning : colors.success }}>{percent(inflation, 1)}</Text></Text>
+      </View>
+      {nation.sanctions ? (
+        <Text style={[styles.trendNote, { color: colors.destructive }]}>
+          {tr(`عقوبات (${percent(nation.sanctions, 0)} من اقتصاد العالم)`, `Sanctions (${percent(nation.sanctions, 0)} of the world economy)`)}{sanctioners ? `: ${sanctioners}` : ''}
+        </Text>
+      ) : null}
+      {nation.blockade ? (
+        <Text style={[styles.trendNote, { color: colors.destructive }]}>
+          {tr(`حصار بحري ${percent(nation.blockade, 0)}: الموانئ مغلقة وصادرات النفط متوقفة جزئياً`, `Naval blockade ${percent(nation.blockade, 0)}: ports closed, oil exports partly halted`)}
+        </Text>
+      ) : null}
+      {rebuild > 1 ? (
+        <Text style={[styles.trendNote, { color: colors.warning }]}>
+          {tr(`أضرار تنتظر الإعمار: ${money(rebuild)}`, `Damage awaiting reconstruction: ${money(rebuild)}`)}
+          {nation.displaced ? tr(` · نازحون ${count(nation.displaced * 1e6)}`, ` · ${count(nation.displaced * 1e6)} displaced`) : ''}
+        </Text>
+      ) : nation.displaced ? (
+        <Text style={[styles.trendNote, { color: colors.warning }]}>{tr(`نازحون ${count(nation.displaced * 1e6)}`, `${count(nation.displaced * 1e6)} displaced`)}</Text>
+      ) : null}
+      {nation.bondDebt ? (
+        <Text style={styles.trendNote}>{tr(`سندات حرب مستحقة: ${money(nation.bondDebt)}`, `War bonds owed: ${money(nation.bondDebt)}`)}</Text>
+      ) : null}
+      <GrowthFactors world={world} nationId={nationId} />
+    </View>
+  );
+}
+
 export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, onStrengthen, onInvest }: Props) {
   const colors = useColors();
+  const [economyOf, setEconomyOf] = useState<string | null>(null);
   const playerId = world.playerId!;
   const territory = world.territories[territoryId];
   const owner = world.nations[territory?.ownerId ?? ''];
@@ -76,6 +218,10 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const peacePayer = (peaceWar?.initiatorId ?? peaceWar?.a) === playerId;
   const relation = getRelation(world, playerId, owner.id);
   const forces = forceSummary(owner.inventory);
+  const trend = gdpTrend(world, owner.id);
+  const rising = direction(trend) >= 0;
+  const population = nationPopulation(world, owner.id);
+  const showEconomy = economyOf === owner.id;
   const chokepoint = CHOKEPOINTS[territoryId];
   // الطرف الآخر في جبهة هذا الإقليم بالنسبة للاعب، أياً كان المهاجم أو المحتل.
   const contester = territory.contestedBy && world.nations[territory.contestedBy]?.alive ? territory.contestedBy : null;
@@ -91,180 +237,154 @@ export function CountryPanel({ campaign, world, territoryId, onAttack, onTrade, 
   const otherDue = other && otherAtWar ? peaceReparations(world, playerId, other) : 0;
   const otherPayer = (otherWar?.initiatorId ?? otherWar?.a) === playerId;
   const recentBattle = world.battles.find((battle) => battle.defenderId === owner.id && battle.defenderLosses);
+  const recentLosses = recentBattle
+    ? Object.values(recentBattle.defenderLosses ?? {}).reduce((n, v) => n + (v ?? 0), 0)
+    : 0;
+  const tone = mine ? colors.landPlayer : atWar ? colors.destructive : allied ? colors.landAlly : MUTED;
+  const status = mine ? tr('دولتك', 'Yours')
+    : atWar ? tr('حرب', 'At war')
+    : allied ? tr('حليف', 'Ally')
+    : `${Math.round(relation)} · ${relationLabel(relation)}`;
+  const kinds = [...new Set(sitesIn(territoryId).map((site) => site.kind))];
+  const peace = (to: string, due: number, payer: boolean) => (
+    <Action icon="handshake" color={colors.success}
+      label={payer && due > 0 ? money(due) : tr('سلام', 'Peace')}
+      disabled={payer && due > 0 && world.nations[playerId].treasury < due}
+      onPress={() => campaign.apply(proposePeace(world, playerId, to))} />
+  );
 
   return (
-    <View style={ui.gap}>
-      <View style={ui.row}>
-        <View style={[styles.mark, { backgroundColor: mine ? colors.landPlayer : atWar ? colors.destructive : allied ? colors.landAlly : colors.accent }]}>
-          <Ionicons name={mine ? 'flag' : atWar ? 'flame' : 'location-outline'} size={16} color="#FFFFFF" />
+    <View style={{ gap: 7 }}>
+      {/* الصف الأول: الاسم والحالة وصفات الأرض بأيقونات. */}
+      <View style={styles.header}>
+        <View style={[styles.mark, { backgroundColor: tone }]}>
+          <Glyph name={mine ? 'flag' : atWar ? 'fire' : allied ? 'shield-check' : 'map-marker'} size={15} color="#FFFFFF" />
         </View>
-        <View style={ui.flex}>
+        <View style={{ flexShrink: 1 }}>
           {/* أرض مضمومة لم تعد دولة: تظهر باسم الدولة التي ضمّتها فقط. */}
-          <Text style={[ui.strong, { color: colors.foreground, fontSize: 16 }]}>{occupied ? nationName(world, owner.id) : placeName(world, territoryId)}</Text>
-          {!occupied && territoryId !== owner.id ? (
-            <Text style={[ui.small, { color: colors.mutedForeground }]}>{nationName(world, owner.id)}</Text>
-          ) : null}
+          <Text style={styles.name} numberOfLines={1}>{occupied ? nationName(world, owner.id) : placeName(world, territoryId)}</Text>
+          {!occupied && territoryId !== owner.id ? <Text style={styles.sub} numberOfLines={1}>{nationName(world, owner.id)}</Text> : null}
+        </View>
+        <View style={[styles.status, { backgroundColor: `${tone}33`, borderColor: `${tone}88` }]}>
+          <Text style={[styles.statusText, { color: mine || atWar || allied ? '#FFFFFF' : INK }]} numberOfLines={1}>{status}</Text>
         </View>
       </View>
-      <View style={ui.wrap}>
-        {mine ? <Pill label={tr('دولتك', 'Your nation')} color={colors.landPlayer} /> : null}
-        {allied ? <Pill label={tr('حليف', 'Ally')} color={colors.landAlly} /> : null}
-        {atWar ? <Pill label={tr('في حرب معك', 'At war with you')} color={colors.destructive} /> : null}
-        {!mine && !allied && !atWar ? <Pill label={`${Math.round(relation)} · ${relationLabel(relation)}`} color={colors.mutedForeground} /> : null}
-        <Pill label={terrain.label} color={colors.warning} />
-        {terrain.river ? <Pill label={tr(`نهر ${terrain.river}`, `${terrain.river} river`)} color="#7FB3FF" /> : null}
-        {chokepoint ? <Pill label={chokepoint.name} color="#7FB3FF" /> : null}
-        {territory.reserves > 0 ? <Pill label={tr(`نفط ${territory.reserves.toFixed(0)} مليار برميل`, `Oil ${territory.reserves.toFixed(0)}B barrels`)} color={colors.warning} /> : null}
-        {alliancesOf(world, owner.id)
-          .filter((a) => a.kind === 'bloc')
-          .map((a) => (
-            <Pill key={a.id} label={say(a.name)} color={colors.mutedForeground} />
-          ))}
-      </View>
 
-      {contester ? (
-        <View style={[styles.front, { backgroundColor: colors.secondary }]}>
-          {contester ? (
-            <>
-              <View style={ui.row}>
-                <View style={[styles.dot, { backgroundColor: contester === playerId ? colors.landPlayer : colors.destructive }]} />
-                <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>
-                  {nationName(world, contester)} · {percent(1 - territory.control / 100, 0)}
-                </Text>
-                <Text style={[ui.small, { color: colors.mutedForeground }]}>{nationName(world, owner.id)} · {percent(territory.control / 100, 0)}</Text>
-                <View style={[styles.dot, { backgroundColor: mine ? colors.landPlayer : colors.mutedForeground }]} />
-              </View>
-              <View style={[styles.split, { backgroundColor: mine ? colors.landPlayer : colors.mutedForeground }]}>
-                <View style={{ width: `${100 - territory.control}%`, backgroundColor: contester === playerId ? colors.landPlayer : colors.destructive }} />
-              </View>
-            </>
-          ) : null}
-          {truceLeft ? (
-            <Text style={[ui.small, { color: colors.warning }]}>{tr(`⏸ هدنة · ${truceLeft} أسبوع`, `⏸ Truce · ${truceLeft} wk`)}</Text>
-          ) : myOp?.halted ? (
-            <Text style={[ui.small, { color: colors.warning }]}>{tr('⏸ قواتك تثبّت الخط', '⏸ Your troops hold the line')}</Text>
-          ) : null}
-          {other && otherAtWar ? (
-            <View style={ui.wrap}>
-              {myOp ? (
-                <Button compact tone="secondary" icon={myOp.halted ? 'play' : 'pause'} label={myOp.halted ? tr('استئناف التقدم', 'Resume advance') : tr('إيقاف التقدم', 'Halt advance')}
-                  onPress={() => campaign.apply(haltOperation(world, myOp.id, !myOp.halted))} />
-              ) : null}
-              <Button compact tone="secondary" icon="hourglass-outline" label={truceLeft ? tr(`هدنة ${truceLeft}أ`, `Truce ${truceLeft}w`) : tr('هدنة', 'Truce')} disabled={truceLeft > 0}
-                onPress={() => campaign.apply(proposeTruce(world, playerId, other))} />
-              <Button compact tone="success" icon="leaf-outline"
-                label={otherPayer && otherDue > 0 ? tr(`سلام · ${money(otherDue)}`, `Peace · ${money(otherDue)}`) : tr('سلام', 'Peace')}
-                disabled={otherPayer && otherDue > 0 && world.nations[playerId].treasury < otherDue}
-                onPress={() => campaign.apply(proposePeace(world, playerId, other))} />
-              {myOp ? (
-                <Button compact tone="danger" icon="return-down-back-outline" label={tr('انسحاب', 'Withdraw')}
-                  onPress={() => campaign.apply(withdrawOperation(world, myOp.id))} />
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
-      {mine ? (
-        <View style={ui.row}>
-          <View style={ui.flex}><Button compact icon="construct-outline" label={tr('تقوية الجيش', 'Strengthen army')} onPress={onStrengthen} /></View>
-          <View style={ui.flex}><Button compact tone="secondary" icon="trending-up-outline" label={tr('استثمار', 'Invest')} onPress={onInvest} /></View>
-        </View>
-      ) : (
-        <View style={ui.gap}>
-          {!allied ? (
-            <Button tone="danger" icon="flash" label={atWar ? tr('هجوم جديد', 'New attack') : tr('تجهيز هجوم', 'Prepare attack')} onPress={() => onAttack(territoryId)} />
-          ) : null}
-          <View style={ui.wrap}>
-            {atWar && !(other && contester) ? (
-              <Button
-                compact
-                tone="success"
-                icon="leaf-outline"
-                label={peacePayer && peaceDue > 0 ? tr(`سلام · ${money(peaceDue)}`, `Peace · ${money(peaceDue)}`) : tr('عرض سلام', 'Offer peace')}
-                disabled={peacePayer && peaceDue > 0 && world.nations[playerId].treasury < peaceDue}
-                onPress={() => campaign.apply(proposePeace(world, playerId, owner.id))}
-              />
-            ) : null}
-            {!allied && !atWar ? (
-              <Button compact tone="success" icon="people-outline" label={tr('تحالف', 'Alliance')} onPress={() => campaign.apply(proposeAlliance(world, playerId, owner.id))} />
-            ) : null}
-            {!atWar ? (
-              <Button
-                compact
-                tone="secondary"
-                icon="chatbubbles-outline"
-                label={tr(`بعثة · ${money(diplomacyCost(world, playerId))}`, `Mission · ${money(diplomacyCost(world, playerId))}`)}
-                onPress={() => campaign.apply(improveRelations(world, playerId, owner.id))}
-              />
-            ) : null}
-            {!atWar && !world.nations[playerId].intelPartners.includes(owner.id) ? (
-              <Button compact tone="secondary" icon="eye-outline" label={tr('تبادل معلومات', 'Share intel')} onPress={() => campaign.apply(signIntelPact(world, playerId, owner.id))} />
-            ) : null}
-            {!atWar ? <Button compact tone="secondary" icon="cart-outline" label={tr('شراء أسلحة', 'Buy weapons')} onPress={() => onTrade(owner.id)} /> : null}
-          </View>
-        </View>
-      )}
-
-      {sitesIn(territoryId).length ? (
-        <View style={{ gap: 4 }}>
-          <Text style={[ui.strong, { color: colors.foreground }]}>{tr('الثروات الطبيعية', 'Natural resources')}</Text>
-          {sitesIn(territoryId).map((site, index) => (
-            <View key={index} style={[ui.row, { gap: 6 }]}>
-              <View style={[styles.siteDot, { backgroundColor: SITE_COLORS[site.kind] }]} />
-              <Text style={[ui.small, { color: colors.mutedForeground, flex: 1 }]}>
-                {RESOURCE_LABELS[site.kind]} · {site.name}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      <Line label={tr('اقتصاد الدولة', 'Economy')} value={money(nationGdp(world, owner.id))} />
-      <Line label={tr('القوة العسكرية', 'Military power')} value={power(militaryPower(world, owner.id))} />
-      {recentBattle ? (
-        <View style={{ gap: 5 }}>
-          <Text style={[ui.small, { color: colors.destructive }]}>
-            {tr(`آخر خسائرها · الأسبوع ${recentBattle.tick}`, `Latest losses · week ${recentBattle.tick}`)}
-            {recentBattle.defenderPowerBefore !== undefined && recentBattle.defenderPowerAfter !== undefined
-              ? tr(` · القوة ${power(recentBattle.defenderPowerBefore)} ← ${power(recentBattle.defenderPowerAfter)}`, ` · strength ${power(recentBattle.defenderPowerBefore)} → ${power(recentBattle.defenderPowerAfter)}`) : ''}
-          </Text>
-          <View style={styles.forces}>
-            {forceSummary(Object.fromEntries(Object.entries(recentBattle.defenderLosses ?? {}).filter(([, n]) => (n ?? 0) > 0)) as Inventory).map(({ category, total }) => (
-              <View key={category} style={[styles.force, { backgroundColor: `${colors.destructive}22` }]}>
-                <Glyph name={CATEGORY_ICONS[category]} size={14} color={colors.destructive} />
-                <Text style={[styles.forceValue, { color: colors.destructive }]}>−{count(total)}</Text>
-              </View>
-            ))}
-          </View>
-        </View>
-      ) : null}
-      <Line label={tr('دفاع التضاريس', 'Terrain defence')} value={`+${terrain.defense}%`} />
-      <View style={{ gap: 4 }}>
-        <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('السيطرة على الإقليم', 'Control of territory')} {percent(territory.control / 100, 0)}</Text>
-        <ProgressBar value={territory.control / 100} color={territory.control < 50 ? colors.destructive : colors.success} />
-      </View>
-
-      <Text style={[ui.strong, { color: colors.foreground }]}>{mine ? tr('قواتك الحالية', 'Your forces') : tr('قواتها الحالية', 'Its forces')}</Text>
-      <View style={styles.forces}>
-        {forces.map(({ category, total }) => (
-          <View key={category} style={[styles.force, { backgroundColor: colors.secondary }]} accessibilityLabel={CATEGORY_LABELS[category]}>
-            <Glyph name={CATEGORY_ICONS[category]} size={15} color={colors.mutedForeground} />
-            <Text style={[styles.forceValue, { color: colors.foreground }]}>{count(total)}</Text>
-          </View>
+      {/* الصف الثاني: أرقام مختصرة بأيقونات، تمرَّر أفقياً إن زادت. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setEconomyOf(showEconomy ? null : owner.id);
+          }}
+          accessibilityRole="button"
+          style={showEconomy ? styles.tileActive : undefined}
+        >
+          <Tile
+            icon={rising ? 'trending-up' : 'trending-down'}
+            value={money(nationGdp(world, owner.id))}
+            color={rising ? colors.success : colors.destructive}
+            label={tr('الاقتصاد', 'Economy')}
+          />
+        </Pressable>
+        <Tile icon="account-multiple" value={count(population * 1e6)} label={tr('السكان', 'Population')} />
+        <Tile icon="account-cash" value={perCapita(nationGdp(world, owner.id), population)} label={tr('الناتج للفرد', 'GDP per person')} />
+        {owner.sanctions ? <Tile icon="cancel" value={percent(owner.sanctions, 0)} color={colors.destructive} label={tr('عقوبات', 'Sanctions')} /> : null}
+        {owner.blockade ? <Tile icon="ferry" value={percent(owner.blockade, 0)} color={colors.destructive} label={tr('حصار بحري', 'Blockade')} /> : null}
+        {inflationOf(owner) > 0.04 ? <Tile icon="cash-minus" value={percent(inflationOf(owner), 0)} color={colors.warning} label={tr('التضخم', 'Inflation')} /> : null}
+        <Tile icon="shield-half-full" value={power(militaryPower(world, owner.id))} label={tr('القوة', 'Power')} />
+        <Tile icon={TERRAIN_ICONS[terrain.key]} value={`+${terrain.defense}%`} color={colors.warning} label={terrain.label} />
+        {territory.control < 100 ? (
+          <Tile icon="flag-variant" value={percent(territory.control / 100, 0)} color={territory.control < 50 ? colors.destructive : colors.success} label={tr('السيطرة', 'Control')} />
+        ) : null}
+        {territory.reserves > 0 ? <Tile icon="barrel" value={`${territory.reserves.toFixed(0)}B`} color="#F5A524" label={tr('احتياطي النفط', 'Oil reserves')} /> : null}
+        {kinds.filter((kind) => kind !== 'oil').map((kind) => (
+          <Tile key={kind} icon={SITE_ICONS[kind].icon} value="" color={SITE_ICONS[kind].color} label={RESOURCE_LABELS[kind]} />
         ))}
-      </View>
+        {chokepoint ? <Tile icon="anchor" value="" color="#7FB3FF" label={chokepoint.name} /> : null}
+        {recentLosses ? <Tile icon="target" value={`−${count(recentLosses)}`} color={colors.destructive} label={tr('آخر خسائرها', 'Latest losses')} /> : null}
+        {forces.slice(0, 6).map(({ category, total }) => (
+          <Tile key={category} icon={CATEGORY_ICONS[category]} value={count(total)} label={CATEGORY_LABELS[category]} />
+        ))}
+      </ScrollView>
 
+      {showEconomy ? <EconomyTrend world={world} nationId={owner.id} trend={trend} population={population} /> : null}
+
+      {/* جبهة داخل الإقليم: شريط السيطرة بين الطرفين وأزرار الجبهة على نفس السطر. */}
+      {contester ? (
+        <View style={styles.front}>
+          <Text style={[styles.frontPct, { color: contester === playerId ? colors.landPlayer : colors.destructive }]}>{percent(1 - territory.control / 100, 0)}</Text>
+          <View style={[styles.split, { backgroundColor: mine ? colors.landPlayer : '#5B6B7D' }]}>
+            <View style={{ width: `${100 - territory.control}%`, backgroundColor: contester === playerId ? colors.landPlayer : colors.destructive }} />
+          </View>
+          <Text style={[styles.frontPct, { color: MUTED }]}>{percent(territory.control / 100, 0)}</Text>
+          {truceLeft ? <Glyph name="timer-sand" size={14} color={colors.warning} /> : myOp?.halted ? <Glyph name="pause-circle" size={14} color={colors.warning} /> : null}
+        </View>
+      ) : null}
+
+      {/* الصف الأخير: كل الأفعال أيقونات بكلمة واحدة في سطر واحد. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
+        {mine ? (
+          <>
+            <Action strong icon="shield-plus" label={tr('الجيش', 'Army')} color={colors.landPlayer} onPress={onStrengthen} />
+            <Action icon="trending-up" label={tr('استثمار', 'Invest')} color={colors.success} onPress={onInvest} />
+          </>
+        ) : null}
+        {!mine && !allied ? (
+          <Action strong icon="lightning-bolt" label={tr('هجوم', 'Attack')} color={colors.destructive} onPress={() => onAttack(territoryId)} />
+        ) : null}
+        {other && otherAtWar && myOp ? (
+          <Action icon={myOp.halted ? 'play' : 'pause'} label={myOp.halted ? tr('تقدّم', 'Advance') : tr('ثبّت', 'Hold')} color={colors.warning}
+            onPress={() => campaign.apply(haltOperation(world, myOp.id, !myOp.halted))} />
+        ) : null}
+        {other && otherAtWar ? (
+          <Action icon="timer-sand" label={truceLeft ? `${truceLeft}w` : tr('هدنة', 'Truce')} color={colors.warning} disabled={truceLeft > 0}
+            onPress={() => campaign.apply(proposeTruce(world, playerId, other))} />
+        ) : null}
+        {other && otherAtWar ? peace(other, otherDue, otherPayer) : atWar ? peace(owner.id, peaceDue, peacePayer) : null}
+        {other && otherAtWar && myOp ? (
+          <Action icon="undo-variant" label={tr('انسحاب', 'Pull out')} color={colors.destructive}
+            onPress={() => campaign.apply(withdrawOperation(world, myOp.id))} />
+        ) : null}
+        {!mine && !allied && !atWar ? (
+          <Action icon="account-multiple-plus" label={tr('تحالف', 'Ally')} color={colors.success} onPress={() => campaign.apply(proposeAlliance(world, playerId, owner.id))} />
+        ) : null}
+        {!mine && !atWar ? (
+          <Action icon="message-text" label={money(diplomacyCost(world, playerId))} color="#7FB3FF" onPress={() => campaign.apply(improveRelations(world, playerId, owner.id))} />
+        ) : null}
+        {!mine && !atWar && !world.nations[playerId].intelPartners.includes(owner.id) ? (
+          <Action icon="eye" label={tr('استخبارات', 'Intel')} color="#7FB3FF" onPress={() => campaign.apply(signIntelPact(world, playerId, owner.id))} />
+        ) : null}
+        {!mine && !atWar ? <Action icon="cart" label={tr('شراء', 'Buy')} color="#C9D6E6" onPress={() => onTrade(owner.id)} /> : null}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  siteDot: { width: 9, height: 9, borderRadius: 5, borderWidth: 1, borderColor: '#F5C542' },
-  mark: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  forces: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  front: { borderRadius: 11, padding: 8, gap: 6 },
-  dot: { width: 9, height: 9, borderRadius: 5 },
-  split: { height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
-  force: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 5, paddingHorizontal: 8, borderRadius: 9 },
-  forceValue: { fontSize: 13, fontWeight: '800' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingEnd: 34 },
+  mark: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  name: { color: INK, fontSize: 15, fontWeight: '800', textAlign: 'auto' },
+  sub: { color: MUTED, fontSize: 10, textAlign: 'auto' },
+  status: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 1 },
+  statusText: { fontSize: 10, fontWeight: '800' },
+  strip: { gap: 5, paddingEnd: 4 },
+  tile: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 7, height: 26 },
+  tileText: { fontSize: 11, fontWeight: '800' },
+  tileActive: { borderRadius: 9, borderWidth: 1, borderColor: '#FFFFFF55' },
+  trend: { borderWidth: 1, borderRadius: 12, padding: 8, gap: 6 },
+  trendHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  trendTitle: { fontSize: 13, fontWeight: '800', textAlign: 'auto' },
+  trendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 },
+  trendCell: { color: MUTED, fontSize: 11, fontWeight: '700' },
+  trendNote: { color: MUTED, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
+  spark: { marginStart: 'auto', flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: 26 },
+  sparkBar: { width: 3, borderRadius: 1.5 },
+  front: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  frontPct: { fontSize: 11, fontWeight: '800', minWidth: 30, textAlign: 'center' },
+  split: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
+  actions: { gap: 6, paddingEnd: 4 },
+  action: { width: 62, height: 50, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  actionStrong: { width: 86 },
+  actionText: { fontSize: 10, fontWeight: '800' },
 });

@@ -1,4 +1,5 @@
 import { UNITS } from './data/units';
+import { UNMAINTAINED_MAX_PENALTY, UNMAINTAINED_WEEKLY_PENALTY } from './economy';
 import { nationGdp } from './world';
 import type { Inventory, Nation, UnitDef, UnitId, World } from './types';
 
@@ -6,12 +7,16 @@ import type { Inventory, Nation, UnitDef, UnitId, World } from './types';
 export const VICTORY_SHARE = 0.6;
 
 export function unitPower(def: UnitDef): number {
-  return def.ground + def.defense * 0.5 + def.air + def.antiAir * 0.3;
+  return def.ground + def.defense * 0.5 + def.air + def.antiAir * 0.3 + def.naval * 0.5;
 }
 
 export function combatMultiplier(nation: Nation): number {
   const intel = Math.min(0.15, nation.intelPartners.length * 0.05);
-  return 1 + (nation.techLevel - 1) * 0.05 + intel;
+  const unmaintained = Math.min(
+    UNMAINTAINED_MAX_PENALTY,
+    (nation.unmaintainedWeeks ?? 0) * UNMAINTAINED_WEEKLY_PENALTY,
+  );
+  return 1 + (nation.techLevel - 1) * 0.05 + intel - unmaintained;
 }
 
 export function inventoryPower(inventory: Inventory): number {

@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Chip, Glyph, ProgressBar, ui, type GlyphName } from '@/components/campaign/ui';
 import { money, percent } from '@/components/campaign/format';
 import {
+  COMMAND_GDP_SHARE,
   INVESTMENT_LABELS,
   MAX_LEVEL,
   OIL,
@@ -20,11 +21,20 @@ import {
   territoriesOf,
   weeklyIncome,
   weeklyUpkeep,
+  inflationOf,
+  issueWarBonds,
+  warBondsAmount,
+  warBondsBlocker,
   type InvestmentKind,
   type World,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
+import { GrowthFactors } from './GrowthFactors';
 import type { Campaign } from '@/hooks/useCampaign';
+
+function GrowthFactorsBox({ world, nationId }: { world: World; nationId: string }) {
+  return <View style={{ flex: 1 }}><GrowthFactors world={world} nationId={nationId} /></View>;
+}
 
 const SPENDING = [0.01, 0.02, 0.035, 0.05, 0.08, 0.12];
 const KIND_ICONS: Record<InvestmentKind, GlyphName> = {
@@ -66,9 +76,9 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
   const nation = world.nations[playerId];
   const assets = nationAssetIncome(world, playerId);
   const income = weeklyIncome(world, nation);
-  const upkeep = weeklyUpkeep(nation.inventory);
+  const upkeep = weeklyUpkeep(world, nation);
   const trade = allianceTrade(world, playerId);
-  const net = income + assets.total + trade.weekly - upkeep;
+  const net = income + assets.total + trade.weekly - upkeep.total;
   const territories = territoriesOf(world, playerId).sort((a, b) =>
     a.id === focusId ? -1 : b.id === focusId ? 1 : b.gdp - a.gdp,
   );
@@ -94,8 +104,43 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
         <Stat icon="anchor" value={money(assets.port)} label={tr('الموانئ', 'Ports')} tone={assets.port ? colors.success : undefined} />
         <Stat icon="pickaxe" value={money(assets.mining)} label={tr('المناجم', 'Mines')} tone={assets.mining ? colors.success : undefined} />
         <Stat icon="handshake" value={`${trade.weekly ? '+' : ''}${money(trade.weekly)}`} label={tr('تجارة الحلفاء', 'Ally trade')} tone={trade.weekly ? colors.success : undefined} />
-        <Stat icon="wrench" value={`−${money(upkeep)}`} label={tr('الصيانة', 'Upkeep')} tone={colors.destructive} />
+        <Stat icon="wrench" value={`−${money(upkeep.total)}`} label={tr('تكاليف القيادة', 'Command costs')} tone={colors.destructive} />
+        <Stat icon="cash-minus" value={percent(inflationOf(nation), 1)} label={tr('التضخم', 'Inflation')} tone={inflationOf(nation) > 0.06 ? colors.destructive : inflationOf(nation) > 0.035 ? colors.warning : colors.success} />
+        {nation.sanctions ? <Stat icon="cancel" value={percent(nation.sanctions, 0)} label={tr('عقوبات', 'Sanctions')} tone={colors.destructive} /> : null}
+        {nation.blockade ? <Stat icon="ferry" value={percent(nation.blockade, 0)} label={tr('حصار بحري', 'Blockade')} tone={colors.destructive} /> : null}
+        {nation.bondDebt ? <Stat icon="file-document-outline" value={money(nation.bondDebt)} label={tr('سندات مستحقة', 'Bonds owed')} tone={colors.warning} /> : null}
       </View>
+
+      <View style={[styles.trade, { backgroundColor: colors.secondary }]}>
+        <GrowthFactorsBox world={world} nationId={playerId} />
+      </View>
+
+      {warBondsBlocker(world, nation) !== tr('سندات الحرب تُطرح فقط أثناء الحرب.', 'War bonds can only be issued in wartime.') ? (
+        <View style={[styles.trade, { backgroundColor: colors.secondary }]}>
+          <Glyph name="file-document-outline" size={14} color={colors.warning} />
+          <Text style={[styles.tradeText, { color: colors.foreground }]} numberOfLines={3}>
+            {warBondsBlocker(world, nation) ?? tr(
+              `سندات حرب: +${money(warBondsAmount(world, playerId))} فوراً، تُسدَّد ${money(warBondsAmount(world, playerId) * 1.2)} على سنوات، وترفع التضخم.`,
+              `War bonds: +${money(warBondsAmount(world, playerId))} now, ${money(warBondsAmount(world, playerId) * 1.2)} repaid over years; raises inflation.`,
+            )}
+          </Text>
+          <Pressable
+            disabled={!!warBondsBlocker(world, nation)}
+            onPress={() => campaign.apply(issueWarBonds(world, playerId))}
+            style={[styles.upgrade, { backgroundColor: warBondsBlocker(world, nation) ? colors.secondary : colors.warning, opacity: warBondsBlocker(world, nation) ? 0.55 : 1 }]}
+            accessibilityLabel={tr('طرح سندات حرب', 'Issue war bonds')}
+          >
+            <Text style={[styles.upgradeText, { color: colors.primaryForeground }]}>{tr('طرح', 'Issue')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <Text style={[ui.small, { color: colors.mutedForeground }]}>
+        {tr(
+          `تكاليف القيادة: حصة من ميزانية الدفاع تصل إلى ${percent(COMMAND_GDP_SHARE, 0)} من الناتج سنوياً (${money(upkeep.gdp)} أسبوعياً) + ${money(upkeep.units)} عن الوحدات، ويرتفع سعر الوحدة كلما كبر السلاح. إن عجزت الخزينة يبقى الجيش دون صيانة وتراجع جاهزيته.`,
+          `Command costs: a share of the defence budget, up to ${percent(COMMAND_GDP_SHARE, 0)} of GDP a year (${money(upkeep.gdp)} weekly) + ${money(upkeep.units)} for the units, with the per-unit price rising as the arsenal grows. If the treasury falls short the army goes unmaintained and its readiness drops.`,
+        )}
+      </Text>
 
       {trade.partners.length ? (
         // كل حليف يفتح سوقه: تظهر حصة كل شريك من دخل التجارة ونمو الاقتصاد الإضافي.

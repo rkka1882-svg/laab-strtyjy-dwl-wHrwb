@@ -1,8 +1,8 @@
 import { bi, labels, say, tr } from './i18n';
-import { CHOKEPOINTS } from './data/assets';
+import { CHOKEPOINTS, hasCoast } from './data/assets';
 import { CAPITALS } from './data/cities';
 import { miningBase } from './data/resources';
-import { UNITS, canDeployOverseas, isAirUnit, isOccupyingUnit } from './data/units';
+import { UNITS, canDeployOverseas, isAirUnit, isNavalUnit, isOccupyingUnit } from './data/units';
 import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
 import { combatMultiplier, militaryPower, powerStandings } from './power';
@@ -10,8 +10,10 @@ import { weeklyIncome } from './economy';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
+import { isMobilized } from './mobilization';
 import { oilOutput } from './investments';
 import { estimateAttrition } from './attrition';
+import { REBUILDABLE_SHARE, warDeclarationShock } from './wareconomy';
 import {
   addUnits,
   adjustRelation,
@@ -327,6 +329,13 @@ export function isEncircled(world: World, territoryId: string): boolean {
   return neighbors.length > 0 && !neighbors.some((id) => world.territories[id]?.ownerId === owner.id);
 }
 
+/** Weeks the defender needs to bring its whole army to an invaded border. */
+export const RALLY_WEEKS = 4;
+/** General mobilization: the attacker advances at this share of its normal pace… */
+export const MOBILIZED_PROGRESS = 0.45;
+/** …against a defence stiffened by masses of fresh conscripts. */
+export const MOBILIZED_DEFENSE = 1.2;
+
 /**
  * The garrison defending a territory, plus air and border units from the owner's allies.
  * An army is in one place at a time: every extra front under attack thins each garrison.
@@ -339,16 +348,27 @@ export function defenders(world: World, territoryId: string, attackerId: string)
   const fronts = Math.max(1, frontsAgainst(world, owner.id, territoryId));
   const groundSplit = 1 / (1 + 0.75 * (fronts - 1));
   const airSplit = 1 / (1 + 0.4 * (fronts - 1));
+  const invasion = (world.operations ?? []).find(
+    (op) => op.status === 'active' && op.territoryId === territoryId && op.attackerId === attackerId,
+  );
+  const rally = invasion ? Math.min(1, (world.tick - invasion.startedTick) / RALLY_WEEKS) : 0;
   const idle = (nationId: string): Inventory => {
     const reserved = committedForce(world, nationId);
     return Object.fromEntries(entries(world.nations[nationId].inventory)
       .map(([id, n]) => [id, Math.max(0, n - (reserved[id] ?? 0))])) as Inventory;
   };
+  const coastal = hasCoast(territoryId);
   const garrison = scale(idle(owner.id), (unitId) => {
     const category = UNITS[unitId].category;
+    // Fleets guard the coasts; an inland province sees none of them.
+    if (isNavalUnit(unitId)) return coastal ? (home ? 0.6 : 0.3) * airSplit : 0;
     if (category === 'airDefense') return (home ? 0.6 : 0.25) * groundSplit;
     if (isAirUnit(unitId)) return (home ? 0.5 : 0.25) * airSplit;
-    return (home ? 0.5 : 0.2) * groundSplit;
+    // The defender reacts: over the first weeks of an invasion its army leaves the barracks
+    // and rushes to the threatened border, until most of it stands on the front.
+    const base = home ? 0.5 : 0.2;
+    const peak = home ? 0.85 : 0.5;
+    return (base + (peak - base) * rally) * groundSplit;
   });
   const contributors: Contributor[] = [{ nationId: owner.id, force: garrison }];
   for (const allyId of alliesOf(world, owner.id)) {
@@ -360,6 +380,7 @@ export function defenders(world: World, territoryId: string, attackerId: string)
     const support = scale(idle(allyId), (unitId) => {
       const category = UNITS[unitId].category;
       if (category === 'fighter' || category === 'drone') return 0.1 * busy;
+      if (coastal && isNavalUnit(unitId)) return 0.08 * busy;
       if (borders && isOccupyingUnit(unitId)) return 0.08 * busy;
       return 0;
     });
@@ -369,7 +390,7 @@ export function defenders(world: World, territoryId: string, attackerId: string)
 }
 
 /** Battlefield conditions shown on the map as icons and folded into every engagement. */
-export type BattleCondition = 'combined' | 'unbalanced' | 'entrenched' | 'fatigue' | 'urban' | 'winter' | 'mud' | 'supply' | 'collapse';
+export type BattleCondition = 'combined' | 'unbalanced' | 'entrenched' | 'fatigue' | 'urban' | 'winter' | 'mud' | 'supply' | 'collapse' | 'mobilized';
 
 export type Conditions = {
   list: BattleCondition[];
@@ -393,6 +414,9 @@ const SUPPLY_RATES: Record<UnitCategory, { fuel: number; ammunition: number }> =
   bomber: { fuel: 0.016, ammunition: 0.006 },
   drone: { fuel: 0.006, ammunition: 0.003 },
   airDefense: { fuel: 0.003, ammunition: 0.004 },
+  warship: { fuel: 0.008, ammunition: 0.005 },
+  submarine: { fuel: 0.004, ammunition: 0.003 },
+  carrier: { fuel: 0.01, ammunition: 0.008 },
 };
 
 function routeToFront(world: World, nationId: string, startId: string | null, mode: AttackMode): {
@@ -605,6 +629,12 @@ export function battleConditions(
     out.attack *= 0.85;
     if (!out.list.includes('supply')) out.list.push('supply');
   }
+  // التعبئة العامة: الأرض تمتلئ بمجندين جدد يسدّون كل ثغرة، فيتباطأ الزحف كثيراً.
+  if (isMobilized(world, defender) && ground) {
+    out.progress *= MOBILIZED_PROGRESS;
+    out.defense *= MOBILIZED_DEFENSE;
+    out.list.push('mobilized');
+  }
   // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
   if (territory.contestedBy === attackerId && territory.control < 25) {
     out.defenderLosses *= 1.5;
@@ -619,6 +649,8 @@ type Evaluation = {
   ratio: number;
   airSuperiority: number;
   aaFactor: number;
+  /** Attacker's control of the sea off the target coast, 0–1 (0.5 when no fleet is involved). */
+  seaControl: number;
 };
 
 function evaluate(
@@ -652,6 +684,18 @@ function evaluate(
   }
   const airSuperiority = (airA + 1) / (airA + airD + 0.5 * aaD + 1);
   const aaFactor = aaD / (aaD + strikeA * 0.5 + 1);
+  // معركة البحر: الأساطيل تتصارع على السيطرة قبل أن تقصف السفن الساحل.
+  let navalA = 0;
+  let navalD = 0;
+  for (const { nationId, force } of attackers) {
+    const mult = combatMultiplier(world.nations[nationId]);
+    for (const [unitId, count] of entries(force)) navalA += UNITS[unitId].naval * count * mult;
+  }
+  for (const { nationId, force } of defending) {
+    const mult = combatMultiplier(world.nations[nationId]);
+    for (const [unitId, count] of entries(force)) navalD += UNITS[unitId].naval * count * mult;
+  }
+  const seaControl = navalA + navalD > 0 ? (navalA + 1) / (navalA + navalD + 1) : 0.5;
 
   let attackPower = 0;
   for (const { nationId, force } of attackers) {
@@ -663,6 +707,8 @@ function evaluate(
         const exposure = def.category === 'drone' ? 1.2 : 1 - def.stealth;
         const penetration = airSuperiority * Math.max(0, 1 - aaFactor * exposure);
         attackPower += def.ground * count * terrainMod * penetration * mult;
+      } else if (isNavalUnit(unitId)) {
+        attackPower += def.ground * count * (strategy.attack[def.category] ?? 1) * seaControl * mult;
       } else {
         attackPower += def.ground * count * terrainMod * MODE_LAND_MOD[mode] * mult;
       }
@@ -675,6 +721,8 @@ function evaluate(
       const def = UNITS[unitId];
       if (isAirUnit(unitId)) {
         defensePower += def.ground * count * (1 - airSuperiority) * 0.6 * mult;
+      } else if (isNavalUnit(unitId)) {
+        defensePower += def.defense * count * (0.4 + 0.6 * (1 - seaControl)) * mult;
       } else {
         defensePower += def.defense * count * defenseModifier(terrain, def.category, strategy.terrainExposure) * mult;
       }
@@ -688,6 +736,7 @@ function evaluate(
     ratio: attackPower / Math.max(defensePower, 0.001),
     airSuperiority,
     aaFactor,
+    seaControl,
   };
 }
 
@@ -730,10 +779,16 @@ export function validateForce(
         : tr(`لا تملك هذا العدد من ${UNITS[unitId].name}.`, `You don't have that many ${UNITS[unitId].name}.`);
     }
   }
+  if (!hasCoast(territoryId)) {
+    const ship = units.find(([unitId]) => isNavalUnit(unitId));
+    if (ship) {
+      return tr(`${UNITS[ship[0]].name} لا تصل: الإقليم بلا ساحل بحري.`, `${UNITS[ship[0]].name} cannot reach: the territory has no sea coast.`);
+    }
+  }
   if (mode === 'overseas') {
     const blocked = units.find(([unitId]) => !canDeployOverseas(unitId));
     if (blocked) {
-      return tr(`${UNITS[blocked[0]].name} لا تصل: الإقليم ليس على حدودك ولا حدود حليف. استخدم الطيران والكوماندوز فقط.`, `${UNITS[blocked[0]].name} cannot reach: the territory borders neither you nor an ally. Use aircraft and commandos only.`);
+      return tr(`${UNITS[blocked[0]].name} لا تصل: الإقليم ليس على حدودك ولا حدود حليف. استخدم الطيران والسفن والكوماندوز فقط.`, `${UNITS[blocked[0]].name} cannot reach: the territory borders neither you nor an ally. Use aircraft, ships and commandos only.`);
     }
   }
   return null;
@@ -805,7 +860,7 @@ function forecastEngagement(
       groundModifier: () => 1,
     })),
     {
-      ongoing, airSuperiority: evaluation.airSuperiority, aaFactor: evaluation.aaFactor,
+      ongoing, airSuperiority: evaluation.airSuperiority, aaFactor: evaluation.aaFactor, seaControl: evaluation.seaControl,
       attackerExposure: strategy.attackerLossMult * (strategyKey === 'blitz' && evaluation.airSuperiority < 0.5 ? 1.35 : 1),
       defenderExposure: strategy.defenderLossMult * conditions.defenderLosses / (1 + terrain.defense / 100 * 0.6),
       suppression: strategy.airSuppression,
@@ -942,6 +997,8 @@ function applyWarDamage(
   invalidateAggregates(world);
 
   const damage = before - territory.gdp;
+  // Most of what bombs destroy can be rebuilt once the front moves on.
+  if (damage > 0) territory.warDamage = (territory.warDamage ?? 0) + damage * REBUILDABLE_SHARE;
   if (battle.target === 'capital') {
     for (const nation of Object.values(world.nations)) {
       if (nation.alive && nation.id !== battle.attackerId) adjustRelation(world, battle.attackerId, nation.id, -2);
@@ -989,6 +1046,7 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
     [attackerId, targetId],
   );
   if (greatPowerWar) world.oilPrice = Math.min(150, world.oilPrice + 2);
+  warDeclarationShock(world, attackerId, targetId, greatPowerWar);
 
   const joined: string[] = [];
   for (const allyId of alliesOf(world, targetId)) {

@@ -8,6 +8,8 @@ import {
   MAX_CONCURRENT_OPERATIONS,
   availableTargets,
   canDeployOverseas,
+  hasCoast,
+  isNavalUnit,
   strategyFit,
   committedForce,
   launchOptions,
@@ -80,6 +82,7 @@ const CONDITION_ICONS: Record<BattleCondition, { icon: GlyphName; good: boolean 
   mud: { icon: 'water', good: false },
   supply: { icon: 'truck-alert', good: false },
   collapse: { icon: 'flag-outline', good: true },
+  mobilized: { icon: 'account-group', good: false },
 };
 
 
@@ -194,7 +197,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         ),
     [nation.inventory, committed],
   );
-  const usable = (unitId: UnitId) => mode !== 'overseas' || canDeployOverseas(unitId);
+  // Ships reach only a coast; anything else needs a land border unless it can cross the sea.
+  const usable = (unitId: UnitId) =>
+    (mode !== 'overseas' || canDeployOverseas(unitId)) && !(isNavalUnit(unitId) && territoryId && !hasCoast(territoryId));
   const clampedForce = useMemo(() => {
     const next: Inventory = {};
     if (!force) {
@@ -210,7 +215,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     }
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [force, available, mode]);
+  }, [force, available, mode, territoryId]);
   const categories = useMemo(() => {
     const rows = new Map<UnitCategory, { free: number; units: UnitId[] }>();
     for (const [unitId, , free] of available) {
@@ -222,7 +227,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     }
     return CATEGORY_ORDER.filter((c) => rows.has(c)).map((category) => ({ category, ...rows.get(category)! }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available, mode]);
+  }, [available, mode, territoryId]);
   const preview = territoryId ? previewBattle(world, playerId, territoryId, clampedForce, plan) : null;
   const defenderId = territoryId ? world.territories[territoryId].ownerId : null;
   const declaresWar = !!defenderId && !isAtWar(world, playerId, defenderId);
@@ -371,6 +376,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
       <View style={styles.presets}>
         <Chip label={tr('تصفير', 'Reset')} active={!deployed} onPress={() => setForce({})} />
         <Chip label={tr('جوي فقط', 'Air only')} active={false} onPress={() => preset(0.5, (id) => ['drone', 'fighter', 'bomber'].includes(UNITS[id].category))} />
+        {available.some(([unitId, , free]) => free > 0 && isNavalUnit(unitId) && usable(unitId)) ? (
+          <Chip label={tr('بحري فقط', 'Navy only')} active={false} onPress={() => preset(0.5, isNavalUnit)} />
+        ) : null}
       </View>
 
       {categories.length ? (

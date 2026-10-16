@@ -89,6 +89,11 @@ export const LANDLOCKED = new Set([
   '716', '795',
 ]);
 
+/** Whether the land has a sea coast: ships can be based there and can reach it. */
+export function hasCoast(territoryId: string): boolean {
+  return !LANDLOCKED.has(territoryId);
+}
+
 // Waterway names follow the chosen language.
 for (const point of Object.values(CHOKEPOINTS)) {
   const arabic = point.name;

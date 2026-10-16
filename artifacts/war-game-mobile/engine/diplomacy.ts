@@ -1,5 +1,5 @@
 import { bi, say, tr } from './i18n';
-import { UNITS } from './data/units';
+import { UNITS, isNavalUnit } from './data/units';
 import { militaryPower } from './power';
 import { chance } from './rng';
 import { peaceReparations, settlePeaceReparations } from './repairs';
@@ -16,6 +16,7 @@ import {
   nationName,
   newId,
   truceWeeks,
+  nationHasCoast,
 } from './world';
 import type { ActionResult, UnitId, World } from './types';
 
@@ -150,6 +151,9 @@ export function requestLicense(world: World, buyerId: string, sellerId: string, 
   if (!capacity) return { world, ok: false, message: tr(`${nationName(world, sellerId)} لا تصنع هذه الوحدة.`, `${nationName(world, sellerId)} does not make this unit.`) };
   if (NO_LICENSE.has(unitId) || UNITS[unitId].export === 'never') {
     return { world, ok: false, message: tr('تقنية استراتيجية لا تُرخَّص للإنتاج الأجنبي.', 'Strategic technology is never licensed abroad.') };
+  }
+  if (isNavalUnit(unitId) && !nationHasCoast(world, buyerId)) {
+    return { world, ok: false, message: tr('لا يمكن بناء السفن في دولة بلا بحر.', 'Ships cannot be built in a country without a coast.') };
   }
   if (world.nations[buyerId].makers[unitId]) return { world, ok: false, message: tr('تملك خط إنتاج لهذه الوحدة.', 'You already have a production line for this unit.') };
   if (world.nations[buyerId].treasury < fee) return { world, ok: false, message: tr('الخزينة لا تكفي لرسوم الترخيص.', 'Not enough treasury for the licence fee.') };

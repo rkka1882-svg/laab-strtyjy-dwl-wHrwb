@@ -1,5 +1,5 @@
 import { bi, tr } from './i18n';
-import { UNITS } from './data/units';
+import { UNITS, isNavalUnit } from './data/units';
 import { annualCapacity } from './production';
 import {
   addUnits,
@@ -10,6 +10,7 @@ import {
   getRelation,
   isAtWar,
   logEvent,
+  nationHasCoast,
   nationName,
   newId,
 } from './world';
@@ -24,6 +25,7 @@ export type Seller = { nationId: string; capacity: number; relation: number };
 
 export function sellersOf(world: World, unitId: UnitId, buyerId: string): Seller[] {
   if (UNITS[unitId].export === 'never') return [];
+  if (isNavalUnit(unitId) && !nationHasCoast(world, buyerId)) return [];
   return Object.values(world.nations)
     .filter((nation) => nation.alive && nation.id !== buyerId)
     .map((nation) => ({
@@ -52,6 +54,12 @@ export function exportDecision(
     return { accept: false, reason: bi(() => tr(`المشتري في حرب مع ${nationName(world, allyAtWar)} حليفة البائع.`, `The buyer is at war with ${nationName(world, allyAtWar)}, the seller's ally.`)) };
   }
   if (def.export === 'never') return { accept: false, reason: bi(() => tr('سلاح استراتيجي لا يُصدَّر.', 'A strategic weapon that is never exported.')) };
+  if (world.nations[buyerId].sanctions && world.nations[buyerId].sanctionedBy?.includes(sellerId)) {
+    return { accept: false, reason: bi(() => tr('البائع يفرض عقوبات وحظر سلاح على المشتري.', 'The seller has sanctions and an arms embargo on the buyer.')) };
+  }
+  if (isNavalUnit(unitId) && !nationHasCoast(world, buyerId)) {
+    return { accept: false, reason: bi(() => tr('المشتري بلا ساحل بحري ولا يستطيع تشغيل السفن.', 'The buyer has no sea coast to operate ships from.')) };
+  }
   const unitPrice = total / quantity;
   if (unitPrice < def.cost * MIN_PRICE_RATIO) {
     return { accept: false, reason: bi(() => tr('السعر المعروض أقل من سعر التصدير.', 'The offered price is below the export price.')) };
@@ -80,6 +88,9 @@ export function submitOffer(
   const buyer = world.nations[buyerId];
   if (!world.nations[sellerId]?.alive) return tr('البائع غير متاح.', 'Seller unavailable.');
   if (quantity <= 0) return tr('حدّد كمية أكبر من صفر.', 'Choose a quantity above zero.');
+  if (isNavalUnit(unitId) && !nationHasCoast(world, buyerId)) {
+    return tr('دولتك بلا ساحل بحري: لا يمكنها شراء السفن الحربية.', 'Your country has no sea coast: it cannot buy warships.');
+  }
   const total = Math.round(quantity * unitPrice * 100) / 100;
   if (total > buyer.treasury) return tr('الخزينة لا تكفي لتغطية الصفقة.', 'Not enough treasury to cover the deal.');
   buyer.treasury -= total;

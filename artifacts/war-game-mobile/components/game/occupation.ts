@@ -16,6 +16,9 @@ export type OccupationShape = {
   line: string;
   /** Troops on the line of contact, each facing the ground still to be taken. */
   units: FrontUnit[];
+  /** Points on the contact line itself, spread along its whole length, each with the direction
+   * of the ground still to be taken: where both armies' troops stand face to face. */
+  contacts: FrontUnit[];
   /** Troops holding ground well behind the line. */
   garrison: Point[];
   /** Grid spacing, for placing the defenders just across the line. */
@@ -278,6 +281,20 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
     const j = Math.max(0, Math.min(ny - 1, Math.round((p.y - y0) / cell)));
     return f(i, j);
   };
+  const facing = ([a, b]: [Point, Point]): FrontUnit => {
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    let ux = -(b.y - a.y);
+    let uy = b.x - a.x;
+    const len = Math.hypot(ux, uy) || 1;
+    ux /= len;
+    uy /= len;
+    if (sample({ x: mid.x + ux * cell * 1.5, y: mid.y + uy * cell * 1.5 }) > 0) {
+      ux = -ux;
+      uy = -uy;
+    }
+    return { at: mid, ux, uy };
+  };
+  const contacts = spread(segments, ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), 40, cell * 1.1).map(facing);
   const count = Math.max(3, Math.min(8, Math.round(segments.length / 5)));
   const picked = spread(segments, ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), count, cell * 2.5);
   const units = picked.length
@@ -304,5 +321,5 @@ export function occupationShape(input: OccupationInput): OccupationShape | null 
     }
   }
   const garrison = spread(deep, (p) => p, Math.min(4, Math.ceil(count / 2)), cell * 4);
-  return { fill: fill.join(''), line: line.join(''), units, garrison, cell };
+  return { fill: fill.join(''), line: line.join(''), units, contacts, garrison, cell };
 }

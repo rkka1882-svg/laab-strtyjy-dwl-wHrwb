@@ -1,6 +1,6 @@
 import { tr } from '@/engine/i18n';
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -11,7 +11,7 @@ import Svg, { G, Path } from 'react-native-svg';
 import { CAPITALS } from '@/engine/data/cities';
 import { project } from '@/engine/projection';
 import { COUNTRIES } from '@/constants/game';
-import { BOXES, CENTERS, MAP_H, MAP_W, countryAt } from './geometry';
+import { BOXES, CENTERS, MAP_H, MAP_W, countryAt, warmGeometry } from './geometry';
 import { cameraLimits, clampCamera, zoomCamera } from './mapCamera';
 import { borderShape, coastShape, groupShape } from './mapShapes';
 
@@ -156,6 +156,12 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
   // Selection callback updates must not replace the native gesture mid-drag on game ticks.
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
+  // Parsing every country polygon takes a visible moment: do it once after the first paint,
+  // while the player is still taking in the map, instead of freezing mid-tap on countryAt.
+  useEffect(() => {
+    const timer = setTimeout(warmGeometry, 0);
+    return () => clearTimeout(timer);
+  }, []);
   const selectAt = useCallback((mx: number, my: number) => {
     const id = countryAt(mx, my);
     if (id) selectRef.current(id, { x: mx, y: my });

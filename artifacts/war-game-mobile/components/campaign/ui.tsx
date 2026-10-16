@@ -35,6 +35,9 @@ export const CATEGORY_ICONS: Record<UnitCategory, GlyphName> = {
   drone: 'quadcopter',
   fighter: 'airplane',
   bomber: 'airplane-takeoff',
+  warship: 'ship-wheel',
+  submarine: 'submarine',
+  carrier: 'ferry',
 };
 
 export function Glyph({ name, size = 16, color }: { name: GlyphName; size?: number; color: string }) {
@@ -260,8 +263,8 @@ export function Empty({ icon, title, subtitle }: { icon: IconName; title: string
 }
 
 /** Main-menu window: navy blue, contents drawn a little smaller than elsewhere. */
-const WIDE_FILL = '#0E2747';
-const WIDE_BORDER = '#2C5C92';
+export const WIDE_FILL = '#0E2747';
+export const WIDE_BORDER = '#2C5C92';
 const WIDE_SCALE = 0.86;
 
 export function Sheet({
@@ -344,8 +347,8 @@ export function Sheet({
                 }
               : floating
               ? {
-                  backgroundColor: colors.background,
-                  borderColor: colors.border,
+                  backgroundColor: WIDE_FILL,
+                  borderColor: WIDE_BORDER,
                   width: Math.min(centered ? 420 : 560, width - 24),
                   maxHeight: usable,
                   paddingBottom: 10,
@@ -393,10 +396,21 @@ export function Slider({ value, onChange, color, step = 0.05 }: {
   const colors = useColors();
   const [width, setWidth] = useState(0);
   const last = useRef(value);
+  const hit = useRef<View>(null);
   last.current = value;
-  const pick = (x: number) => {
+  // The menu window is drawn shrunk; on the web the touch point comes in screen pixels, so read
+  // the bar's on-screen box there. Native touch points are already in the bar's own space.
+  const fraction = (e: { x: number; absoluteX: number }) => {
+    const node = hit.current as unknown as { getBoundingClientRect?: () => DOMRect } | null;
+    if (Platform.OS === 'web' && node?.getBoundingClientRect) {
+      const box = node.getBoundingClientRect();
+      return box.width ? (e.absoluteX - box.left) / box.width : 0;
+    }
+    return width ? e.x / width : 0;
+  };
+  const pick = (e: { x: number; absoluteX: number }) => {
     if (!width) return;
-    const raw = Math.max(0, Math.min(1, x / width));
+    const raw = Math.max(0, Math.min(1, fraction(e)));
     const snapped = Math.min(1, Math.round(raw / step) * step);
     if (Math.abs(snapped - last.current) < 1e-9) return;
     // A light tick every tenth of the bar, not on every unit.
@@ -406,17 +420,25 @@ export function Slider({ value, onChange, color, step = 0.05 }: {
   };
   const gesture = Gesture.Exclusive(
     Gesture.Pan().activeOffsetX([-6, 6]).failOffsetY([-12, 12]).runOnJS(true)
-      .onStart((e) => pick(e.x)).onUpdate((e) => pick(e.x)),
-    Gesture.Tap().runOnJS(true).onEnd((e) => pick(e.x)),
+      .onStart(pick).onUpdate(pick),
+    Gesture.Tap().runOnJS(true).onEnd(pick),
   );
   const tint = color ?? colors.primary;
   return (
     <GestureDetector gesture={gesture}>
-      <View style={styles.sliderHit} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessibilityRole="adjustable">
-        <View style={[styles.sliderTrack, { backgroundColor: colors.secondary }]}>
+      {/* Always left-to-right, also in Arabic: otherwise the fill grows from the right while the
+          thumb follows the finger from the left, and the bar seems to run against the dot. */}
+      <View ref={hit} style={styles.sliderHit} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessibilityRole="adjustable"
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}>
+        <View style={[styles.sliderTrack, { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
           <View style={[styles.sliderFill, { width: `${value * 100}%`, backgroundColor: tint }]} />
         </View>
-        <View style={[styles.sliderThumb, { left: `${value * 100}%`, borderColor: tint, backgroundColor: colors.background }]} />
+        {[0.25, 0.5, 0.75].map((mark) => (
+          <View key={mark} pointerEvents="none" style={[styles.sliderTick, { left: `${mark * 100}%`, backgroundColor: value >= mark ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)' }]} />
+        ))}
+        <View pointerEvents="none" style={[styles.sliderThumb, { left: `${value * 100}%`, borderColor: tint, shadowColor: tint }]}>
+          <View style={[styles.sliderCore, { backgroundColor: tint }]} />
+        </View>
       </View>
     </GestureDetector>
   );
@@ -522,9 +544,15 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 9, fontWeight: '700' },
   disabled: { opacity: 0.45 },
   // Always left-to-right: drag right to send more, in both languages.
-  sliderHit: { height: 28, justifyContent: 'center' },
-  sliderTrack: { height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
-  sliderFill: { height: '100%' },
-  sliderThumb: { position: 'absolute', width: 20, height: 20, borderRadius: 10, borderWidth: 3, marginLeft: -10, top: 4 },
+  sliderHit: { height: 30, justifyContent: 'center', direction: 'ltr' },
+  sliderTrack: { height: 8, borderRadius: 4, overflow: 'hidden', flexDirection: 'row', direction: 'ltr' },
+  sliderFill: { height: '100%', borderRadius: 4 },
+  sliderTick: { position: 'absolute', width: 2, height: 8, marginLeft: -1, top: 11, borderRadius: 1 },
+  sliderThumb: {
+    position: 'absolute', width: 24, height: 24, borderRadius: 12, borderWidth: 2.5, marginLeft: -12, top: 3,
+    backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
+    shadowOpacity: 0.7, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 4,
+  },
+  sliderCore: { width: 8, height: 8, borderRadius: 4 },
   pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
 });

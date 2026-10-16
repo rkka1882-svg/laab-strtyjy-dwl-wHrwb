@@ -64,6 +64,14 @@ function inside(points: number[], x: number, y: number): boolean {
   return hit;
 }
 
+/**
+ * Build the hit-test cache before the first tap: parsing every country path mid-gesture freezes
+ * the JS thread for a visible moment. GameMap calls this after its first paint.
+ */
+export function warmGeometry() {
+  rings ??= parseRings();
+}
+
 /** The country under a point in map coordinates, if any. */
 export function countryAt(x: number, y: number): string | null {
   rings ??= parseRings();

@@ -93,14 +93,15 @@ test('rejected arms deals refund the full escrow', () => {
 
 test('accepted arms deals move weapons and money', () => {
   let world = fresh('682');
-  const sellerBefore = world.nations['840'].treasury;
+  // The seller's own weekly procurement moves its treasury too; compare with the same week without the deal.
+  const sellerWithoutDeal = advanceWeeks(world, 1, 0).nations['840'].treasury;
   const result = placeArmsOffer(world, '682', '840', 'f35', 10, 90);
   assert.ok(result.ok, result.message);
   world = advanceWeeks(result.world, 1, 0);
   const settled = world.offers.find((o) => o.id === result.data!.id)!;
   assert.equal(settled.status, 'accepted', settled.reason);
   assert.equal(world.nations['682'].inventory.f35, 10);
-  assert.ok(world.nations['840'].treasury > sellerBefore);
+  assert.ok(Math.abs(world.nations['840'].treasury - sellerWithoutDeal - 900) < 1e-6);
 });
 
 test('the player answers offers addressed to them', () => {
@@ -331,7 +332,8 @@ test('repair offers pay the attacked country and restore repairable territorial 
   assert.equal(result.world.repairClaims.find((item) => item.id === claim.id)?.status, 'paid');
   assert.ok(result.world.nations['682'].treasury < payerFunds);
   assert.ok(result.world.nations['887'].treasury > receiverFunds);
-  assert.ok(result.world.territories['887'].gdp >= beforeGdp - 0.001, 'the lost GDP is restored');
+  // The strike's damage is repaid; the 3% market slump on the declaration of war recovers separately.
+  assert.ok(result.world.territories['887'].gdp >= beforeGdp * 0.97 - 0.001, 'the lost GDP is restored');
 });
 
 test('peace pays the aggressor’s unresolved damage claims before ending war', () => {

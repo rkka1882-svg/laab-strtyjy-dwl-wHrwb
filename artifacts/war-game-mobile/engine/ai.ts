@@ -8,6 +8,7 @@ import { MAX_CONCURRENT_OPERATIONS, queueOperation } from './operations';
 import { allianceScore, capitulate, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
 import { aiInvest } from './investments';
+import { sellWarBonds, warBondsBlocker } from './wareconomy';
 import { mobilizationBlocker, mobilizeInPlace } from './mobilization';
 import { neighborsOf } from './geography';
 import { exportDecision, sellersOf, submitOffer } from './market';
@@ -41,8 +42,11 @@ const SPENDING_WEIGHTS: Partial<Record<UnitCategory, number>> = {
   infantry: 0.04,
   mortar: 0.02,
   bomber: 0.02,
+  warship: 0.06,
+  submarine: 0.03,
+  carrier: 0.01,
 };
-const IMPORTED: UnitCategory[] = ['fighter', 'drone', 'armor', 'airDefense'];
+const IMPORTED: UnitCategory[] = ['fighter', 'drone', 'armor', 'airDefense', 'warship', 'submarine'];
 const PIPELINE_WEEKS = 8;
 const WAR_CHEST_YEARS = 3;
 
@@ -206,10 +210,14 @@ function wageWar(world: World, nation: Nation): void {
       }
     }
 
+    // رد فعل على الغزو: إن دخل العدو أرضها تعلن التعبئة العامة غالباً، لا عند فارق القوة فقط.
+    const invaded = Object.values(world.territories).some(
+      (territory) => territory.ownerId === nation.id && territory.contestedBy === enemyId && territory.control < 92,
+    );
     if (
       !mobilizationBlocker(world, nation) &&
-      coalitionPower(world, enemyId) > militaryPower(world, nation.id) * 1.2 &&
-      chance(world, enemyId === world.playerId && world.difficulty === 'hard' ? 0.5 : 0.35)
+      (invaded || coalitionPower(world, enemyId) > militaryPower(world, nation.id) * 1.2) &&
+      chance(world, invaded ? 0.6 : enemyId === world.playerId && world.difficulty === 'hard' ? 0.5 : 0.35)
     ) {
       mobilizeInPlace(world, nation);
     }
@@ -341,6 +349,11 @@ export function aiTick(world: World): void {
     .sort((a, b) => a.key - b.key);
   for (const { nation } of order) {
     if (!nation.alive) continue;
+    // A government short of money for its war borrows from its citizens.
+    if (enemiesOf(world, nation.id).length && nation.treasury < weeklyIncome(world, nation) * 8
+      && !warBondsBlocker(world, nation) && chance(world, 0.1)) {
+      sellWarBonds(world, nation);
+    }
     procure(world, nation);
     aiInvest(world, nation.id);
     pursueResearch(world, nation);

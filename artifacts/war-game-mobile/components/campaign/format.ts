@@ -17,6 +17,12 @@ export function money(millions: number): string {
   return tr(`${sign}${Math.round(value * 1000)} ألف $`, `${sign}$${Math.round(value * 1000)}K`);
 }
 
+/** Survivability rating (1–5) as stars, e.g. ★★★★★ for the F-35. */
+export function stars(rating: number): string {
+  const n = Math.max(1, Math.min(5, Math.round(rating)));
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
 export function count(value: number): string {
   if (value >= 1_000_000) return tr(`${(value / 1_000_000).toFixed(2)} مليون`, `${(value / 1_000_000).toFixed(2)}M`);
   if (value >= 10_000) return tr(`${Math.round(value / 1_000)} ألف`, `${Math.round(value / 1_000)}K`);

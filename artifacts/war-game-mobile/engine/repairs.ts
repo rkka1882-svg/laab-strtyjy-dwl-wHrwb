@@ -63,6 +63,8 @@ function settleClaim(world: World, claim: RepairClaim, forced = false): boolean 
   const territory = world.territories[claim.territoryId];
   if (territory?.ownerId === claim.recipientId) {
     territory.gdp += claim.gdpDamage;
+    // Paid-for repairs leave less for the country to rebuild on its own.
+    if (territory.warDamage) territory.warDamage = Math.max(0, territory.warDamage - claim.gdpDamage);
     for (const key of ['airport', 'port', 'extraction', 'mining'] as const) {
       const loss = claim.assets[key] ?? 0;
       territory[key] = Math.min(8, territory[key] + loss);

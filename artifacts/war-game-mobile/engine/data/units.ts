@@ -1,13 +1,19 @@
 import { labels, tr } from '../i18n';
 import type { UnitCategory, UnitDef, UnitId } from '../types';
 
-type Spec = Omit<UnitDef, 'id' | 'stealth' | 'air' | 'antiAir' | 'export'> &
-  Partial<Pick<UnitDef, 'stealth' | 'air' | 'antiAir' | 'export'>>;
+type Spec = Omit<UnitDef, 'id' | 'stealth' | 'air' | 'antiAir' | 'naval' | 'export'> &
+  Partial<Pick<UnitDef, 'stealth' | 'air' | 'antiAir' | 'naval' | 'export'>>;
 
 const US = '840';
 const CN = '156';
 const RU = '643';
 const TR = '792';
+const UK = '826';
+const FR = '250';
+const DE = '276';
+const IT = '380';
+const ES = '724';
+const KR = '410';
 
 const specs: Record<UnitId, Spec> = {
   infantry: {
@@ -418,6 +424,263 @@ const specs: Record<UnitId, Spec> = {
     makers: {},
     export: 'never',
   },
+  // ── البحرية: السفن تقاتل على السيطرة على البحر أولاً، ثم تقصف الساحل. لا تصل إلا لدولة لها بحر. ──
+  patrolBoat: {
+    name: 'زوارق صاروخية',
+    nameEn: 'Missile boats',
+    category: 'warship',
+    cost: 15,
+    ground: 6,
+    defense: 12,
+    antiAir: 4,
+    naval: 18,
+    makers: {},
+    source: 'industry',
+  },
+  milgem: {
+    name: 'كورفيت ميلغم (أدا)',
+    nameEn: 'MILGEM Ada corvette',
+    category: 'warship',
+    cost: 260,
+    ground: 30,
+    defense: 40,
+    antiAir: 45,
+    naval: 105,
+    stealth: 0.15,
+    makers: { [TR]: 4 },
+  },
+  daegu: {
+    name: 'فرقاطة دايغو',
+    nameEn: 'Daegu-class frigate',
+    category: 'warship',
+    cost: 300,
+    ground: 35,
+    defense: 45,
+    antiAir: 80,
+    naval: 130,
+    stealth: 0.1,
+    makers: { [KR]: 3 },
+  },
+  type054a: {
+    name: 'فرقاطة Type 054A',
+    nameEn: 'Type 054A frigate',
+    category: 'warship',
+    cost: 350,
+    ground: 40,
+    defense: 50,
+    antiAir: 120,
+    naval: 145,
+    stealth: 0.1,
+    makers: { [CN]: 6 },
+  },
+  meko: {
+    name: 'فرقاطة ميكو A-200',
+    nameEn: 'MEKO A-200 frigate',
+    category: 'warship',
+    cost: 450,
+    ground: 45,
+    defense: 55,
+    antiAir: 130,
+    naval: 160,
+    stealth: 0.2,
+    makers: { [DE]: 3 },
+  },
+  gorshkov: {
+    name: 'فرقاطة الأدميرال غورشكوف',
+    nameEn: 'Admiral Gorshkov frigate',
+    category: 'warship',
+    cost: 500,
+    ground: 75,
+    defense: 60,
+    antiAir: 150,
+    naval: 180,
+    stealth: 0.1,
+    makers: { [RU]: 2 },
+  },
+  fremm: {
+    name: 'فرقاطة فريم FREMM',
+    nameEn: 'FREMM frigate',
+    category: 'warship',
+    cost: 800,
+    ground: 80,
+    defense: 65,
+    antiAir: 200,
+    naval: 210,
+    stealth: 0.2,
+    makers: { [FR]: 2, [IT]: 2 },
+  },
+  type45: {
+    name: 'مدمرة Type 45',
+    nameEn: 'Type 45 destroyer',
+    category: 'warship',
+    cost: 1300,
+    ground: 50,
+    defense: 70,
+    antiAir: 380,
+    naval: 230,
+    stealth: 0.2,
+    makers: { [UK]: 1 },
+    export: 'allies',
+  },
+  arleighBurke: {
+    name: 'مدمرة آرلي بيرك',
+    nameEn: 'Arleigh Burke destroyer',
+    category: 'warship',
+    cost: 2000,
+    ground: 140,
+    defense: 80,
+    antiAir: 420,
+    naval: 300,
+    stealth: 0.15,
+    makers: { [US]: 3 },
+    export: 'allies',
+  },
+  type055: {
+    name: 'مدمرة Type 055',
+    nameEn: 'Type 055 destroyer',
+    category: 'warship',
+    cost: 1000,
+    ground: 140,
+    defense: 80,
+    antiAir: 400,
+    naval: 310,
+    stealth: 0.25,
+    makers: { [CN]: 4 },
+    export: 'never',
+  },
+  kilo: {
+    name: 'غواصة كيلو',
+    nameEn: 'Kilo-class submarine',
+    category: 'submarine',
+    cost: 300,
+    ground: 25,
+    defense: 10,
+    naval: 165,
+    stealth: 0.6,
+    makers: { [RU]: 2 },
+  },
+  type039: {
+    name: 'غواصة Type 039',
+    nameEn: 'Type 039 submarine',
+    category: 'submarine',
+    cost: 350,
+    ground: 25,
+    defense: 10,
+    naval: 170,
+    stealth: 0.6,
+    makers: { [CN]: 3 },
+  },
+  type214: {
+    name: 'غواصة Type 214',
+    nameEn: 'Type 214 submarine',
+    category: 'submarine',
+    cost: 500,
+    ground: 20,
+    defense: 10,
+    naval: 195,
+    stealth: 0.7,
+    makers: { [DE]: 2, [KR]: 1 },
+  },
+  scorpene: {
+    name: 'غواصة سكوربين',
+    nameEn: 'Scorpène submarine',
+    category: 'submarine',
+    cost: 600,
+    ground: 30,
+    defense: 10,
+    naval: 200,
+    stealth: 0.7,
+    makers: { [FR]: 2 },
+  },
+  yasen: {
+    name: 'غواصة ياسن النووية',
+    nameEn: 'Yasen nuclear submarine',
+    category: 'submarine',
+    cost: 1600,
+    ground: 130,
+    defense: 15,
+    naval: 340,
+    stealth: 0.8,
+    makers: { [RU]: 1 },
+    export: 'never',
+  },
+  virginia: {
+    name: 'غواصة فرجينيا النووية',
+    nameEn: 'Virginia nuclear submarine',
+    category: 'submarine',
+    cost: 3200,
+    ground: 120,
+    defense: 15,
+    naval: 380,
+    stealth: 0.85,
+    makers: { [US]: 2 },
+    export: 'never',
+  },
+  mistral: {
+    name: 'حاملة مروحيات ميسترال',
+    nameEn: 'Mistral helicopter carrier',
+    category: 'carrier',
+    cost: 700,
+    ground: 110,
+    defense: 50,
+    air: 30,
+    antiAir: 30,
+    naval: 100,
+    makers: { [FR]: 1 },
+  },
+  juanCarlos: {
+    name: 'حاملة خوان كارلوس الأول',
+    nameEn: 'Juan Carlos I carrier',
+    category: 'carrier',
+    cost: 1200,
+    ground: 160,
+    defense: 60,
+    air: 80,
+    antiAir: 40,
+    naval: 150,
+    makers: { [ES]: 1 },
+  },
+  queenElizabeth: {
+    name: 'حاملة الملكة إليزابيث',
+    nameEn: 'Queen Elizabeth carrier',
+    category: 'carrier',
+    cost: 4000,
+    ground: 300,
+    defense: 90,
+    air: 220,
+    antiAir: 60,
+    naval: 280,
+    stealth: 0.05,
+    makers: {},
+    export: 'never',
+  },
+  fujian: {
+    name: 'حاملة فوجيان',
+    nameEn: 'Fujian carrier',
+    category: 'carrier',
+    cost: 7000,
+    ground: 420,
+    defense: 100,
+    air: 300,
+    antiAir: 100,
+    naval: 350,
+    makers: { [CN]: 1 },
+    export: 'never',
+  },
+  ford: {
+    name: 'حاملة الطائرات جيرالد فورد',
+    nameEn: 'Gerald R. Ford carrier',
+    category: 'carrier',
+    cost: 13000,
+    ground: 600,
+    defense: 120,
+    air: 400,
+    antiAir: 120,
+    naval: 450,
+    stealth: 0.05,
+    makers: { [US]: 1 },
+    export: 'never',
+  },
 };
 
 export const UNITS = Object.fromEntries(
@@ -427,6 +690,7 @@ export const UNITS = Object.fromEntries(
       stealth: 0,
       air: 0,
       antiAir: 0,
+      naval: 0,
       export: 'open',
       ...spec,
       id,
@@ -453,6 +717,9 @@ export const CATEGORY_LABELS: Record<UnitCategory, string> = labels({
   drone: ['مسيّرات', 'Drones'],
   fighter: ['مقاتلات', 'Fighters'],
   bomber: ['قاذفات استراتيجية', 'Strategic bombers'],
+  warship: ['سفن حربية', 'Warships'],
+  submarine: ['غواصات', 'Submarines'],
+  carrier: ['حاملات طائرات', 'Carriers'],
 });
 
 export const CATEGORY_ORDER: UnitCategory[] = [
@@ -466,6 +733,9 @@ export const CATEGORY_ORDER: UnitCategory[] = [
   'drone',
   'fighter',
   'bomber',
+  'warship',
+  'submarine',
+  'carrier',
 ];
 
 const AIR_CATEGORIES = new Set<UnitCategory>(['drone', 'fighter', 'bomber']);
@@ -485,7 +755,61 @@ export function isOccupyingUnit(id: UnitId): boolean {
   );
 }
 
+const NAVAL_CATEGORIES = new Set<UnitCategory>(['warship', 'submarine', 'carrier']);
+
+/** Ships and submarines: bought, built and fought only by nations with a sea coast, against coastal land. */
+export function isNavalUnit(id: UnitId): boolean {
+  return NAVAL_CATEGORIES.has(UNITS[id].category);
+}
+
 /** Units that can reach a territory with no land border to the attacker. */
 export function canDeployOverseas(id: UnitId): boolean {
-  return isAirUnit(id) || UNITS[id].category === 'special';
+  return isAirUnit(id) || isNavalUnit(id) || UNITS[id].category === 'special';
+}
+
+/** How much fire it takes to destroy one unit: armour, airframe or hull size. */
+export function durability(id: UnitId): number {
+  const unit = UNITS[id];
+  if (isNavalUnit(id)) return Math.max(10, Math.sqrt(unit.cost) * 4);
+  if (isAirUnit(id)) return Math.max(8, Math.sqrt(unit.cost) * 4);
+  if (unit.category === 'armor' || unit.category === 'airDefense') return Math.max(8, Math.sqrt(unit.defense) * 3);
+  if (unit.category === 'artillery') return 12;
+  if (unit.category === 'mortar') return 4;
+  if (unit.category === 'special') return 2;
+  return unit.category === 'heavyInfantry' ? 1.5 : 1;
+}
+
+/** Share of incoming fire that actually finds the unit: stealth hides aircraft and submarines. */
+export function exposureOf(id: UnitId): number {
+  const unit = UNITS[id];
+  if (unit.category === 'drone') return 1.3 * (1 - unit.stealth);
+  if (isNavalUnit(id)) return 1 - unit.stealth * 0.6;
+  return 1 - unit.stealth;
+}
+
+/** Thresholds of durability ÷ exposure per domain, for the 1–5 survivability rating. */
+const SURVIVABILITY_STEPS = {
+  air: [10, 25, 50, 100],
+  naval: [40, 100, 200, 350],
+  land: [2, 5, 15, 24],
+};
+
+/**
+ * درجة صعوبة الإسقاط/التدمير من 1 إلى 5: كم نيراناً يحتاجها العدو لإسقاط وحدة واحدة.
+ * إف-35 والقاذفات الشبحية في القمة؛ المسيّرات الرخيصة سهلة الإسقاط.
+ */
+export function survivability(id: UnitId): number {
+  const score = durability(id) / Math.max(0.05, exposureOf(id));
+  const steps = isNavalUnit(id) ? SURVIVABILITY_STEPS.naval : isAirUnit(id) ? SURVIVABILITY_STEPS.air : SURVIVABILITY_STEPS.land;
+  return 1 + steps.filter((step) => score >= step).length;
+}
+
+export function survivabilityLabel(rating: number): string {
+  return [
+    tr('سهل التدمير', 'Easy kill'),
+    tr('متوسط', 'Moderate'),
+    tr('صلب', 'Tough'),
+    tr('صعب جداً', 'Very hard'),
+    tr('شبه مستحيل', 'Near impossible'),
+  ][Math.max(0, Math.min(4, rating - 1))];
 }

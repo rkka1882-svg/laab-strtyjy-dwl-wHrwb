@@ -7,6 +7,10 @@ import {
   UNITS,
   UNIT_IDS,
   areAllied,
+  isNavalUnit,
+  nationHasCoast,
+  survivability,
+  survivabilityLabel,
   licenseFee,
   monthLabel,
   nationName,
@@ -23,7 +27,7 @@ import {
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
-import { count, money, percent, relationLabel } from './format';
+import { count, money, percent, relationLabel, stars } from './format';
 import { Button, Card, Chip, Empty, Line, Pill, Sheet, Slider, ui } from './ui';
 
 type Segment = 'buy' | 'deals' | 'incoming';
@@ -35,6 +39,7 @@ const PRICE_LEVELS = [
 const TRADABLE: UnitCategory[] = CATEGORY_ORDER.filter(
   (category) => !['infantry', 'heavyInfantry', 'special'].includes(category),
 );
+const NAVAL: UnitCategory[] = ['warship', 'submarine', 'carrier'];
 
 export function MarketTab({
   campaign,
@@ -55,6 +60,7 @@ export function MarketTab({
   const incoming = world.offers.filter((o) => o.sellerId === playerId);
   const pendingIncoming = incoming.filter((o) => o.status === 'pending').length;
   const mine = world.offers.filter((o) => o.buyerId === playerId);
+  const landlocked = NAVAL.includes(category) && !nationHasCoast(world, playerId);
   const units = UNIT_IDS.filter((id) => UNITS[id].category === category).filter((id) => {
     const sellers = sellersOf(world, id, playerId);
     return sellerFilter ? sellers.some((s) => s.nationId === sellerFilter) : sellers.length > 0;
@@ -96,6 +102,9 @@ export function MarketTab({
                       <Text style={[ui.strong, { color: colors.foreground }]}>{UNITS[id].name}</Text>
                       <Text style={[ui.strong, { color: colors.primary }]}>{money(UNITS[id].cost)}</Text>
                     </View>
+                    <Text style={[ui.small, { color: colors.warning }]}>
+                      {stars(survivability(id))} {tr('صعوبة الإسقاط:', 'Hard to kill:')} {survivabilityLabel(survivability(id))}
+                    </Text>
                     <Text style={[ui.small, { color: colors.mutedForeground }]}>
                       {tr(`${UNITS[id].nameEn} · البائعون: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join('، ')}`, `Sellers: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join(', ')}`)}
                     </Text>
@@ -104,7 +113,11 @@ export function MarketTab({
               );
             })
           ) : (
-            <Empty icon="cart-outline" title={tr('لا عروض في هذه الفئة', 'No offers in this category')} subtitle={tr('جرّب فئة أخرى أو بائعاً آخر.', 'Try another category or seller.')} />
+            landlocked ? (
+              <Empty icon="boat-outline" title={tr('دولتك بلا بحر', 'Your country is landlocked')} subtitle={tr('السفن الحربية تُباع فقط للدول التي تملك ساحلاً بحرياً. احتل أرضاً ساحلية لتبني أسطولاً.', 'Warships are sold only to nations with a sea coast. Take coastal land to build a fleet.')} />
+            ) : (
+              <Empty icon="cart-outline" title={tr('لا عروض في هذه الفئة', 'No offers in this category')} subtitle={tr('جرّب فئة أخرى أو بائعاً آخر.', 'Try another category or seller.')} />
+            )
           )}
         </>
       ) : null}
@@ -198,7 +211,18 @@ function UnitSheet({
         <Line label={tr('سعر التصدير', 'Export price')} value={money(def.cost)} />
         <Line label={tr('هجوم أرضي / دفاع / قتال جوي', 'Ground attack / defence / air combat')} value={`${def.ground} / ${def.defense} / ${def.air}`} />
         {def.antiAir ? <Line label={tr('دفاع جوي', 'Air defence')} value={String(def.antiAir)} /> : null}
-        {def.stealth ? <Line label={tr('الشبحية', 'Stealth')} value={percent(def.stealth, 0)} /> : null}
+        {def.naval ? <Line label={tr('قوة بحرية', 'Naval strength')} value={String(def.naval)} /> : null}
+        {def.stealth ? (
+          <Line
+            label={isNavalUnit(unitId) ? tr('التخفي عن الرصد', 'Hidden from detection') : tr('الشبحية (تتفادى الدفاع الجوي)', 'Stealth (evades air defence)')}
+            value={percent(isNavalUnit(unitId) ? def.stealth * 0.6 : def.stealth, 0)}
+          />
+        ) : null}
+        <Line
+          label={tr('صعوبة الإسقاط / التدمير', 'Hard to kill')}
+          value={`${stars(survivability(unitId))} ${survivabilityLabel(survivability(unitId))}`}
+          tone={colors.warning}
+        />
         <Line label={tr('سياسة التصدير', 'Export policy')} value={def.export === 'allies' ? tr('للحلفاء والمقربين فقط', 'Allies & close partners only') : tr('مفتوحة', 'Open')} />
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
           <Text style={[ui.text, { color: colors.mutedForeground }]}>{tr('الكمية', 'Quantity')}</Text>

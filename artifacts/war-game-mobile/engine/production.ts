@@ -1,14 +1,15 @@
 import { tr } from './i18n';
-import { UNITS } from './data/units';
+import { UNITS, isNavalUnit } from './data/units';
 import { WEEKS_PER_YEAR } from './calendar';
 import {
   addUnits,
   cloneWorld,
   logEvent,
   nationGdp,
+  nationHasCoast,
   nationPopulation,
 } from './world';
-import type { ActionResult, Nation, UnitId, World } from './types';
+import type { ActionResult, Nation, ProductionOrder, UnitId, World } from './types';
 
 const PER_MILLION_PEOPLE: Partial<Record<UnitId, number>> = {
   infantry: 120,
@@ -32,18 +33,35 @@ function personnel(nation: Nation): number {
 /** Units per year this nation can produce or recruit. */
 export function annualCapacity(world: World, nation: Nation, unitId: UnitId): number {
   const def = UNITS[unitId];
+  // A country with no sea coast has no shipyard and nowhere to base a fleet.
+  if (isNavalUnit(unitId) && !nationHasCoast(world, nation.id)) return 0;
   if (def.source === 'population') {
     return Math.round(nationPopulation(world, nation.id) * (PER_MILLION_PEOPLE[unitId] ?? 0));
   }
   if (def.source === 'industry') {
     const gdpB = nationGdp(world, nation.id) / 1000;
     if (unitId === 'mortar') return Math.round(Math.min(3000, gdpB * 0.6));
+    if (unitId === 'patrolBoat') return gdpB >= 10 ? Math.round(Math.min(40, gdpB * 0.01 + 2)) : 0;
     return gdpB >= 30 ? Math.round(Math.min(500, gdpB * 0.03)) : 0;
   }
   return nation.makers[unitId] ?? 0;
 }
 
 /** Spends treasury and queues units; deliveries arrive weekly at the production rate. */
+/** The largest order `placeOrder` would accept right now: money, line bookings and manpower. */
+export function orderLimit(world: World, nation: Nation, unitId: UnitId): number {
+  const capacity = annualCapacity(world, nation, unitId);
+  if (capacity <= 0) return 0;
+  const queued = nation.orders
+    .filter((order) => order.unitId === unitId)
+    .reduce((sum, order) => sum + order.remaining, 0);
+  let limit = Math.min(capacity * 3 - queued, Math.floor(nation.treasury / UNITS[unitId].cost));
+  if (UNITS[unitId].source === 'population') {
+    limit = Math.min(limit, Math.floor(nationPopulation(world, nation.id) * 1e6 * MAX_PERSONNEL_SHARE - personnel(nation)));
+  }
+  return Math.max(0, Math.floor(limit));
+}
+
 export function placeOrder(
   world: World,
   nation: Nation,
@@ -51,6 +69,9 @@ export function placeOrder(
   quantity: number,
 ): string | null {
   if (quantity <= 0) return tr('حدّد كمية أكبر من صفر.', 'Choose a quantity above zero.');
+  if (isNavalUnit(unitId) && !nationHasCoast(world, nation.id)) {
+    return tr('دولتك بلا ساحل بحري: لا يمكنها بناء السفن الحربية أو امتلاكها.', 'Your country has no sea coast: it cannot build or keep warships.');
+  }
   const capacity = annualCapacity(world, nation, unitId);
   if (capacity <= 0) return tr('لا تملك خط إنتاج لهذه الوحدة. اشترها من السوق أو طوّرها بالبحث.', 'No production line for this unit. Buy it on the market or develop it through research.');
   const queued = nation.orders
@@ -96,6 +117,10 @@ export function queueProduction(
 export function deliverProduction(world: World, nation: Nation): void {
   const budget: Partial<Record<UnitId, number>> = {};
   for (const order of nation.orders) {
+    if (order.rate) {
+      deliverAtRate(world, nation, order);
+      continue;
+    }
     budget[order.unitId] ??= annualCapacity(world, nation, order.unitId) / WEEKS_PER_YEAR;
     const room = order.remaining - order.partial;
     const used = Math.min(room, budget[order.unitId] ?? 0);
@@ -108,7 +133,96 @@ export function deliverProduction(world: World, nation: Nation): void {
       order.remaining -= done;
     }
   }
-  nation.orders = nation.orders.filter((order) => order.remaining > 0);
+  nation.orders = nation.orders.filter((order) => order.rate || order.remaining > 0);
+}
+
+/** Weekly units/week a sustained rate may target: the line running flat out at nominal capacity. */
+export function productionRateCap(world: World, nation: Nation, unitId: UnitId): number {
+  return annualCapacity(world, nation, unitId) / WEEKS_PER_YEAR;
+}
+
+/**
+ * Sets (or with `weeklyRate` 0, cancels) a sustained weekly output on an existing line. Units are
+ * paid one at a time on delivery; a week the treasury cannot cover a unit is skipped and the line
+ * flags itself paused until it can pay again.
+ */
+export function setProductionRate(
+  world: World,
+  nationId: string,
+  unitId: UnitId,
+  weeklyRate: number,
+): ActionResult {
+  const nation = world.nations[nationId];
+  const cap = productionRateCap(world, nation, unitId);
+  if (cap <= 0) {
+    return { world, ok: false, message: tr('لا تملك خط إنتاج لهذه الوحدة.', 'No production line for this unit.') };
+  }
+  if (weeklyRate < 0 || weeklyRate > cap + 1e-9) {
+    return {
+      world,
+      ok: false,
+      message: tr(
+        `المعدل الأقصى لهذا الخط ${cap >= 1 ? Math.floor(cap) : cap.toFixed(2)} وحدة أسبوعياً.`,
+        `This line supports at most ${cap >= 1 ? Math.floor(cap) : cap.toFixed(2)} units a week.`,
+      ),
+    };
+  }
+  const next = cloneWorld(world);
+  const target = next.nations[nationId];
+  const existing = target.orders.find((order) => order.unitId === unitId && order.rate);
+  if (weeklyRate <= 0) {
+    if (!existing) return { world, ok: false, message: tr('لا يوجد إنتاج مستمر لهذه الوحدة.', 'No sustained output for this unit.') };
+    target.orders = target.orders.filter((order) => order !== existing);
+    const message = () => tr(`أُلغي الإنتاج المستمر لـ${UNITS[unitId].name}.`, `Sustained ${UNITS[unitId].name} output cancelled.`);
+    logEvent(next, 'economy', message, [nationId]);
+    return { world: next, ok: true, message: message() };
+  }
+  if (existing) {
+    existing.rate = weeklyRate;
+    existing.paused = false;
+  } else {
+    target.orders.push({ unitId, remaining: 0, partial: 0, rate: weeklyRate, delivered: 0 });
+  }
+  const message = () => tr(
+    `أُعدّ خط ${UNITS[unitId].name} لإنتاج ${weeklyRate >= 1 ? weeklyRate : weeklyRate.toFixed(2)} وحدة أسبوعياً.`,
+    `${UNITS[unitId].name} line set to ${weeklyRate >= 1 ? weeklyRate : weeklyRate.toFixed(2)} units a week.`,
+  );
+  logEvent(next, 'economy', message, [nationId]);
+  return { world: next, ok: true, message: message() };
+}
+
+/** Delivers one week of a sustained order: charge per unit, skip and flag the week the treasury falls short. */
+function deliverAtRate(world: World, nation: Nation, order: ProductionOrder): void {
+  const def = UNITS[order.unitId];
+  order.partial += order.rate ?? 0;
+  let due = Math.floor(order.partial + 1e-9);
+  order.partial -= due;
+  if (def.source === 'population') {
+    const room = nationPopulation(world, nation.id) * 1e6 * MAX_PERSONNEL_SHARE - personnel(nation);
+    due = Math.max(0, Math.min(due, Math.floor(room)));
+  }
+  let delivered = 0;
+  while (delivered < due && nation.treasury >= def.cost) {
+    nation.treasury -= def.cost;
+    delivered += 1;
+  }
+  if (delivered > 0) {
+    addUnits(nation.inventory, order.unitId, delivered);
+    order.delivered = (order.delivered ?? 0) + delivered;
+  }
+  const paused = delivered < due;
+  if (paused && !order.paused) {
+    logEvent(
+      world,
+      'economy',
+      () => tr(
+        `توقف إنتاج ${def.name} مؤقتاً: الخزينة لا تغطي ثمن الوحدة.`,
+        `${def.name} production paused: the treasury cannot cover the unit price.`,
+      ),
+      [nation.id],
+    );
+  }
+  order.paused = paused;
 }
 
 /** One-off cost to set up a domestic line for a weapon the nation does not yet build. */
@@ -125,6 +239,9 @@ export function newLineCapacity(unitId: UnitId): number {
 export function openProductionLine(world: World, nationId: string, unitId: UnitId): ActionResult {
   const nation = world.nations[nationId];
   if (UNITS[unitId].source) return { world, ok: false, message: tr('هذه الوحدة متاحة دائماً.', 'This unit is always available.') };
+  if (isNavalUnit(unitId) && !nationHasCoast(world, nationId)) {
+    return { world, ok: false, message: tr('لا يمكن بناء أحواض سفن في دولة بلا بحر.', 'A country without a coast cannot build shipyards.') };
+  }
   if (annualCapacity(world, nation, unitId) > 0) return { world, ok: false, message: tr('تملك خط إنتاج لهذه الوحدة.', 'You already have a production line for this unit.') };
   const fee = lineFee(unitId);
   if (nation.treasury < fee) return { world, ok: false, message: tr(`فتح الخط يحتاج ${Math.round(fee)} مليون $.`, `Opening the line costs $${Math.round(fee)}M.`) };
