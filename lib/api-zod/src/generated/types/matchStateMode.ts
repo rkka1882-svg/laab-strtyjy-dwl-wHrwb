@@ -11,5 +11,6 @@ export type MatchStateMode = typeof MatchStateMode[keyof typeof MatchStateMode];
 
 export const MatchStateMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;

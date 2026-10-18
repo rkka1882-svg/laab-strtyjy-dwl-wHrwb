@@ -15,6 +15,7 @@ import {
   getRelation,
   inventoryValue,
   isAtWar,
+  isHuman,
   logEvent,
   nationGdp,
   nationName,
@@ -162,7 +163,7 @@ export function applySupport(world: World, draft: SupportDraft): Support | strin
   world.supports = [support, ...(world.supports ?? [])].slice(0, 80);
   adjustRelation(world, draft.supporterId, draft.recipientId, draft.covert ? 4 : 8);
   if (!draft.covert) adjustRelation(world, draft.supporterId, draft.enemyId, -15);
-  const visible = !draft.covert || draft.supporterId === world.playerId || draft.recipientId === world.playerId;
+  const visible = !draft.covert || isHuman(world, draft.supporterId) || isHuman(world, draft.recipientId);
   if (visible) {
     logEvent(world, 'diplomacy', () => tr(
       `${nationName(world, support.supporterId)} ${support.covert ? 'ترسل سراً' : 'تعلن إرسال'} ${describe(support)} إلى ${nationName(world, support.recipientId)} في حربها ضد ${nationName(world, support.enemyId)}.`,
@@ -226,9 +227,9 @@ function endSupport(world: World, support: Support, reason: () => string): void 
   if (support.status === 'ended') return;
   support.status = 'ended';
   support.endedTick = world.tick;
-  const involved = [support.supporterId, support.recipientId, support.enemyId].includes(world.playerId ?? '');
+  const involved = [support.supporterId, support.recipientId, support.enemyId].some((id) => isHuman(world, id));
   // A covert programme that ends unseen stays secret.
-  if (involved && (support.exposed || support.supporterId === world.playerId || support.recipientId === world.playerId)) {
+  if (involved && (support.exposed || isHuman(world, support.supporterId) || isHuman(world, support.recipientId))) {
     logEvent(world, 'diplomacy', () => tr(
       `انتهى ${SUPPORT_LABELS[support.kind]} من ${nationName(world, support.supporterId)} إلى ${nationName(world, support.recipientId)}: ${reason()}`,
       `${SUPPORT_LABELS[support.kind]} from ${nationName(world, support.supporterId)} to ${nationName(world, support.recipientId)} ended: ${reason()}`,
@@ -261,7 +262,7 @@ function expose(world: World, support: Support, how: () => string): void {
 
 /** Chance an AI supporter backs down when pressed: likelier against a stronger, angrier enemy. */
 function backsDown(world: World, support: Support, pressure: number): boolean {
-  if (support.supporterId === world.playerId) return false;
+  if (isHuman(world, support.supporterId)) return false;
   const ratio = militaryPower(world, support.enemyId) / Math.max(1, militaryPower(world, support.supporterId));
   const odds = Math.max(0.1, Math.min(0.85, (0.25 + 0.3 * (ratio - 1)) * pressure));
   return random(world) < odds;
@@ -328,7 +329,7 @@ function aiRespond(world: World, support: Support): void {
 function aiOfferSupport(world: World): void {
   if (!world.wars.length) return;
   for (const nation of Object.values(world.nations)) {
-    if (!nation.alive || nation.id === world.playerId || !chance(world, 0.012)) continue;
+    if (!nation.alive || isHuman(world, nation.id) || !chance(world, 0.012)) continue;
     if (enemiesOf(world, nation.id).length) continue;
     if (activeSupports(world).filter((s) => s.supporterId === nation.id).length >= 2) continue;
     let best: { recipientId: string; enemyId: string; score: number } | null = null;
@@ -582,7 +583,7 @@ export function supportTick(world: World): void {
     }
   }
   for (const support of activeSupports(world)) {
-    if (support.exposed && !support.response && support.enemyId !== world.playerId) aiRespond(world, support);
+    if (support.exposed && !support.response && !isHuman(world, support.enemyId)) aiRespond(world, support);
   }
   aiOfferSupport(world);
 }

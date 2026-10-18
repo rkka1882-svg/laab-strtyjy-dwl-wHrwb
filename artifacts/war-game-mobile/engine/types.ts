@@ -273,6 +273,11 @@ export type BattleLog = {
   /** The raiders broke through fighters and air defences and hit the target (otherwise they turned back). */
   airPenetrated?: boolean;
   armor: boolean;
+  /** Ships the attacker sent, and ships the defence had off that coast (for the sea battle on the map). */
+  ships?: number;
+  defendingShips?: number;
+  /** Attacker's control of the sea off the coast, 0–1. */
+  seaControl?: number;
   civilians: number;
   /** GDP destroyed in the territory, millions of USD. */
   damage: number;
@@ -390,7 +395,8 @@ export type Embargo = { by: string; on: string; untilTick: number };
 
 export type Proposal = {
   id: string;
-  kind: 'peace';
+  /** Peace comes from the AI or another human; truces and alliances only between humans. */
+  kind: 'peace' | 'truce' | 'alliance';
   fromId: string;
   toId: string;
   createdTick: number;
@@ -421,6 +427,11 @@ export type World = {
   tick: number;
   rngState: number;
   playerId: string | null;
+  /**
+   * Online matches: every nation a human commands. The AI leaves these alone; `playerId`
+   * then names only the nation whose client is looking (or acting).
+   */
+  humans?: string[];
   nations: Record<string, Nation>;
   territories: Record<string, Territory>;
   alliances: Alliance[];

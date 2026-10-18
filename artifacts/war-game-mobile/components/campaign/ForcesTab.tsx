@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import type { ProductionOrder } from '@/engine';
 import { Text, View } from 'react-native';
 import {
-  CATEGORY_LABELS,
   CATEGORY_ORDER,
   TECHS,
   UNITS,
@@ -14,20 +13,16 @@ import {
   alliesOf,
   annualCapacity,
   combatMultiplier,
+  committedForce,
   getRelation,
-  joinProgramme,
   lineFee,
   newLineCapacity,
-  openProductionLine,
   orderLimit,
   militaryPower,
   powerStandings,
   productionRateCap,
   projectCost,
-  queueProduction,
   researchBlocker,
-  setProductionRate,
-  startResearch,
   unitPower,
   type UnitId,
   type World,
@@ -37,7 +32,7 @@ import {
 import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
-import { count, money, percent, power, stars } from './format';
+import { count, money, percent, power, stars, unitKind } from './format';
 import { Button, Card, Line, ProgressBar, SectionTitle, Sheet, Slider, Stat, ui } from './ui';
 
 export function ForcesTab({ campaign, world }: { campaign: Campaign; world: World }) {
@@ -65,6 +60,10 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
   const sustainedSpend = nation.orders.reduce(
     (sum, order) => sum + (order.rate && !order.paused ? order.rate * UNITS[order.unitId].cost : 0), 0,
   );
+  const readyUnits = Object.values(nation.inventory).reduce((sum, n) => sum + (n ?? 0), 0);
+  // Units paid for but not yet delivered: the number that will still arrive from open batch orders.
+  const incomingUnits = nation.orders.reduce((sum, order) => sum + (order.rate ? 0 : order.remaining), 0);
+  const atFronts = Object.values(committedForce(world, playerId)).reduce((sum, n) => sum + (n ?? 0), 0);
   const partners = Object.values(world.nations).filter(
     (other) =>
       other.alive &&
@@ -79,6 +78,17 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         <Stat icon="podium-outline" label={tr('الترتيب العالمي', 'World rank')} value={`#${rank}`} tone={colors.primary} />
         <Stat icon="flask-outline" label={tr('الفعالية', 'Effectiveness')} value={`×${combatMultiplier(nation).toFixed(2)}`} tone={colors.success} />
       </View>
+      <View style={ui.row}>
+        <Stat icon="account-group" label={tr('وحدات جاهزة', 'Ready units')} value={count(readyUnits)} />
+        <Stat icon="factory" label={tr('قادم من التصنيع', 'Arriving from production')} value={count(incomingUnits)} tone={incomingUnits > 0 ? colors.warning : undefined} />
+        <Stat icon="sword-cross" label={tr('ملتزمة في الجبهات', 'Committed at fronts')} value={count(atFronts)} tone={atFronts > 0 ? colors.primary : undefined} />
+      </View>
+      <Text style={[ui.small, { color: colors.mutedForeground }]}>
+        {tr(
+          'القوة العسكرية = مجموع قوة وحداتك × الفعالية. الوحدات المشتراة تدخل ترسانتك أسبوعياً تدريجياً، وليس فور الدفع — راقب رقم «قادم» يقل والترسانة تزيد. قارن قوتك بقوة أي خصم من لوحة بلده.',
+          'Military power = all your units’ strength × effectiveness. Purchased units join the arsenal gradually, week by week — not instantly — watch "arriving" shrink as the arsenal grows. Compare your power with any enemy from their country panel.',
+        )}
+      </Text>
 
       <SectionTitle title={tr('الترسانة', 'Arsenal')} subtitle={tr('كل الوحدات تحت قيادتك', 'Every unit under your command')} />
       <Card>
@@ -88,7 +98,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               <UnitIcon unitId={unitId} size={22} color={colors.primary} />
               <View style={ui.flex}>
                 <Line
-                  label={`${UNITS[unitId].name} · ${CATEGORY_LABELS[UNITS[unitId].category]} · ${stars(survivability(unitId))}`}
+                  label={`${UNITS[unitId].name} · ${unitKind(unitId)} · ${stars(survivability(unitId))}`}
                   value={tr(`${count(n)} · قوة ${power(unitPower(UNITS[unitId]) * n)}`, `${count(n)} · power ${power(unitPower(UNITS[unitId]) * n)}`)}
                 />
               </View>
@@ -129,7 +139,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
             <View style={ui.flex}>
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
-                {tr(`${CATEGORY_LABELS[UNITS[unitId].category]} · ${money(UNITS[unitId].cost)} للوحدة · ${newLineCapacity(unitId)} سنوياً بعد الفتح`, `${CATEGORY_LABELS[UNITS[unitId].category]} · ${money(UNITS[unitId].cost)} each · ${newLineCapacity(unitId)} a year once open`)}
+                {tr(`${unitKind(unitId)} · ${money(UNITS[unitId].cost)} للوحدة · ${newLineCapacity(unitId)} سنوياً بعد الفتح`, `${unitKind(unitId)} · ${money(UNITS[unitId].cost)} each · ${newLineCapacity(unitId)} a year once open`)}
               </Text>
             </View>
             <Button
@@ -138,7 +148,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               icon="lock-open-outline"
               label={tr(`فتح · ${money(lineFee(unitId))}`, `Open · ${money(lineFee(unitId))}`)}
               disabled={nation.treasury < lineFee(unitId)}
-              onPress={() => campaign.apply(openProductionLine(world, playerId, unitId))}
+              onPress={() => campaign.act('openProductionLine', unitId)}
             />
           </View>
         ))}
@@ -170,7 +180,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               </Text>
               {!blocker ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="secondary" icon="flask-outline" label={tr('تطوير وطني', 'Develop alone')} onPress={() => campaign.apply(startResearch(world, playerId, tech.id))} />
+                  <Button compact tone="secondary" icon="flask-outline" label={tr('تطوير وطني', 'Develop alone')} onPress={() => campaign.act('startResearch', tech.id)} />
                   {!tech.doctrine ? (
                     <Button compact tone="success" icon="git-merge-outline" label={tr('تطوير مشترك', 'Joint development')} onPress={() => setPartnerFor(tech.id)} />
                   ) : null}
@@ -187,7 +197,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
               {tr(`انضم كشريك: تتقاسمان الكلفة وتحصل على خط الإنتاج عند الاكتمال (${percent(project.progress, 0)}).`, `Join as a partner: share the cost and get the production line on completion (${percent(project.progress, 0)}).`)}
             </Text>
-            <Button compact tone="success" icon="enter-outline" label={tr('الانضمام للبرنامج', 'Join programme')} onPress={() => campaign.apply(joinProgramme(world, playerId, ownerId, project.techId))} />
+            <Button compact tone="success" icon="enter-outline" label={tr('الانضمام للبرنامج', 'Join programme')} onPress={() => campaign.act('joinProgramme', ownerId, project.techId)} />
           </View>
         ))}
       </Card>
@@ -200,7 +210,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               tone="secondary"
               label={tr(`${nationName(world, partner.id)} · خزينة ${money(partner.treasury)}`, `${nationName(world, partner.id)} · treasury ${money(partner.treasury)}`)}
               onPress={() => {
-                if (partnerFor) campaign.apply(startResearch(world, playerId, partnerFor, partner.id));
+                if (partnerFor) campaign.act('startResearch', partnerFor, partner.id);
                 setPartnerFor(null);
               }}
             />
@@ -239,6 +249,7 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
   const rateOrder = nation.orders.find((order) => order.unitId === unitId && order.rate);
   const batch = nation.orders.find((order) => order.unitId === unitId && !order.rate);
   const owned = nation.inventory[unitId] ?? 0;
+  const incoming = batch?.remaining ?? 0;
   const targetRate = Number((rateShare * rateCap).toFixed(2));
   return (
     <View style={{ gap: 4, paddingVertical: 4 }}>
@@ -247,7 +258,14 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
         <View style={ui.flex}>
           <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]} numberOfLines={1}>{def.name}</Text>
           <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={1}>
-            {tr(`في الترسانة ${count(owned)} · ${money(def.cost)} للوحدة · ${count(capacity)} سنوياً`, `In arsenal ${count(owned)} · ${money(def.cost)} each · ${count(capacity)} a year`)}
+            {tr('معك ', 'You have ')}
+            <Text style={{ color: colors.foreground, fontWeight: '800' }}>{count(owned)}</Text>
+            {incoming > 0 ? (
+              <Text style={{ color: colors.warning, fontWeight: '800' }}>
+                {tr(` · قادم ${count(incoming)}`, ` · ${count(incoming)} coming`)}
+              </Text>
+            ) : null}
+            {tr(` · ${money(def.cost)} للوحدة · ${count(capacity)} سنوياً`, ` · ${money(def.cost)} each · ${count(capacity)} a year`)}
           </Text>
         </View>
         <Button
@@ -260,7 +278,7 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
             : tr('الخط ممتلئ', 'Line full')}
           disabled={amount <= 0}
           onPress={() => {
-            const result = campaign.apply(queueProduction(world, world.playerId!, unitId, amount));
+            const result = campaign.act('queueProduction', unitId, amount);
             const total = (batch?.remaining ?? 0) + amount;
             setNote({
               ok: result.ok,
@@ -298,11 +316,11 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
               disabled={!rateOrder && targetRate <= 0}
               onPress={() => {
                 if (rateOrder) {
-                  const result = campaign.apply(setProductionRate(world, world.playerId!, unitId, 0));
+                  const result = campaign.act('setProductionRate', unitId, 0);
                   setNote({ ok: result.ok, text: result.message });
                   setRateShare(0.25);
                 } else {
-                  const result = campaign.apply(setProductionRate(world, world.playerId!, unitId, targetRate));
+                  const result = campaign.act('setProductionRate', unitId, targetRate);
                   setNote({
                     ok: result.ok,
                     text: result.ok

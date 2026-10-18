@@ -8,32 +8,27 @@ import { BattleReportSheet, DeploySheet, type LaunchPin } from '@/components/cam
 import { ForcesTab } from '@/components/campaign/ForcesTab';
 import { MarketTab } from '@/components/campaign/MarketTab';
 import { WorldTab } from '@/components/campaign/WorldTab';
-import { count, money, nationColor, percent, power } from '@/components/campaign/format';
+import { count, money, nationColor, percent, power, proposalTitle } from '@/components/campaign/format';
 import { Button, Chip, Glyph, Line, Pill, Sheet, Slider, WIDE_BORDER, WIDE_FILL, ui, type IconName } from '@/components/campaign/ui';
 import { COUNTRIES, getTerrainColor } from '@/constants/game';
 import {
   VICTORY_SHARE,
-  answerPeace,
   pendingSupportResponses,
   type Support,
   isPlayable,
   launchOptions,
-  proposePeace,
   areAllied,
   assignCountry,
   countryPrice,
   createWorld,
   dateLabel,
   isAtWar,
-  startOperation,
-  setOperationCommander,
   commandExplanation,
   militaryPower,
   nationGdp,
   nationName,
   playerDefeated,
   powerStandings,
-  respondToOffer,
   territoriesOf,
   UNITS,
   type ArmsOffer,
@@ -49,12 +44,14 @@ import {
   tr,
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
-import type { Campaign, Speed } from '@/hooks/useCampaign';
+import type { Campaign, OnlineInfo, Speed } from '@/hooks/useCampaign';
 import { VICTORY_REWARD, type Wallet } from '@/hooks/useWallet';
 import { CountryPanel, Tile } from './CountryPanel';
 import { EconomyPanel } from './EconomyPanel';
 import { GameMap } from './GameMap';
+import { NationFlag, nationFlagEmoji } from './NationFlag';
 import { WarOverlay, holderAt } from './WarOverlay';
+import { ChatButton, ChatSheet } from './OnlineChat';
 import { borderPoint } from './geometry';
 
 type Menu = 'military' | 'economy' | 'diplomacy' | 'market' | 'log';
@@ -133,7 +130,9 @@ function useLabels(world: World | null) {
     const territory = world?.territories[id];
     // الأرض المضمومة جزء من كتلة الدولة المسيطرة: لا اسم مستقل لها.
     const label = !territory || territory.ownerId !== territory.originalOwnerId ? null : placeName(world!, id);
-    return [id, label];
+    // العلم بجانب الاسم يظهر للدولة المختارة عند النقر، أو عند التكبير الكافي.
+    const flag = label ? nationFlagEmoji(id) : null;
+    return [id, flag ? `${flag} ${label}` : label];
   })));
 }
 
@@ -216,8 +215,13 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const layout = useLayout();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
+  const playerFlag = nationFlagEmoji(playerId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const spectating = !!campaign.online?.spectating;
+  // Out of the match: only the standings and the log stay, to follow the war.
+  const menus = spectating ? MENUS.filter((item) => item.key === 'diplomacy' || item.key === 'log') : MENUS;
   const [mapMode, setMapMode] = useState<MapMode>('political');
   const [attackTarget, setAttackTarget] = useState<string | null>(null);
   const [pickingPin, setPickingPin] = useState(false);
@@ -290,10 +294,10 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   }, [world.operations, playerId, notify]);
 
   useEffect(() => {
-    if (world.winnerId === playerId && wallet.reward(world.campaignId)) {
+    if (!campaign.online && world.winnerId === playerId && wallet.reward(world.campaignId)) {
       notify(tr(`انتصار! أُضيفت ${VICTORY_REWARD} نقطة إلى رصيدك.`, `Victory! ${VICTORY_REWARD} points added to your balance.`));
     }
-  }, [world.winnerId, world.campaignId, playerId, wallet, notify]);
+  }, [campaign.online, world.winnerId, world.campaignId, playerId, wallet, notify]);
 
   useEffect(() => {
     const incoming = world.battles.filter((b) => b.defenderId === playerId && b.tick > seenBattleTick.current);
@@ -347,7 +351,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
 
   const menuButtons = (
     <View style={[styles.menuGroup, !layout.landscape && styles.menuGroupFull]}>
-      {MENUS.map((item) => {
+      {menus.map((item) => {
         const badge = (item.key === 'diplomacy' && (pendingPeace || pendingRepairs)) || (item.key === 'market' && pendingDeals);
         return (
           <Pressable
@@ -374,12 +378,21 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
 
   function launch(force: Inventory, plan: AttackPlan) {
     if (!attackTarget) return;
-    const result = campaign.apply(startOperation(world, playerId, attackTarget, force, plan));
+    const result = campaign.act('startOperation', attackTarget, force, plan);
     if (result.ok && result.data) {
       const data = result.data;
       setAttackTarget(null);
       setSelectedId(null);
       setFocus({ key: `attack-${Date.now()}`, ids: [data.territoryId, ...(data.visual.fromId ? [data.visual.fromId] : [])] });
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+  }
+
+  function reinforce(operationId: string, units: Inventory) {
+    const result = campaign.act('reinforceOperation', operationId, units);
+    if (result.ok) {
+      setAttackTarget(null);
+      setSelectedId(null);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
   }
@@ -455,7 +468,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
                   {operation.halted ? <Glyph name="pause-circle" size={13} color={colors.warning} /> : null}
                 </Pressable>
                 <Pressable
-                  onPress={() => campaign.apply(setOperationCommander(world, operation.id, !operation.autoCommand))}
+                  onPress={() => campaign.act('setOperationCommander', operation.id, !operation.autoCommand)}
                   style={[styles.opPeace, { backgroundColor: operation.autoCommand ? `${colors.success}33` : colors.secondary }]}
                   accessibilityRole="switch"
                   accessibilityState={{ checked: !!operation.autoCommand }}
@@ -465,7 +478,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
                 </Pressable>
                 {firstAgainstEnemy ? (
                   <Pressable
-                    onPress={() => campaign.apply(proposePeace(world, playerId, operation.defenderId))}
+                    onPress={() => campaign.act('proposePeace', operation.defenderId)}
                     style={[styles.opPeace, { backgroundColor: `${colors.success}33` }]}
                     accessibilityLabel={tr(`عرض سلام على ${nationName(world, operation.defenderId)}`, `Offer peace to ${nationName(world, operation.defenderId)}`)}
                   >
@@ -483,6 +496,12 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
             <Ionicons name="home" size={16} color={colors.foreground} />
           </Pressable>
+          {campaign.online ? (
+            <>
+              <OnlineStatus campaign={campaign} />
+              <ChatButton online={campaign.online} top={layout.top + layout.hud + 6} open={chatOpen} onOpen={() => setChatOpen(true)} />
+            </>
+          ) : (
           <View style={styles.speedGroup}>
             {SPEEDS.map((item) => (
               <Pressable
@@ -495,6 +514,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
               </Pressable>
             ))}
           </View>
+          )}
           <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
             <Ionicons name={MODE_ICON[mapMode]} size={16} color={colors.foreground} />
           </Pressable>
@@ -508,7 +528,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           </View>
           <Pressable onPress={() => setFocus({ key: `home-${Date.now()}`, ids: homeIds })} style={styles.hudTitle}>
             <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
-              {nationName(world, playerId)}
+              {playerFlag ? `${playerFlag} ` : ''}{nationName(world, playerId)}
             </Text>
             <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{dateLabel(world.tick)}</Text>
           </Pressable>
@@ -523,7 +543,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
             world={world}
             territoryId={selectedId}
             zone={tappedHolder}
-            onAttack={setAttackTarget}
+            onAttack={(id) => !spectating && setAttackTarget(id)}
             onTrade={(id) => {
               setSellerFilter(id);
               setMenu('market');
@@ -534,7 +554,9 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         </FloatingPanel>
       ) : null}
 
-      {(world.winnerId || defeated) && !endDismissed ? (
+      {campaign.online && (campaign.online.finished || defeated) && !endDismissed ? (
+        <OnlineEndNote campaign={campaign} world={world} defeated={defeated} top={layout.top + layout.hud} onClose={() => setEndDismissed(true)} />
+      ) : (world.winnerId || defeated) && !campaign.online && !endDismissed ? (
         // نهاية الحملة: تنبيه صغير فقط، واللاعب يبقى على الخريطة ويخرج متى شاء من زر الرئيسية.
         <View style={[styles.endNote, { top: layout.top + layout.hud, backgroundColor: BACKDROP, borderColor: world.winnerId === playerId ? colors.success : colors.destructive }]}>
           <Glyph name={world.winnerId === playerId ? 'trophy' : 'flag-outline'} size={16} color={world.winnerId === playerId ? colors.success : colors.destructive} />
@@ -566,7 +588,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         {menu === 'log' ? <ChronicleTab world={world} campaign={campaign} /> : null}
       </Sheet>
       <DeploySheet world={world} territoryId={attackTarget} pin={pin} hidden={pickingPin} onPickPin={() => setPickingPin(true)}
-        onClose={() => setAttackTarget(null)} onLaunch={launch} />
+        onClose={() => setAttackTarget(null)} onLaunch={launch} onReinforce={reinforce} />
       {pickingPin ? (
         <View style={[styles.pinBanner, { bottom: layout.bottom + 8, backgroundColor: BACKDROP, borderColor: colors.warning }]}>
           <Glyph name="map-marker-radius" size={18} color={colors.warning} />
@@ -579,6 +601,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
         </View>
       ) : null}
       <BattleReportSheet world={world} report={report} onClose={() => setReport(null)} />
+      {campaign.online ? <ChatSheet online={campaign.online} visible={chatOpen} onClose={() => setChatOpen(false)} /> : null}
       {dealAlerts[0] ? (
         <DealAlertCard campaign={campaign} world={world} item={dealAlerts[0]} onDone={dismissDealAlert}
           onOpen={(nationId) => { setTappedHolder(null); setSelectedId(world.nations[nationId]?.homeId ?? nationId); }} />
@@ -622,9 +645,9 @@ function DealAlertCard({
     if (item.kind === 'support') {
       if (accept) onOpen(item.support.supporterId);
     } else if (item.kind === 'deal') {
-      campaign.apply(respondToOffer(world, item.offer.id, accept));
+      campaign.act('respondToOffer', item.offer.id, accept);
     } else {
-      campaign.apply(answerPeace(world, item.proposal.id, accept));
+      campaign.act('answerPeace', item.proposal.id, accept);
     }
     onDone();
   }
@@ -634,7 +657,7 @@ function DealAlertCard({
       ? `${nationName(world, item.offer.buyerId)}: ${item.offer.quantity.toLocaleString('en-US')} × ${UNITS[item.offer.unitId].name} · ${money(item.offer.total)}`
       : item.kind === 'support'
         ? tr(`انكشف: ${nationName(world, item.support.supporterId)} تدعم ${nationName(world, item.support.recipientId)} ضدك`, `Exposed: ${nationName(world, item.support.supporterId)} backs ${nationName(world, item.support.recipientId)} against you`)
-        : tr(`${nationName(world, item.proposal.fromId)} تعرض السلام`, `${nationName(world, item.proposal.fromId)} offers peace`);
+        : proposalTitle(world, item.proposal);
   const tone = item.kind === 'deal' ? colors.primary : item.kind === 'support' ? colors.destructive : colors.success;
   return (
     <View style={[styles.dealAlert, { top: layout.top + layout.hud, backgroundColor: BACKDROP, borderColor: tone }]}>
@@ -650,26 +673,70 @@ function DealAlertCard({
   );
 }
 
+/** Ticks once a second while `active`, for countdowns. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+function clock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wallet; onExit: () => void }) {
   const colors = useColors();
   const layout = useLayout();
+  const { online } = campaign;
   const preview = useMemo(() => createWorld(COUNTRIES), []);
   const [selectedId, setSelectedId] = useState<string | null>('682');
   const [randomOpen, setRandomOpen] = useState(false);
   const [bid, setBid] = useState(0);
+  const [sending, setSending] = useState(false);
+  const now = useNow(!!online);
+  const takenBy = online?.takenBy;
   const politicalFill = useFill(preview, 'political');
   // الدول الصغيرة جداً باهتة وغير قابلة للاختيار، كي لا يبدأ اللاعب بدولة مملة.
   const fill = useCallback(
-    (id: string) => (isPlayable(preview.territories[id]?.ownerId ?? id) ? politicalFill(id) : '#2A2F33'),
-    [politicalFill, preview],
+    (id: string) => {
+      const owner = preview.territories[id]?.ownerId ?? id;
+      if (online?.myCountryId === owner) return colors.landPlayer;
+      if (takenBy?.has(owner)) return '#6B2E2E';
+      return isPlayable(owner) ? politicalFill(id) : '#2A2F33';
+    },
+    [politicalFill, preview, takenBy, online?.myCountryId, colors.landPlayer],
   );
   const labels = useLabels(preview);
   const ranks = useMemo(() => new Map(powerStandings(preview).map((row, i) => [row.id, i + 1])), [preview]);
   const nationId = selectedId ? preview.territories[selectedId]?.ownerId : null;
   const nation = nationId ? preview.nations[nationId] : null;
   const price = nationId ? countryPrice(nationId) : 0;
+  const takenName = nationId ? takenBy?.get(nationId) : undefined;
+  const drafting = !online || online.phase === 'choosing';
+  const chosen = online?.myCountryId ?? null;
 
   function begin(id: string, cost: number) {
+    if (online) {
+      if (wallet.points < cost) {
+        campaign.notify(tr('رصيد النقاط لا يكفي لهذه الدولة.', 'Not enough points for this nation.'), false);
+        return;
+      }
+      setSending(true);
+      void online.choose(id).then((ok) => {
+        setSending(false);
+        if (!ok) return;
+        // The server charged the price; pick up the new balance.
+        wallet.refresh();
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        campaign.notify(tr(`ستقود ${nationName(preview, id)}. تبدأ الحرب عند اكتمال الاختيار.`, `You will lead ${nationName(preview, id)}. The war starts once the draft closes.`));
+      });
+      return;
+    }
     if (!wallet.spend(cost)) {
       campaign.notify(tr('رصيد النقاط لا يكفي لهذه الدولة.', 'Not enough points for this nation.'), false);
       return;
@@ -688,18 +755,37 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
         <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('رجوع', 'Back')}>
           <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={16} color={colors.foreground} />
         </Pressable>
-        <Button compact tone="secondary" icon="shuffle" label={tr('دخول عشوائي', 'Random entry')} onPress={() => setRandomOpen(true)} />
+        {chosen ? null : (
+          <Button compact tone="secondary" icon="shuffle" label={tr('دخول عشوائي', 'Random entry')} disabled={!drafting} onPress={() => setRandomOpen(true)} />
+        )}
         <View style={styles.hudStats}>
+          {online ? (
+            <HudStat icon="people" value={`${online.players.filter((p) => p.countryId).length}/${online.players.length}`} tone={colors.success} />
+          ) : null}
+          {online && drafting ? <HudStat icon="timer-outline" value={clock(online.choosingEndsAt - now)} tone={colors.warning} /> : null}
           <HudStat icon="diamond" value={tr(`${wallet.points} نقطة`, `${wallet.points} pts`)} tone={colors.warning} />
         </View>
         <View style={styles.hudTitle}>
-          <Text style={[styles.hudNation, { color: colors.foreground }]}>{tr('اختر دولتك', 'Choose your nation')}</Text>
-          <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{tr('اضغط على أي دولة في الخريطة', 'Tap any country on the map')}</Text>
+          <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
+            {!drafting
+              ? tr('تبدأ الحرب الآن...', 'The war is starting...')
+              : chosen
+                ? tr(`دولتك: ${nationName(preview, chosen)}`, `Your nation: ${nationName(preview, chosen)}`)
+                : tr('اختر دولتك', 'Choose your nation')}
+          </Text>
+          <Text style={[styles.hudDate, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {chosen
+              ? tr('بانتظار بقية القادة · من لا يختار تُعطى له دولة', 'Waiting for the others · late commanders get a nation at random')
+              : online
+                ? tr('الأحمر محجوز لقائد آخر', 'Red nations are taken by other commanders')
+                : tr('اضغط على أي دولة في الخريطة', 'Tap any country on the map')}
+          </Text>
         </View>
       </View>
       {nation && nationId ? (
         <FloatingPanel onClose={() => setSelectedId(null)}>
           <View style={[ui.row, { paddingEnd: 34 }]}>
+            <NationFlag nationId={nationId} size={34} fontSize={24} />
             <Text style={[ui.strong, { color: '#E8EEF6', fontSize: 15 }]} numberOfLines={1}>{nationName(preview, nationId)}</Text>
             <Pill label={price ? tr(`${price} نقطة`, `${price} pts`) : tr('مجانية', 'Free')} color={price ? colors.warning : colors.success} />
           </View>
@@ -710,13 +796,17 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
             <Tile icon="map" value={String(territoriesOf(preview, nationId).length)} label={tr('الأقاليم', 'Territories')} />
           </View>
           <Button
-            label={!isPlayable(nationId)
-              ? tr('دولة صغيرة جداً', 'Too small')
-              : wallet.points >= price
-                ? tr('ابدأ', 'Start')
-                : tr(`تحتاج ${price} نقطة`, `Needs ${price} pts`)}
+            label={chosen === nationId
+              ? tr('دولتك في هذه المباراة', 'Your nation in this match')
+              : takenName
+                ? tr(`يقودها ${takenName}`, `Led by ${takenName}`)
+                : !isPlayable(nationId)
+                  ? tr('دولة صغيرة جداً', 'Too small')
+                  : wallet.points >= price
+                    ? online ? tr('اختر هذه الدولة', 'Take this nation') : tr('ابدأ', 'Start')
+                    : tr(`تحتاج ${price} نقطة`, `Needs ${price} pts`)}
             icon="flag"
-            disabled={wallet.points < price || !isPlayable(nationId)}
+            disabled={wallet.points < price || !isPlayable(nationId) || !!takenName || !!chosen || !drafting || sending}
             onPress={() => begin(nationId, price)}
           />
         </FloatingPanel>
@@ -740,13 +830,88 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
           icon="shuffle"
           label={tr('اختر لي دولة', 'Pick a nation for me')}
           onPress={() => {
-            const pick = assignCountry(Math.min(bid, wallet.points), (id) => !!preview.nations[id], Math.random);
+            const budget = Math.min(bid, wallet.points);
             setRandomOpen(false);
+            if (online) {
+              void online.autoChoose(budget).then((id) => {
+                if (!id) return;
+                wallet.refresh();
+                setSelectedId(id);
+                campaign.notify(tr(`ستقود ${nationName(preview, id)}.`, `You will lead ${nationName(preview, id)}.`));
+              });
+              return;
+            }
+            const pick = assignCountry(budget, (id) => !!preview.nations[id], Math.random);
             if (pick) begin(pick.id, pick.price);
           }}
         />
       </Sheet>
     </>
+  );
+}
+
+/** Online matches have no speed buttons: the server's clock runs for everyone. */
+function OnlineStatus({ campaign }: { campaign: Campaign }) {
+  const colors = useColors();
+  const online = campaign.online!;
+  const now = useNow(!online.finished);
+  const standing = online.players.filter((player) => !player.eliminated).length;
+  const left = online.endsAt && !online.finished ? online.endsAt - now : null;
+  // The last five minutes turn the clock amber: whoever leads in world power then wins.
+  const late = left !== null && left < 5 * 60_000;
+  return (
+    <View
+      style={[styles.speedGroup, styles.onlineStatus]}
+      accessibilityLabel={tr(
+        `${standing} قادة ما زالوا في المعركة${left !== null ? ` · تنتهي بعد ${clock(left)}` : ''}`,
+        `${standing} commanders still fighting${left !== null ? ` · ends in ${clock(left)}` : ''}`,
+      )}
+    >
+      <View style={[styles.onlineDot, { backgroundColor: online.connected ? colors.success : colors.destructive }]} />
+      {online.spectating ? <Ionicons name="eye-outline" size={13} color={colors.mutedForeground} /> : null}
+      <Ionicons name="people" size={13} color={colors.foreground} />
+      <Text style={[styles.onlineCount, { color: colors.foreground }]}>{standing}/{online.players.length}</Text>
+      {left !== null ? (
+        <>
+          <Ionicons name="timer-outline" size={13} color={late ? colors.warning : colors.mutedForeground} />
+          <Text style={[styles.onlineCount, { color: late ? colors.warning : colors.foreground }]}>{clock(left)}</Text>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+function teamName(online: OnlineInfo, team: number | null): string | null {
+  const winners = online.players.filter((player) => player.team === team);
+  return winners.length ? winners.map((player) => player.displayName).join(' · ') : null;
+}
+
+function OnlineEndNote({ campaign, world, defeated, top, onClose }: {
+  campaign: Campaign; world: World; defeated: boolean; top: number; onClose: () => void;
+}) {
+  const colors = useColors();
+  const online = campaign.online!;
+  const won = online.finished && online.winnerTeam === online.myTeam;
+  const winner = teamName(online, online.winnerTeam);
+  const text = won
+    ? tr(`فزت بالمباراة! +${VICTORY_REWARD} نقطة`, `You won the match! +${VICTORY_REWARD} points`)
+    : online.finished
+      ? winner
+        ? tr(`انتهت المباراة: الفوز لـ${winner}`, `Match over: ${winner} won`)
+        : world.winnerId
+          ? tr(`${nationName(world, world.winnerId)} هيمنت على العالم`, `${nationName(world, world.winnerId)} dominates the world`)
+          : tr('انتهت المباراة', 'The match is over')
+      : defeated
+        ? tr('سقطت دولتك وخرجت من المباراة', 'Your nation has fallen; you are out of the match')
+        : '';
+  return (
+    <View style={[styles.endNote, { top, backgroundColor: BACKDROP, borderColor: won ? colors.success : colors.destructive }]}>
+      <Glyph name={won ? 'trophy' : 'flag-outline'} size={16} color={won ? colors.success : colors.destructive} />
+      <Text style={[styles.endNoteText, { color: colors.foreground }]} numberOfLines={2}>{text}</Text>
+      <Pressable onPress={onClose} style={styles.endClose} accessibilityLabel={tr('إغلاق', 'Close')}>
+        <Glyph name="close" size={14} color={colors.mutedForeground} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -809,6 +974,9 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   speedButton: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  onlineStatus: { alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 30 },
+  onlineDot: { width: 7, height: 7, borderRadius: 4 },
+  onlineCount: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
   hudStats: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
   hudStat: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   hudStatText: { fontSize: 12, fontWeight: '800' },

@@ -414,6 +414,11 @@ export function logEvent(
   if (world.events.length > MAX_EVENTS) world.events.length = MAX_EVENTS;
 }
 
+/** Whether a human (the local player, or anyone in an online match) commands this nation. */
+export function isHuman(world: World, id: string | null | undefined): boolean {
+  return !!id && (id === world.playerId || !!world.humans?.includes(id));
+}
+
 /** A nation's name in the current language (its id is its home country's id). */
 export function nationName(world: World, id: string): string {
   return tr(world.nations[id]?.name ?? countryName(id), countryNameEn(id));

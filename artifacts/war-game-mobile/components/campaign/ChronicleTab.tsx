@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { answerRepairClaim, dateLabel, nationName, placeName, say, tr, withdrawOperation, PLAYER_RESPONSE_WEEKS, respondToOffer, UNITS, type ArmsOffer, type BattleReport, type EventKind, type World } from '@/engine';
+import { dateLabel, nationName, placeName, say, tr, PLAYER_RESPONSE_WEEKS, UNITS, type ArmsOffer, type BattleReport, type EventKind, type World } from '@/engine';
 import { BattleReportSheet } from './DeploySheet';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
@@ -79,7 +79,7 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
               </Text>
               {op.reason ? <Text style={[ui.text, { color: colors.foreground }]}>{say(op.reason)}</Text> : null}
               {op.status === 'active' && op.attackerId === world.playerId ? (
-                <Button label={tr('سحب القوات الباقية', 'Withdraw remaining troops')} tone="secondary" onPress={() => campaign.apply(withdrawOperation(world, op.id))} />
+                <Button label={tr('سحب القوات الباقية', 'Withdraw remaining troops')} tone="secondary" onPress={() => campaign.act('withdrawOperation', op.id)} />
               ) : null}
               {op.report && op.status !== 'active' ? <Button label={tr('عرض تقرير العملية والخسائر', 'View operation report & losses')} tone="secondary" onPress={() => setOperationReport(op.report!)} /> : null}
             </Card>
@@ -105,8 +105,8 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
               </Text>
               {claim.status === 'pending' && claim.recipientId === world.playerId ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
-                  <Button compact tone="danger" icon="close" label={tr('رفض التعويض', 'Reject')} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.act('answerRepairClaim', claim.id, true)} />
+                  <Button compact tone="danger" icon="close" label={tr('رفض التعويض', 'Reject')} onPress={() => campaign.act('answerRepairClaim', claim.id, false)} />
                 </View>
               ) : null}
             </Card>
@@ -148,8 +148,8 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
                 <Text style={[ui.text, { color: colors.foreground }]}>{say(event.text)}</Text>
                 {offer ? (
                   <View style={ui.wrap}>
-                    <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.apply(respondToOffer(world, offer.id, true))} />
-                    <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.apply(respondToOffer(world, offer.id, false))} />
+                    <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.act('respondToOffer', offer.id, true)} />
+                    <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.act('respondToOffer', offer.id, false)} />
                   </View>
                 ) : null}
               </View>

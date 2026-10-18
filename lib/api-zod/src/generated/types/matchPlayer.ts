@@ -12,7 +12,7 @@ export interface MatchPlayer {
   team: number;
   /** @nullable */
   countryId: string | null;
-  forces: number;
-  submitted: boolean;
   eliminated: boolean;
+  /** Not seen for a while; the AI runs the nation until the player returns. */
+  away: boolean;
 }

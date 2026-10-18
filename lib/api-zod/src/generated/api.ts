@@ -18,7 +18,121 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
- * @summary Join an online match
+ * @summary Players online now, the 1 v 1 queue and the royale lobby
+ */
+export const GetOnlineStatsResponse = zod.object({
+  "online": zod.number().int(),
+  "waiting": zod.number().int().describe('Players waiting in the 1 v 1 queue.'),
+  "lobbyPlayers": zod.number().int(),
+  "lobbyStartsAt": zod.number().int().nullable(),
+  "serverNow": zod.number().int()
+})
+
+
+/**
+ * @summary Create or refresh this device's commander account
+ */
+export const syncAccountBodyPlayerIdMin = 8;
+export const syncAccountBodyPlayerIdMax = 80;
+
+
+export const syncAccountBodyPlayerIdRegExp = new RegExp('^[A-Za-z0-9_-]+$');
+export const syncAccountBodyDisplayNameMin = 2;
+export const syncAccountBodyDisplayNameMax = 24;
+
+export const syncAccountBodyLocalPointsMin = 0;
+
+export const syncAccountBodyPushTokenMax = 200;
+
+
+
+export const SyncAccountBody = zod.object({
+  "playerId": zod.string().min(syncAccountBodyPlayerIdMin).max(syncAccountBodyPlayerIdMax).regex(syncAccountBodyPlayerIdRegExp),
+  "displayName": zod.string().min(syncAccountBodyDisplayNameMin).max(syncAccountBodyDisplayNameMax).optional(),
+  "localPoints": zod.number().int().min(syncAccountBodyLocalPointsMin).optional().describe('The old on-device balance, carried over once when the account is created.'),
+  "pushToken": zod.string().max(syncAccountBodyPushTokenMax).optional(),
+  "lang": zod.enum(['ar', 'en']).optional()
+})
+
+export const SyncAccountResponse = zod.object({
+  "publicId": zod.string(),
+  "name": zod.string(),
+  "points": zod.number().int(),
+  "wins": zod.number().int(),
+  "losses": zod.number().int(),
+  "rating": zod.number().int(),
+  "ratedGames": zod.number().int()
+})
+
+
+/**
+ * @summary Pay points (a nation in the single-player campaign)
+ */
+export const spendPointsBodyPlayerIdMin = 8;
+export const spendPointsBodyPlayerIdMax = 80;
+
+export const spendPointsBodyAmountMin = 0;
+export const spendPointsBodyAmountMax = 1000;
+
+
+
+export const SpendPointsBody = zod.object({
+  "playerId": zod.string().min(spendPointsBodyPlayerIdMin).max(spendPointsBodyPlayerIdMax),
+  "amount": zod.number().int().min(spendPointsBodyAmountMin).max(spendPointsBodyAmountMax)
+})
+
+export const SpendPointsResponse = zod.object({
+  "publicId": zod.string(),
+  "name": zod.string(),
+  "points": zod.number().int(),
+  "wins": zod.number().int(),
+  "losses": zod.number().int(),
+  "rating": zod.number().int(),
+  "ratedGames": zod.number().int()
+})
+
+
+/**
+ * @summary Claim the victory reward of a single-player campaign (once per campaign)
+ */
+export const rewardCampaignBodyPlayerIdMin = 8;
+export const rewardCampaignBodyPlayerIdMax = 80;
+
+export const rewardCampaignBodyCampaignIdMax = 80;
+
+
+
+export const RewardCampaignBody = zod.object({
+  "playerId": zod.string().min(rewardCampaignBodyPlayerIdMin).max(rewardCampaignBodyPlayerIdMax),
+  "campaignId": zod.string().max(rewardCampaignBodyCampaignIdMax)
+})
+
+export const RewardCampaignResponse = zod.object({
+  "publicId": zod.string(),
+  "name": zod.string(),
+  "points": zod.number().int(),
+  "wins": zod.number().int(),
+  "losses": zod.number().int(),
+  "rating": zod.number().int(),
+  "ratedGames": zod.number().int()
+})
+
+
+/**
+ * @summary Best rated 1 v 1 commanders
+ */
+export const GetLeaderboardResponseItem = zod.object({
+  "publicId": zod.string(),
+  "name": zod.string(),
+  "rating": zod.number().int(),
+  "wins": zod.number().int(),
+  "losses": zod.number().int()
+})
+export const GetLeaderboardResponse = zod.array(GetLeaderboardResponseItem)
+
+
+/**
+ * @summary Join an online match (1 v 1 queue, the 100-player countdown lobby, or a private room)
  */
 export const joinMatchQueueBodyPlayerIdMin = 8;
 export const joinMatchQueueBodyPlayerIdMax = 80;
@@ -28,12 +142,14 @@ export const joinMatchQueueBodyPlayerIdRegExp = new RegExp('^[A-Za-z0-9_-]+$');
 export const joinMatchQueueBodyDisplayNameMin = 2;
 export const joinMatchQueueBodyDisplayNameMax = 24;
 
+export const joinMatchQueueBodyRoomCodeRegExp = new RegExp('^[0-9]{6}$');
 
 
 export const JoinMatchQueueBody = zod.object({
   "playerId": zod.string().min(joinMatchQueueBodyPlayerIdMin).max(joinMatchQueueBodyPlayerIdMax).regex(joinMatchQueueBodyPlayerIdRegExp),
-  "mode": zod.enum(['solo-pvp', 'random-alliance']),
-  "displayName": zod.string().min(joinMatchQueueBodyDisplayNameMin).max(joinMatchQueueBodyDisplayNameMax)
+  "mode": zod.enum(['solo-pvp', 'royale', 'private']),
+  "displayName": zod.string().min(joinMatchQueueBodyDisplayNameMin).max(joinMatchQueueBodyDisplayNameMax),
+  "roomCode": zod.string().regex(joinMatchQueueBodyRoomCodeRegExp).optional().describe('Private mode only. Omit to open a new room; give a friend\'s code to join theirs.')
 })
 
 export const joinMatchQueueResponsePlayersWaitingMin = 0;
@@ -46,11 +162,14 @@ export const joinMatchQueueResponsePositionMin = 0;
 
 export const JoinMatchQueueResponse = zod.object({
   "status": zod.enum(['idle', 'waiting', 'matched']),
-  "mode": zod.union([zod.literal('solo-pvp'),zod.literal('random-alliance'),zod.literal(null)]).nullable(),
+  "mode": zod.union([zod.literal('solo-pvp'),zod.literal('royale'),zod.literal('private'),zod.literal(null)]).nullable(),
   "playersWaiting": zod.number().int().min(joinMatchQueueResponsePlayersWaitingMin),
-  "requiredPlayers": zod.number().int().min(joinMatchQueueResponseRequiredPlayersMin),
+  "requiredPlayers": zod.number().int().min(joinMatchQueueResponseRequiredPlayersMin).describe('Players needed (1 v 1, private) or the lobby\'s capacity (royale).'),
   "matchId": zod.string().nullable(),
-  "position": zod.number().int().min(joinMatchQueueResponsePositionMin)
+  "position": zod.number().int().min(joinMatchQueueResponsePositionMin),
+  "startsAt": zod.number().int().nullable().describe('Royale lobby only, epoch ms when the countdown ends and the match starts.'),
+  "serverNow": zod.number().int().describe('Server clock in epoch ms, to run countdowns without trusting the device clock.'),
+  "roomCode": zod.string().nullable()
 })
 
 
@@ -76,16 +195,19 @@ export const getMatchQueueResponsePositionMin = 0;
 
 export const GetMatchQueueResponse = zod.object({
   "status": zod.enum(['idle', 'waiting', 'matched']),
-  "mode": zod.union([zod.literal('solo-pvp'),zod.literal('random-alliance'),zod.literal(null)]).nullable(),
+  "mode": zod.union([zod.literal('solo-pvp'),zod.literal('royale'),zod.literal('private'),zod.literal(null)]).nullable(),
   "playersWaiting": zod.number().int().min(getMatchQueueResponsePlayersWaitingMin),
-  "requiredPlayers": zod.number().int().min(getMatchQueueResponseRequiredPlayersMin),
+  "requiredPlayers": zod.number().int().min(getMatchQueueResponseRequiredPlayersMin).describe('Players needed (1 v 1, private) or the lobby\'s capacity (royale).'),
   "matchId": zod.string().nullable(),
-  "position": zod.number().int().min(getMatchQueueResponsePositionMin)
+  "position": zod.number().int().min(getMatchQueueResponsePositionMin),
+  "startsAt": zod.number().int().nullable().describe('Royale lobby only, epoch ms when the countdown ends and the match starts.'),
+  "serverNow": zod.number().int().describe('Server clock in epoch ms, to run countdowns without trusting the device clock.'),
+  "roomCode": zod.string().nullable()
 })
 
 
 /**
- * @summary Leave the waiting queue
+ * @summary Leave the waiting queue, lobby or private room
  */
 export const cancelMatchQueuePathPlayerIdMin = 8;
 export const cancelMatchQueuePathPlayerIdMax = 80;
@@ -100,41 +222,52 @@ export const CancelMatchQueueResponse = zod.void()
 
 
 /**
- * @summary Get the current match and its players
+ * @summary Get the current match; the world is left out when the client already has this version
  */
 export const GetMatchQueryParams = zod.object({
   "matchId": zod.coerce.string(),
-  "playerId": zod.coerce.string()
+  "playerId": zod.coerce.string(),
+  "since": zod.coerce.number().int().optional()
 })
 
 export const GetMatchResponse = zod.object({
   "matchId": zod.string(),
-  "mode": zod.enum(['solo-pvp', 'random-alliance']),
+  "mode": zod.enum(['solo-pvp', 'royale', 'private']),
   "phase": zod.enum(['choosing', 'active', 'finished']),
-  "round": zod.number().int(),
-  "requiredPlayers": zod.number().int(),
-  "playerId": zod.string(),
+  "playerId": zod.string().describe('The caller\'s public id, matching their entry in players.'),
   "players": zod.array(zod.object({
   "id": zod.string(),
   "displayName": zod.string(),
   "team": zod.number().int(),
   "countryId": zod.string().nullable(),
-  "forces": zod.number().int(),
-  "submitted": zod.boolean(),
-  "eliminated": zod.boolean()
+  "eliminated": zod.boolean(),
+  "away": zod.boolean().describe('Not seen for a while; the AI runs the nation until the player returns.')
 })),
-  "owners": zod.record(zod.string(), zod.string()),
-  "events": zod.array(zod.object({
-  "round": zod.number().int(),
-  "text": zod.string(),
-  "kind": zod.enum(['war', 'system'])
+  "choosingEndsAt": zod.number().int().describe('Epoch ms; nations still unchosen then are assigned at random.'),
+  "endsAt": zod.number().int().nullable().describe('Epoch ms when the war is decided on world-power share.'),
+  "serverNow": zod.number().int(),
+  "weekMs": zod.number().int().describe('Real milliseconds per in-game week.'),
+  "winnerTeam": zod.number().int().nullable(),
+  "version": zod.number().int(),
+  "world": zod.record(zod.string(), zod.unknown()).nullable().describe('The full game world (the same World the single-player engine runs), with playerId set to the caller\'s nation; null when unchanged since `since`.'),
+  "messages": zod.array(zod.object({
+  "id": zod.number().int(),
+  "from": zod.string().describe('Sender\'s public id.'),
+  "fromName": zod.string(),
+  "to": zod.string().optional().describe('Public id of the only other reader; absent when sent to everyone.'),
+  "text": zod.string().optional(),
+  "phrase": zod.string().optional().describe('Key of a quick phrase, shown in the reader\'s language.'),
+  "at": zod.number().int()
 })),
-  "winnerTeam": zod.number().int().nullable()
+  "outcome": zod.object({
+  "ok": zod.boolean(),
+  "message": zod.string()
+}).optional()
 })
 
 
 /**
- * @summary Submit a country selection or turn action
+ * @summary Choose a nation, give an order to your nation, or leave the match
  */
 export const SubmitMatchActionParams = zod.object({
   "matchId": zod.coerce.string()
@@ -147,42 +280,64 @@ export const submitMatchActionBodyBudgetMin = 0;
 export const submitMatchActionBodyBudgetMax = 1000;
 
 export const submitMatchActionBodyCountryIdRegExp = new RegExp('^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$');
-export const submitMatchActionBodyUnitsMin = 1000;
-export const submitMatchActionBodyUnitsMax = 100000;
+export const submitMatchActionBodyCommandMax = 40;
+
+export const submitMatchActionBodyArgsMax = 8;
+
+export const submitMatchActionBodyTextMax = 200;
+
+export const submitMatchActionBodyPhraseMax = 20;
+
+export const submitMatchActionBodyToMax = 40;
 
 
 
 export const SubmitMatchActionBody = zod.object({
   "playerId": zod.string().min(submitMatchActionBodyPlayerIdMin).max(submitMatchActionBodyPlayerIdMax),
-  "kind": zod.enum(['choose-country', 'auto-country', 'attack', 'pass']),
+  "kind": zod.enum(['choose-country', 'auto-country', 'command', 'forfeit', 'chat']),
   "budget": zod.number().int().min(submitMatchActionBodyBudgetMin).max(submitMatchActionBodyBudgetMax).optional().describe('Points offered for auto-country; the strongest unreserved nation it covers is assigned, or a free one.'),
   "countryId": zod.string().regex(submitMatchActionBodyCountryIdRegExp).optional(),
-  "units": zod.number().int().min(submitMatchActionBodyUnitsMin).max(submitMatchActionBodyUnitsMax).optional()
+  "command": zod.string().max(submitMatchActionBodyCommandMax).optional().describe('Name of an engine command (engine/commands.ts) for kind=command.'),
+  "args": zod.array(zod.unknown()).max(submitMatchActionBodyArgsMax).optional(),
+  "lang": zod.enum(['ar', 'en']).optional(),
+  "text": zod.string().max(submitMatchActionBodyTextMax).optional(),
+  "phrase": zod.string().max(submitMatchActionBodyPhraseMax).optional(),
+  "to": zod.string().max(submitMatchActionBodyToMax).optional()
 })
 
 export const SubmitMatchActionResponse = zod.object({
   "matchId": zod.string(),
-  "mode": zod.enum(['solo-pvp', 'random-alliance']),
+  "mode": zod.enum(['solo-pvp', 'royale', 'private']),
   "phase": zod.enum(['choosing', 'active', 'finished']),
-  "round": zod.number().int(),
-  "requiredPlayers": zod.number().int(),
-  "playerId": zod.string(),
+  "playerId": zod.string().describe('The caller\'s public id, matching their entry in players.'),
   "players": zod.array(zod.object({
   "id": zod.string(),
   "displayName": zod.string(),
   "team": zod.number().int(),
   "countryId": zod.string().nullable(),
-  "forces": zod.number().int(),
-  "submitted": zod.boolean(),
-  "eliminated": zod.boolean()
+  "eliminated": zod.boolean(),
+  "away": zod.boolean().describe('Not seen for a while; the AI runs the nation until the player returns.')
 })),
-  "owners": zod.record(zod.string(), zod.string()),
-  "events": zod.array(zod.object({
-  "round": zod.number().int(),
-  "text": zod.string(),
-  "kind": zod.enum(['war', 'system'])
+  "choosingEndsAt": zod.number().int().describe('Epoch ms; nations still unchosen then are assigned at random.'),
+  "endsAt": zod.number().int().nullable().describe('Epoch ms when the war is decided on world-power share.'),
+  "serverNow": zod.number().int(),
+  "weekMs": zod.number().int().describe('Real milliseconds per in-game week.'),
+  "winnerTeam": zod.number().int().nullable(),
+  "version": zod.number().int(),
+  "world": zod.record(zod.string(), zod.unknown()).nullable().describe('The full game world (the same World the single-player engine runs), with playerId set to the caller\'s nation; null when unchanged since `since`.'),
+  "messages": zod.array(zod.object({
+  "id": zod.number().int(),
+  "from": zod.string().describe('Sender\'s public id.'),
+  "fromName": zod.string(),
+  "to": zod.string().optional().describe('Public id of the only other reader; absent when sent to everyone.'),
+  "text": zod.string().optional(),
+  "phrase": zod.string().optional().describe('Key of a quick phrase, shown in the reader\'s language.'),
+  "at": zod.number().int()
 })),
-  "winnerTeam": zod.number().int().nullable()
+  "outcome": zod.object({
+  "ok": zod.boolean(),
+  "message": zod.string()
+}).optional()
 })
 
 

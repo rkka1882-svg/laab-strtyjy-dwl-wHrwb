@@ -10,9 +10,13 @@ import {
   dueTicks,
   migrateWorld,
   registerCountries,
+  runCommand,
   setClock as setWorldClock,
   type ActionResult,
   type ClockMode,
+  type CommandArgs,
+  type CommandName,
+  type CommandResult,
   type Difficulty,
   type World,
 } from '@/engine';
@@ -29,6 +33,38 @@ export type Toast = { text: string; ok: boolean; id: number };
 export type Speed = 'paused' | 'realtime' | 'normal' | 'fast';
 export const SPEED_MS: Partial<Record<Speed, number>> = { normal: 6000, fast: 2000 };
 
+/** What an online match adds on top of the campaign: the other commanders and the match clock. */
+export type OnlineInfo = {
+  matchId: string;
+  mode: 'solo-pvp' | 'royale' | 'private';
+  players: { id: string; displayName: string; team: number; countryId: string | null; eliminated: boolean; away: boolean }[];
+  myTeam: number;
+  winnerTeam: number | null;
+  finished: boolean;
+  /** Real milliseconds per in-game week on the server. */
+  weekMs: number;
+  connected: boolean;
+  forfeit: () => void;
+  phase: 'choosing' | 'active' | 'finished';
+  /** Device-clock ms when the nation draft closes and unchosen nations are assigned. */
+  choosingEndsAt: number;
+  myCountryId: string | null;
+  /** Nations other commanders already hold, with their names. */
+  takenBy: Map<string, string>;
+  choose: (countryId: string) => Promise<boolean>;
+  autoChoose: (budget: number) => Promise<string | null>;
+  /** Device-clock ms when the war is decided on world-power share. */
+  endsAt: number | null;
+  /** Our public id, as used in `players` and chat. */
+  myId: string;
+  /** Out of the match (nation fallen or left): the map stays open to watch. */
+  spectating: boolean;
+  messages: OnlineMessage[];
+  sendChat: (message: { phrase?: string; text?: string; to?: string }) => Promise<boolean>;
+};
+
+export type OnlineMessage = { id: number; from: string; fromName: string; to?: string; text?: string; phrase?: string; at: number };
+
 export type Campaign = {
   loaded: boolean;
   world: World | null;
@@ -39,6 +75,10 @@ export type Campaign = {
   prepare: (difficulty: Difficulty) => void;
   start: (playerId: string) => void;
   apply: <T>(result: ActionResult<T>) => ActionResult<T>;
+  /** Gives an order as the player's nation; online it also goes to the match server. */
+  act: <K extends CommandName>(name: K, ...args: CommandArgs<K>) => CommandResult<K>;
+  /** Set only in online matches. */
+  online?: OnlineInfo;
   advance: () => void;
   setClock: (mode: ClockMode) => void;
   speed: Speed;
@@ -172,6 +212,14 @@ export function useCampaign(): Campaign {
     [notify, setWorld],
   );
 
+  const act = useCallback(
+    <K extends CommandName>(name: K, ...args: CommandArgs<K>): CommandResult<K> => {
+      const current = worldRef.current!;
+      return apply<unknown>(runCommand(current, current.playerId ?? '', name, args)) as CommandResult<K>;
+    },
+    [apply],
+  );
+
   const advance = useCallback(() => {
     if (!worldRef.current || runningRef.current) return;
     setWorld(advanceWeeks(worldRef.current, 1));
@@ -218,6 +266,7 @@ export function useCampaign(): Campaign {
     prepare,
     start,
     apply,
+    act,
     advance,
     setClock,
     speed,

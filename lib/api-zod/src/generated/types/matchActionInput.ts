@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { MatchActionInputKind } from './matchActionInputKind';
+import type { MatchActionInputLang } from './matchActionInputLang';
 
 export interface MatchActionInput {
   /**
@@ -23,8 +24,17 @@ export interface MatchActionInput {
   /** @pattern ^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$ */
   countryId?: string;
   /**
-     * @minimum 1000
-     * @maximum 100000
+     * Name of an engine command (engine/commands.ts) for kind=command.
+     * @maxLength 40
      */
-  units?: number;
+  command?: string;
+  /** @maxItems 8 */
+  args?: unknown[];
+  lang?: MatchActionInputLang;
+  /** @maxLength 200 */
+  text?: string;
+  /** @maxLength 20 */
+  phrase?: string;
+  /** @maxLength 40 */
+  to?: string;
 }

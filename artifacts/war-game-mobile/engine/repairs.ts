@@ -1,5 +1,5 @@
 import { tr } from './i18n';
-import { cloneWorld, invalidateAggregates, logEvent, nationName, placeName } from './world';
+import { cloneWorld, invalidateAggregates, isHuman, logEvent, nationName, placeName } from './world';
 import type { ActionResult, RepairClaim, World } from './types';
 
 const MAX_REPAIR_CLAIMS = 240;
@@ -109,7 +109,7 @@ export function answerRepairClaim(world: World, claimId: string, accept: boolean
 /** AI victims review incoming offers on their next week; player-facing offers stay in the inbox. */
 export function resolveAiRepairClaims(world: World): void {
   for (const claim of world.repairClaims) {
-    if (claim.status !== 'pending' || claim.recipientId === world.playerId) continue;
+    if (claim.status !== 'pending' || isHuman(world, claim.recipientId)) continue;
     const payer = world.nations[claim.payerId];
     const recipient = world.nations[claim.recipientId];
     if (!payer?.alive || !recipient?.alive) continue;

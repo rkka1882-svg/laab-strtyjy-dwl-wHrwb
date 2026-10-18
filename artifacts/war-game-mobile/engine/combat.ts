@@ -2,7 +2,8 @@ import { bi, labels, say, tr } from './i18n';
 import { CHOKEPOINTS, hasCoast } from './data/assets';
 import { CAPITALS } from './data/cities';
 import { miningBase } from './data/resources';
-import { UNITS, canDeployOverseas, isAirUnit, isNavalUnit, isOccupyingUnit } from './data/units';
+import { UNITS, canDeployOverseas, isAirUnit, isNavalUnit, isOccupyingUnit, navalRole, type NavalRole } from './data/units';
+import { FAR_SEA_KM, distanceKm } from './geography';
 import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
 import { combatMultiplier, militaryPower, powerStandings } from './power';
@@ -114,6 +115,8 @@ export type BattlePreview = {
   mode: AttackMode;
   ratio: number;
   airSuperiority: number;
+  /** Attacker's control of the sea off the target coast, 0–1. */
+  seaControl: number;
   winChance: number;
   defenderForce: Inventory;
   alliedDefenders: string[];
@@ -647,6 +650,61 @@ export function battleConditions(
   return out;
 }
 
+/** A side's naval strength by role, before range, hunting and air cover are applied. */
+type FleetMix = Record<NavalRole, number> & { shipAntiAir: number };
+
+function fleetMix(world: World, contributors: Contributor[]): FleetMix {
+  const mix: FleetMix = { coastal: 0, escort: 0, destroyer: 0, submarine: 0, carrier: 0, shipAntiAir: 0 };
+  for (const { nationId, force } of contributors) {
+    const mult = combatMultiplier(world.nations[nationId]);
+    for (const [unitId, count] of entries(force)) {
+      const role = navalRole(unitId);
+      if (!role) continue;
+      mix[role] += UNITS[unitId].naval * count * mult;
+      // Destroyers carry the fleet's air-defence umbrella; frigates add a lighter screen.
+      if (role === 'destroyer') mix.shipAntiAir += UNITS[unitId].antiAir * count * mult;
+      if (role === 'escort') mix.shipAntiAir += UNITS[unitId].antiAir * count * mult * 0.5;
+    }
+  }
+  return mix;
+}
+
+/** Coastal craft fight best in home waters and barely matter far from their ports. */
+const COASTAL_RANGE = { home: 1.5, near: 1, far: 0.25 };
+
+/**
+ * Whether ships sailing from the attacker's home to this coast are far from home: more than
+ * ~1,500 km between capitals (the Gulf is near for Saudi Arabia, it is far for the US even with
+ * allied bases there). Without known capitals, an overseas attack counts as far.
+ */
+export function farFromHome(world: World, attackerId: string, territoryId: string, mode?: AttackMode): boolean {
+  const km = distanceKm(world.nations[attackerId]?.homeId ?? attackerId, territoryId);
+  return km === null ? mode === 'overseas' : km > FAR_SEA_KM;
+}
+/** Frigates are built for long patrols but are not blue-water battle fleets. */
+const ESCORT_FAR = 0.85;
+
+/**
+ * Sea-control strength of one side. Ranges: coastal boats are strong at home and weak overseas.
+ * Hunting: submarines strike hard unless the enemy brought escorts (anti-submarine frigates).
+ * Air cover: a fleet under enemy air superiority loses strength unless destroyers shield it.
+ */
+function fleetPower(
+  own: FleetMix,
+  enemy: FleetMix,
+  { home, far, airShare, enemyAir }: { home: boolean; far: boolean; airShare: number; enemyAir: number },
+): number {
+  const coastal = own.coastal * (home ? COASTAL_RANGE.home : far ? COASTAL_RANGE.far : COASTAL_RANGE.near);
+  const escort = own.escort * (far ? ESCORT_FAR : 1);
+  const hunters = enemy.escort + enemy.destroyer * 0.4;
+  const submarine = own.submarine * (1.3 - 0.7 * (hunters / (hunters + own.submarine + 1)));
+  const surface = coastal + escort + own.destroyer + own.carrier;
+  const shield = own.shipAntiAir / (own.shipAntiAir + enemyAir + 1);
+  const cover = 0.7 + 0.3 * Math.max(airShare, shield);
+  // Submarines dive under air attack: only the surface fleet pays for missing air cover.
+  return surface * cover + submarine;
+}
+
 type Evaluation = {
   attackPower: number;
   defensePower: number;
@@ -666,6 +724,8 @@ function evaluate(
   noise: [number, number],
   strategy: StrategyDef = STRATEGIES.standard,
   conditions?: Conditions,
+  /** The target coast lies far from the attacker's home waters. */
+  farFromHome = mode === 'overseas',
 ): Evaluation {
   let airA = 0;
   let strikeA = 0;
@@ -688,17 +748,21 @@ function evaluate(
   }
   const airSuperiority = (airA + 1) / (airA + airD + 0.5 * aaD + 1);
   const aaFactor = aaD / (aaD + strikeA * 0.5 + 1);
-  // معركة البحر: الأساطيل تتصارع على السيطرة قبل أن تقصف السفن الساحل.
-  let navalA = 0;
-  let navalD = 0;
-  for (const { nationId, force } of attackers) {
-    const mult = combatMultiplier(world.nations[nationId]);
-    for (const [unitId, count] of entries(force)) navalA += UNITS[unitId].naval * count * mult;
-  }
-  for (const { nationId, force } of defending) {
-    const mult = combatMultiplier(world.nations[nationId]);
-    for (const [unitId, count] of entries(force)) navalD += UNITS[unitId].naval * count * mult;
-  }
+  // معركة البحر: الأساطيل تتصارع على السيطرة قبل أن تقصف السفن الساحل، ولكل سفينة دورها.
+  const fleetA = fleetMix(world, attackers);
+  const fleetD = fleetMix(world, defending);
+  const navalA = fleetPower(fleetA, fleetD, {
+    home: false,
+    far: farFromHome,
+    airShare: airSuperiority,
+    enemyAir: airD,
+  });
+  const navalD = fleetPower(fleetD, fleetA, {
+    home: true,
+    far: false,
+    airShare: 1 - airSuperiority,
+    enemyAir: airA,
+  });
   const seaControl = navalA + navalD > 0 ? (navalA + 1) / (navalA + navalD + 1) : 0.5;
 
   let attackPower = 0;
@@ -839,6 +903,7 @@ export function previewBattle(
     [1, 1],
     effectiveStrategy(world, attackerId, territoryId, plan.strategy ?? 'standard'),
     conditions,
+    farFromHome(world, attackerId, territoryId, mode),
   );
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
   return {
@@ -850,6 +915,7 @@ export function previewBattle(
     mode,
     ratio: evaluation.ratio,
     airSuperiority: evaluation.airSuperiority,
+    seaControl: evaluation.seaControl,
     winChance: hasOccupier ? winChance(evaluation.ratio) : 0,
     defenderForce: merge(defending),
     alliedDefenders: defending.slice(1).map((c) => c.nationId),
@@ -1178,6 +1244,7 @@ export function performAttack(
     [between(world, 0.96, 1.04), between(world, 0.96, 1.04)],
     strategy,
     conditions,
+    farFromHome(world, attackerId, territoryId, mode),
   );
   const { ratio, airSuperiority } = evaluation;
   const hasOccupier = entries(force).some(([unitId]) => isOccupyingUnit(unitId));
@@ -1247,6 +1314,12 @@ export function performAttack(
     ),
     airPenetrated: attackerWon || airSuperiority > 0.6,
     armor: entries(force).some(([unitId]) => UNITS[unitId].category === 'armor'),
+    ships: entries(force).reduce((sum, [unitId, count]) => sum + (isNavalUnit(unitId) ? count : 0), 0),
+    defendingShips: defending.reduce(
+      (sum, contributor) => sum + entries(contributor.force).reduce((n, [unitId, count]) => n + (isNavalUnit(unitId) ? count : 0), 0),
+      0,
+    ),
+    seaControl: evaluation.seaControl,
     progress,
     pin: plan.pin ?? null,
     conditions: conditions.list,

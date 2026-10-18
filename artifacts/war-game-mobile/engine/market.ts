@@ -9,6 +9,7 @@ import {
   cloneWorld,
   getRelation,
   isAtWar,
+  isHuman,
   logEvent,
   nationHasCoast,
   nationName,
@@ -29,9 +30,9 @@ export function pendingOrdersFor(world: World, sellerId: string): ArmsOffer[] {
   return world.offers.filter((offer) => offer.sellerId === sellerId && offer.status === 'pending');
 }
 
-/** Whether an AI buyer may queue another order with the player without flooding the inbox. */
-export function playerTakesOrders(world: World, buyerId: string): boolean {
-  const waiting = pendingOrdersFor(world, world.playerId ?? '');
+/** Whether an AI buyer may queue another order with a human seller without flooding their inbox. */
+export function playerTakesOrders(world: World, buyerId: string, sellerId = world.playerId ?? ''): boolean {
+  const waiting = pendingOrdersFor(world, sellerId);
   return waiting.length < MAX_PLAYER_ORDERS && !waiting.some((offer) => offer.buyerId === buyerId);
 }
 const MIN_PRICE_RATIO = 0.9;
@@ -127,7 +128,7 @@ export function submitOffer(
   world.offers = [...pending, ...world.offers.filter((row) => row.status !== 'pending').slice(0, Math.max(0, 60 - pending.length))]
     .sort((a, b) => b.createdTick - a.createdTick);
   // Orders to the player wait quietly in the market inbox instead of filling the chronicle.
-  if (!involvesPlayer(world, offer) || sellerId === world.playerId) return offer;
+  if (!involvesPlayer(world, offer) || isHuman(world, sellerId)) return offer;
   logEvent(
     world,
     'market',
@@ -164,7 +165,7 @@ export function placeArmsOffer(
 
 /** AI-to-AI deals are frequent; only trades the player is part of reach the chronicle. */
 function involvesPlayer(world: World, offer: Pick<ArmsOffer, 'buyerId' | 'sellerId'>): boolean {
-  return offer.buyerId === world.playerId || offer.sellerId === world.playerId;
+  return isHuman(world, offer.buyerId) || isHuman(world, offer.sellerId);
 }
 
 function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string, quiet = false): void {
@@ -239,7 +240,7 @@ export function respondToOffer(world: World, offerId: string, accept: boolean): 
 export function resolveOffers(world: World): void {
   for (const offer of world.offers) {
     if (offer.status !== 'pending' || offer.createdTick >= world.tick) continue;
-    if (offer.sellerId === world.playerId) {
+    if (isHuman(world, offer.sellerId)) {
       if (world.tick - offer.createdTick >= PLAYER_RESPONSE_WEEKS) {
         settle(world, offer, false, bi(() => tr('انتهت مهلة الرد.', 'The reply deadline passed.')), true);
       }

@@ -20,4 +20,9 @@ export interface QueueInput {
      * @maxLength 24
      */
   displayName: string;
+  /**
+     * Private mode only. Omit to open a new room; give a friend's code to join theirs.
+     * @pattern ^[0-9]{6}$
+     */
+  roomCode?: string;
 }

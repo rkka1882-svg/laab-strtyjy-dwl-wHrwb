@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, ClipPath, Defs, G, Line, Path, Polygon, Rect, Text as SvgText } from 'react-native-svg';
 import { nationColor } from '@/components/campaign/format';
 import { COUNTRY_BY_ID } from '@/constants/game';
@@ -30,6 +30,7 @@ import {
 import { BOXES, CENTERS, type Point } from './geometry';
 import { capitalPoint, minePoint, oilPoint, portPoint, targetPoint } from './markers';
 import { borderPoints } from './mapShapes';
+import { FleetLayer, NavalBattle, isSeaBattle } from './NavalLayer';
 import { occupationShape, occupiedAt, type OccupationInput, type OccupationShape } from './occupation';
 
 /** How long a fresh battle plays on the map, in milliseconds. */
@@ -483,6 +484,8 @@ type Props = {
 export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId, pinPreview }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
+  // Alliances and wars change with the world; the fleet layer recolours with them.
+  const colorOf = useCallback((nationId: string) => sideColor(world, nationId, colors), [world, colors]);
   const selectedTerritoryIds = useMemo(() => {
     const ownerId = selectedId ? world.territories[selectedId]?.ownerId : null;
     return new Set(ownerId ? Object.values(world.territories).filter((territory) => territory.ownerId === ownerId).map((territory) => territory.id) : []);
@@ -594,6 +597,8 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
 
       {showResources && selectedId ? <ResourceLayer px={px} labels={labelResources} territoryIds={selectedTerritoryIds} /> : null}
       <FacilityLayer capitals={capitals} facilities={facilities} px={px} showFacilities={showFacilities && !!selectedId} />
+
+      <FleetLayer world={world} px={px} colorOf={colorOf} selectedOwner={selectedId ? world.territories[selectedId]?.ownerId ?? null : null} />
 
       {pinPreview ? <PinPreview preview={pinPreview} px={px} color={colors.player} /> : null}
       <BattleLayer world={world} px={px} colors={colors} />
@@ -763,9 +768,14 @@ const BattleLayer = memo(function BattleLayer({ world, px, colors }: { world: Wo
         const color = sideColor(world, battle.attackerId, colors);
         const defenderColor = sideColor(world, battle.defenderId, colors);
         if (!launch || !base) return null;
-        return battle.target === 'front'
-          ? <FrontBattle key={key} clipId={`bat-${key}`} battle={battle} p={p} k={k} launch={launch} base={base} color={color} defenderColor={defenderColor} />
-          : <StrikeBattle key={key} world={world} battle={battle} p={p} k={k} base={base} defenderColor={defenderColor} />;
+        return (
+          <G key={key}>
+            {isSeaBattle(battle) ? <NavalBattle battle={battle} p={p} k={k} color={color} defenderColor={defenderColor} /> : null}
+            {battle.target === 'front'
+              ? <FrontBattle clipId={`bat-${key}`} battle={battle} p={p} k={k} launch={launch} base={base} color={color} defenderColor={defenderColor} />
+              : <StrikeBattle world={world} battle={battle} p={p} k={k} base={base} defenderColor={defenderColor} />}
+          </G>
+        );
       })}
     </G>
   );

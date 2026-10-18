@@ -9,7 +9,6 @@ import {
   allianceTrade,
   enemiesOf,
   assetIncome,
-  invest,
   investmentBlocker,
   investmentCost,
   miningBase,
@@ -18,12 +17,10 @@ import {
   nationGdp,
   placeName,
   tr,
-  setMilitarySpending,
   territoriesOf,
   weeklyIncome,
   weeklyUpkeep,
   inflationOf,
-  issueWarBonds,
   warBondsAmount,
   warBondsBlocker,
   type InvestmentKind,
@@ -123,7 +120,7 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
           </Text>
           <Pressable
             disabled={!!warBondsBlocker(world, nation)}
-            onPress={() => campaign.apply(issueWarBonds(world, playerId))}
+            onPress={() => campaign.act('issueWarBonds')}
             style={[styles.upgrade, { backgroundColor: warBondsBlocker(world, nation) ? colors.secondary : colors.warning, opacity: warBondsBlocker(world, nation) ? 0.55 : 1 }]}
             accessibilityLabel={tr('طرح سندات حرب', 'Issue war bonds')}
           >
@@ -160,7 +157,7 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
               key={share}
               label={percent(share, Number.isInteger(share * 100) ? 0 : 1)}
               active={Math.abs(nation.milShare - share) < 0.001}
-              onPress={() => campaign.apply(setMilitarySpending(world, playerId, share))}
+              onPress={() => campaign.act('setMilitarySpending', share)}
             />
           ))}
         </View>
@@ -196,7 +193,7 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
                   <View style={ui.flex}><Levels level={territory[kind]} /></View>
                   <Pressable
                     disabled={disabled}
-                    onPress={() => campaign.apply(invest(world, playerId, territory.id, kind))}
+                    onPress={() => campaign.act('invest', territory.id, kind)}
                     style={[styles.upgrade, { backgroundColor: disabled ? colors.secondary : colors.primary, opacity: disabled ? 0.55 : 1 }]}
                     accessibilityLabel={blocker ?? tr(`تطوير ${INVESTMENT_LABELS[kind]}`, `Upgrade ${INVESTMENT_LABELS[kind]}`)}
                   >

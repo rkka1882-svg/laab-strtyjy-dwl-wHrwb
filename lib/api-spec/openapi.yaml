@@ -11,7 +11,9 @@ tags:
   - name: health
     description: Health operations
   - name: matchmaking
-    description: Online match queue and turn-based games
+    description: Online matchmaking and matches
+  - name: accounts
+    description: Commander accounts, points and the 1 v 1 leaderboard
 paths:
   /healthz:
     get:
@@ -26,11 +28,93 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /matchmaking/stats:
+    get:
+      operationId: getOnlineStats
+      tags: [matchmaking]
+      summary: Players online now, the 1 v 1 queue and the royale lobby
+      responses:
+        "200":
+          description: Live counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnlineStats"
+  /accounts/sync:
+    post:
+      operationId: syncAccount
+      tags: [accounts]
+      summary: Create or refresh this device's commander account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountSyncInput"
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+  /accounts/spend:
+    post:
+      operationId: spendPoints
+      tags: [accounts]
+      summary: Pay points (a nation in the single-player campaign)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpendInput"
+      responses:
+        "200":
+          description: The account after paying
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "402":
+          description: Not enough points
+  /accounts/reward:
+    post:
+      operationId: rewardCampaign
+      tags: [accounts]
+      summary: Claim the victory reward of a single-player campaign (once per campaign)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewardInput"
+      responses:
+        "200":
+          description: The account after the reward
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+  /leaderboard:
+    get:
+      operationId: getLeaderboard
+      tags: [accounts]
+      summary: Best rated 1 v 1 commanders
+      responses:
+        "200":
+          description: Top commanders
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LeaderboardRow"
   /matchmaking/queue:
     post:
       operationId: joinMatchQueue
       tags: [matchmaking]
-      summary: Join an online match
+      summary: Join an online match (1 v 1 queue, the 100-player countdown lobby, or a private room)
       requestBody:
         required: true
         content:
@@ -46,6 +130,8 @@ paths:
                 $ref: "#/components/schemas/QueueStatus"
         "400":
           description: Invalid request
+        "404":
+          description: Private room not found or already full
   /matchmaking/queue/{playerId}:
     get:
       operationId: getMatchQueue
@@ -69,7 +155,7 @@ paths:
     delete:
       operationId: cancelMatchQueue
       tags: [matchmaking]
-      summary: Leave the waiting queue
+      summary: Leave the waiting queue, lobby or private room
       parameters:
         - name: playerId
           in: path
@@ -85,7 +171,7 @@ paths:
     get:
       operationId: getMatch
       tags: [matchmaking]
-      summary: Get the current match and its players
+      summary: Get the current match; the world is left out when the client already has this version
       parameters:
         - name: matchId
           in: query
@@ -97,6 +183,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
       responses:
         "200":
           description: Match state
@@ -112,7 +203,7 @@ paths:
     post:
       operationId: submitMatchAction
       tags: [matchmaking]
-      summary: Submit a country selection or turn action
+      summary: Choose a nation, give an order to your nation, or leave the match
       parameters:
         - name: matchId
           in: path
@@ -127,7 +218,7 @@ paths:
               $ref: "#/components/schemas/MatchActionInput"
       responses:
         "200":
-          description: Updated match state
+          description: Updated match state with the order's outcome
           content:
             application/json:
               schema:
@@ -156,35 +247,162 @@ components:
           pattern: "^[A-Za-z0-9_-]+$"
         mode:
           type: string
-          enum: [solo-pvp, random-alliance]
+          enum: [solo-pvp, royale, private]
         displayName:
           type: string
           minLength: 2
           maxLength: 24
+        roomCode:
+          type: string
+          pattern: "^[0-9]{6}$"
+          description: Private mode only. Omit to open a new room; give a friend's code to join theirs.
     QueueStatus:
       type: object
-      required: [status, mode, playersWaiting, requiredPlayers, matchId, position]
+      required: [status, mode, playersWaiting, requiredPlayers, matchId, position, startsAt, serverNow, roomCode]
       properties:
         status:
           type: string
           enum: [idle, waiting, matched]
         mode:
           type: ["string", "null"]
-          enum: [solo-pvp, random-alliance, null]
+          enum: [solo-pvp, royale, private, null]
         playersWaiting:
           type: integer
           minimum: 0
         requiredPlayers:
           type: integer
           minimum: 0
+          description: Players needed (1 v 1, private) or the lobby's capacity (royale).
         matchId:
           type: ["string", "null"]
         position:
           type: integer
           minimum: 0
+        startsAt:
+          type: ["integer", "null"]
+          description: Royale lobby only, epoch ms when the countdown ends and the match starts.
+        serverNow:
+          type: integer
+          description: Server clock in epoch ms, to run countdowns without trusting the device clock.
+        roomCode:
+          type: ["string", "null"]
+    OnlineStats:
+      type: object
+      required: [online, waiting, lobbyPlayers, lobbyStartsAt, serverNow]
+      properties:
+        online:
+          type: integer
+        waiting:
+          type: integer
+          description: Players waiting in the 1 v 1 queue.
+        lobbyPlayers:
+          type: integer
+        lobbyStartsAt:
+          type: ["integer", "null"]
+        serverNow:
+          type: integer
+    AccountSyncInput:
+      type: object
+      required: [playerId]
+      properties:
+        playerId:
+          type: string
+          minLength: 8
+          maxLength: 80
+          pattern: "^[A-Za-z0-9_-]+$"
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 24
+        localPoints:
+          type: integer
+          minimum: 0
+          description: The old on-device balance, carried over once when the account is created.
+        pushToken:
+          type: string
+          maxLength: 200
+        lang:
+          type: string
+          enum: [ar, en]
+    SpendInput:
+      type: object
+      required: [playerId, amount]
+      properties:
+        playerId:
+          type: string
+          minLength: 8
+          maxLength: 80
+        amount:
+          type: integer
+          minimum: 0
+          maximum: 1000
+    RewardInput:
+      type: object
+      required: [playerId, campaignId]
+      properties:
+        playerId:
+          type: string
+          minLength: 8
+          maxLength: 80
+        campaignId:
+          type: string
+          maxLength: 80
+    Account:
+      type: object
+      required: [publicId, name, points, wins, losses, rating, ratedGames]
+      properties:
+        publicId:
+          type: string
+        name:
+          type: string
+        points:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        rating:
+          type: integer
+        ratedGames:
+          type: integer
+    LeaderboardRow:
+      type: object
+      required: [publicId, name, rating, wins, losses]
+      properties:
+        publicId:
+          type: string
+        name:
+          type: string
+        rating:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+    ChatMessage:
+      type: object
+      required: [id, from, fromName, at]
+      properties:
+        id:
+          type: integer
+        from:
+          type: string
+          description: Sender's public id.
+        fromName:
+          type: string
+        to:
+          type: string
+          description: Public id of the only other reader; absent when sent to everyone.
+        text:
+          type: string
+        phrase:
+          type: string
+          description: Key of a quick phrase, shown in the reader's language.
+        at:
+          type: integer
     MatchPlayer:
       type: object
-      required: [id, displayName, team, countryId, forces, submitted, eliminated]
+      required: [id, displayName, team, countryId, eliminated, away]
       properties:
         id:
           type: string
@@ -194,55 +412,63 @@ components:
           type: integer
         countryId:
           type: ["string", "null"]
-        forces:
-          type: integer
-        submitted:
-          type: boolean
         eliminated:
           type: boolean
-    MatchEvent:
+        away:
+          type: boolean
+          description: Not seen for a while; the AI runs the nation until the player returns.
+    ActionOutcome:
       type: object
-      required: [round, text, kind]
+      required: [ok, message]
       properties:
-        round:
-          type: integer
-        text:
+        ok:
+          type: boolean
+        message:
           type: string
-        kind:
-          type: string
-          enum: [war, system]
     MatchState:
       type: object
-      required: [matchId, mode, phase, round, requiredPlayers, playerId, players, owners, events, winnerTeam]
+      required: [matchId, mode, phase, playerId, players, choosingEndsAt, endsAt, serverNow, weekMs, winnerTeam, version, world, messages]
       properties:
         matchId:
           type: string
         mode:
           type: string
-          enum: [solo-pvp, random-alliance]
+          enum: [solo-pvp, royale, private]
         phase:
           type: string
           enum: [choosing, active, finished]
-        round:
-          type: integer
-        requiredPlayers:
-          type: integer
         playerId:
           type: string
+          description: The caller's public id, matching their entry in players.
         players:
           type: array
           items:
             $ref: "#/components/schemas/MatchPlayer"
-        owners:
-          type: object
-          additionalProperties:
-            type: string
-        events:
-          type: array
-          items:
-            $ref: "#/components/schemas/MatchEvent"
+        choosingEndsAt:
+          type: integer
+          description: Epoch ms; nations still unchosen then are assigned at random.
+        endsAt:
+          type: ["integer", "null"]
+          description: Epoch ms when the war is decided on world-power share.
+        serverNow:
+          type: integer
+        weekMs:
+          type: integer
+          description: Real milliseconds per in-game week.
         winnerTeam:
           type: ["integer", "null"]
+        version:
+          type: integer
+        world:
+          type: ["object", "null"]
+          additionalProperties: true
+          description: The full game world (the same World the single-player engine runs), with playerId set to the caller's nation; null when unchanged since `since`.
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        outcome:
+          $ref: "#/components/schemas/ActionOutcome"
     MatchActionInput:
       type: object
       required: [playerId, kind]
@@ -253,7 +479,7 @@ components:
           maxLength: 80
         kind:
           type: string
-          enum: [choose-country, auto-country, attack, pass]
+          enum: [choose-country, auto-country, command, forfeit, chat]
         budget:
           type: integer
           minimum: 0
@@ -262,8 +488,23 @@ components:
         countryId:
           type: string
           pattern: "^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$"
-        units:
-          type: integer
-          minimum: 1000
-          maximum: 100000
-
+        command:
+          type: string
+          maxLength: 40
+          description: Name of an engine command (engine/commands.ts) for kind=command.
+        args:
+          type: array
+          maxItems: 8
+          items: {}
+        lang:
+          type: string
+          enum: [ar, en]
+        text:
+          type: string
+          maxLength: 200
+        phrase:
+          type: string
+          maxLength: 20
+        to:
+          type: string
+          maxLength: 40

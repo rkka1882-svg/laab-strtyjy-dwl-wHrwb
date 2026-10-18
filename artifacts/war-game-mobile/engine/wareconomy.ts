@@ -1,6 +1,6 @@
 import { tr } from './i18n';
-import { UNITS } from './data/units';
-import { neighborsOf } from './geography';
+import { UNITS, navalRole } from './data/units';
+import { FAR_SEA_KM, distanceKm, neighborsOf } from './geography';
 import { oilOutput } from './investments';
 import { isMobilized } from './mobilization';
 import {
@@ -10,6 +10,7 @@ import {
   getRelation,
   invalidateAggregates,
   isAtWar,
+  isHuman,
   logEvent,
   nationGdp,
   nationHasCoast,
@@ -47,13 +48,28 @@ export function inflationOf(nation: Nation): number {
   return nation.inflation ?? BASE_INFLATION;
 }
 
-/** Sea-control strength of a nation's whole fleet. */
-export function navalStrength(nation: Nation): number {
+/**
+ * Sea-control strength of a nation's whole fleet. `coastal` weighs the missile boats and corvettes:
+ * strong in their own waters, a small part of a fleet sent to close someone else's coast.
+ */
+export function navalStrength(nation: Nation, coastal = 1): number {
   let total = 0;
   for (const [unitId, count] of Object.entries(nation.inventory) as [UnitId, number][]) {
-    total += UNITS[unitId].naval * count;
+    total += UNITS[unitId].naval * count * (navalRole(unitId) === 'coastal' ? coastal : 1);
   }
   return total;
+}
+
+/** Coastal craft defend their own shore at full strength and more. */
+const HOME_COASTAL = 1.5;
+/** Coastal craft reach a nearby enemy coast (across the Gulf, the Black Sea); from far away they barely count. */
+const NEAR_COASTAL = 1;
+const FAR_COASTAL = 0.1;
+
+function nearby(world: World, a: string, b: string): boolean {
+  const km = distanceKm(world.nations[a]?.homeId ?? a, world.nations[b]?.homeId ?? b);
+  if (km !== null) return km <= FAR_SEA_KM;
+  return territoriesOf(world, a).some((territory) => neighborsOf(territory.id).some((id) => world.territories[id]?.ownerId === b));
 }
 
 /** Wars this nation started (it is the aggressor), with the countries it attacked. */
@@ -107,10 +123,11 @@ export function blockadeOn(world: World, nationId: string): number {
   for (const enemyId of enemiesOf(world, nationId)) {
     const enemy = world.nations[enemyId];
     if (!enemy?.alive) continue;
-    enemyFleet += navalStrength(enemy) / Math.max(1, enemiesOf(world, enemyId).length);
+    const reach = nearby(world, enemyId, nationId) ? NEAR_COASTAL : FAR_COASTAL;
+    enemyFleet += navalStrength(enemy, reach) / Math.max(1, enemiesOf(world, enemyId).length);
   }
   if (enemyFleet < MIN_BLOCKADE_FLEET) return 0;
-  const ratio = enemyFleet / (navalStrength(nation) + 100);
+  const ratio = enemyFleet / (navalStrength(nation, HOME_COASTAL) + 100);
   return Math.max(0, Math.min(1, (ratio - 1.5) / 3));
 }
 
@@ -161,8 +178,8 @@ export function rebuildRate(world: World, territoryId: string): number {
 
 /** Big economies and the player's own affairs reach the chronicle; small AI wars stay quiet. */
 function newsworthy(world: World, nationId: string): boolean {
-  return nationId === world.playerId || nationGdp(world, nationId) > 500_000
-    || enemiesOf(world, nationId).includes(world.playerId ?? '');
+  return isHuman(world, nationId) || nationGdp(world, nationId) > 500_000
+    || enemiesOf(world, nationId).some((id) => isHuman(world, id));
 }
 
 /** Refugees flee the front lines into the richest neighbour at peace. */

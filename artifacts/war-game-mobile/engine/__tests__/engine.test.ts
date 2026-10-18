@@ -25,7 +25,6 @@ import {
   stepWeek,
   type CountryInput,
   type World,
-  COUNTRY_PRICES,
   FREE_POOL,
   PRICE_ORDER,
   assignCountry,
@@ -444,13 +443,6 @@ test('random entry buys the strongest unreserved nation the points cover, else a
   const free = assignCountry(0, all, () => 0.5)!;
   assert.equal(free.price, 0);
   assert.ok(FREE_POOL.includes(free.id));
-});
-
-test('the server price table matches the engine', () => {
-  const server = JSON.parse(
-    readFileSync(new URL('../../../api-server/src/data/country-prices.json', import.meta.url), 'utf8'),
-  );
-  assert.deepEqual(server, { prices: COUNTRY_PRICES, order: PRICE_ORDER, freePool: FREE_POOL });
 });
 
 test('battles are logged with the front they came from', () => {

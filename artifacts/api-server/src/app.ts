@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import compression from "compression";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
@@ -26,7 +27,9 @@ app.use(
   }),
 );
 app.use(cors());
-app.use(express.json());
+// Online match states carry the whole world (hundreds of KB of JSON); gzip shrinks it several-fold.
+app.use(compression());
+app.use(express.json({ limit: "200kb" }));
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", router);

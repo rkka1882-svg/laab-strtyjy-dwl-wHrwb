@@ -8,7 +8,9 @@ import {
   MAX_CONCURRENT_OPERATIONS,
   availableTargets,
   canDeployOverseas,
+  combatMultiplier,
   hasCoast,
+  inventoryPower,
   isNavalUnit,
   strategyFit,
   committedForce,
@@ -27,6 +29,7 @@ import {
   type BattleCondition,
   type BattleLogistics,
   type BattleReport,
+  type CombatOperation,
   type Strategy,
   type StrategyFit,
   type StrikeTarget,
@@ -37,8 +40,9 @@ import {
   type World,
 } from '@/engine';
 import { UnitIcon } from '@/components/game/unitIcons';
+import { nationFlagEmoji } from '@/components/game/NationFlag';
 import { useColors } from '@/hooks/useColors';
-import { count, money, percent, power } from './format';
+import { count, money, percent, power, unitKind } from './format';
 import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, Slider, ProgressBar, Sheet, ui, type GlyphName } from './ui';
 
 const MODE_LABEL = labels({
@@ -100,6 +104,8 @@ type Props = {
   onPickPin: () => void;
   onClose: () => void;
   onLaunch: (force: Inventory, plan: AttackPlan) => void;
+  /** Send extra units to a front this player already has open on the territory. */
+  onReinforce?: (operationId: string, units: Inventory) => void;
 };
 
 const STRATEGY_ORDER: Strategy[] = ['standard', 'blitz', 'siege', 'air', 'flank'];
@@ -133,8 +139,8 @@ function IconOption({ icon, label, active, onPress, tone, fit = 'normal' }: {
 }
 
 /** One weapon: icon, name, live "chosen / available", and a drag slider — no +/− buttons, no typing. */
-function UnitSliderRow({ unitId, free, value, onChange }: {
-  unitId: UnitId; free: number; value: number; onChange: (count: number) => void;
+function UnitSliderRow({ unitId, free, value, committed = 0, onChange }: {
+  unitId: UnitId; free: number; value: number; committed?: number; onChange: (count: number) => void;
 }) {
   const colors = useColors();
   const def = UNITS[unitId];
@@ -145,7 +151,10 @@ function UnitSliderRow({ unitId, free, value, onChange }: {
         <UnitIcon unitId={unitId} size={24} color={active ? colors.primary : colors.mutedForeground} />
         <View style={ui.flex}>
           <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>{def.name}</Text>
-          <Text style={[styles.tileLabel, { color: colors.mutedForeground }]} numberOfLines={1}>{CATEGORY_LABELS[def.category]}</Text>
+          <Text style={[styles.tileLabel, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {unitKind(unitId)}
+            {committed > 0 ? tr(` · في الجبهة ${count(committed)}`, ` · ${count(committed)} at the front`) : ''}
+          </Text>
         </View>
         <Text style={[styles.tileCount, { color: active ? colors.success : colors.mutedForeground }]}>
           {count(value)}<Text style={{ color: colors.mutedForeground, fontWeight: '600' }}> / {count(free)}</Text>
@@ -157,7 +166,7 @@ function UnitSliderRow({ unitId, free, value, onChange }: {
   );
 }
 
-export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClose, onLaunch }: Props) {
+export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClose, onLaunch, onReinforce }: Props) {
   const colors = useColors();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
@@ -169,6 +178,15 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     () => (territoryId ? launchOptions(world, playerId, territoryId) : []),
     [world, playerId, territoryId],
   );
+  // A front this player is already fighting on this territory: the sheet switches to reinforcement.
+  const existingOp = useMemo(
+    () =>
+      (world.operations ?? []).find(
+        (op) => op.status === 'active' && op.attackerId === playerId && op.territoryId === territoryId,
+      ) ?? null,
+    [world, playerId, territoryId],
+  );
+  const reinforcing = !!existingOp;
 
   useEffect(() => {
     setForce(null);
@@ -204,6 +222,8 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const clampedForce = useMemo(() => {
     const next: Inventory = {};
     if (!force) {
+      // Reinforcing starts from zero extra units: the slider decides what joins the front.
+      if (reinforcing) return next;
       for (const [unitId, , free] of available) {
         const amount = usable(unitId) ? Math.floor(free * 0.5) : 0;
         if (amount > 0) next[unitId] = amount;
@@ -216,7 +236,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     }
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [force, available, mode, territoryId]);
+  }, [force, available, mode, territoryId, reinforcing]);
   const categories = useMemo(() => {
     const rows = new Map<UnitCategory, { free: number; units: UnitId[] }>();
     for (const [unitId, , free] of available) {
@@ -229,12 +249,26 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     return CATEGORY_ORDER.filter((c) => rows.has(c)).map((category) => ({ category, ...rows.get(category)! }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [available, mode, territoryId]);
-  const preview = territoryId ? previewBattle(world, playerId, territoryId, clampedForce, plan) : null;
+  // On an existing front the forecast covers the whole committed force, old units plus the new.
+  const previewForce = useMemo(() => {
+    if (!existingOp) return clampedForce;
+    const merged: Inventory = { ...existingOp.force };
+    for (const [unitId, n] of Object.entries(clampedForce) as [UnitId, number][]) {
+      merged[unitId] = (merged[unitId] ?? 0) + n;
+    }
+    return merged;
+  }, [existingOp, clampedForce]);
+  const preview = territoryId ? previewBattle(world, playerId, territoryId, previewForce, plan) : null;
   const defenderId = territoryId ? world.territories[territoryId].ownerId : null;
   const declaresWar = !!defenderId && !isAtWar(world, playerId, defenderId);
   const deployed = Object.values(clampedForce).some((n) => (n ?? 0) > 0);
   const freeTotal = categories.reduce((n, row) => n + row.free, 0);
   const armyShare = freeTotal ? categories.reduce((n, row) => n + row.units.reduce((m, id) => m + (clampedForce[id] ?? 0), 0), 0) / freeTotal : 0;
+  const chosenTotal = Object.values(clampedForce).reduce((n, v) => n + (v ?? 0), 0);
+  // A plain reading of strength: your effective power against theirs, before the player wonders.
+  const defenderNation = defenderId ? world.nations[defenderId] : null;
+  const attackerStrength = inventoryPower(previewForce) * (combatMultiplier(nation) || 1);
+  const defenderStrength = preview && defenderNation ? inventoryPower(preview.defenderForce) * (combatMultiplier(defenderNation) || 1) : 0;
 
   function preset(share: number, filter: (unitId: UnitId) => boolean = () => true) {
     const next: Inventory = {};
@@ -251,14 +285,36 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     onLaunch(clampedForce, plan);
   }
 
+  function reinforce() {
+    if (existingOp) onReinforce?.(existingOp.id, clampedForce);
+  }
+
   if (!territoryId || !preview || !defenderId) return null;
   const terrain = terrainOf(territoryId);
+  const defenderFlag = nationFlagEmoji(defenderId);
   const chanceTone = preview.winChance >= 0.6 ? colors.success : preview.winChance >= 0.4 ? colors.warning : colors.destructive;
-  const command = assessCommand(world, playerId, territoryId, clampedForce, plan, { preview });
+  const command = assessCommand(world, playerId, territoryId, previewForce, plan, { preview });
+  const verdict = preview.ratio >= 1.5
+    ? { text: tr('قواتك أقوى بوضوح', 'Clearly stronger'), tone: colors.success }
+    : preview.ratio >= 1.05
+      ? { text: tr('أنت الأقوى قليلاً', 'Slight edge for you'), tone: colors.success }
+      : preview.ratio >= 0.95
+        ? { text: tr('القوى متكافئة تماماً', 'Evenly matched'), tone: colors.warning }
+        : preview.ratio >= 0.66
+          ? { text: tr('الخصم أقوى قليلاً — عزّز أو غيّر الخطة', 'Enemy slightly stronger — reinforce or change plan'), tone: colors.warning }
+          : { text: tr('الخصم أقوى بكثير — الهجوم خطر', 'Much stronger enemy — attacking is risky'), tone: colors.destructive };
 
   const footer = (
     <>
       <View style={styles.stats}>
+        <View style={styles.stat} accessibilityLabel={tr('قوة قواتك', 'Your force strength')}>
+          <Glyph name="sword-cross" size={14} color={colors.success} />
+          <Text style={[styles.statValue, { color: colors.success }]}>{power(attackerStrength)}</Text>
+        </View>
+        <View style={styles.stat} accessibilityLabel={tr('قوة خصمك وحلفائه', 'Enemy and allied strength')}>
+          <Glyph name="shield-half-full" size={14} color={colors.destructive} />
+          <Text style={[styles.statValue, { color: colors.destructive }]}>{power(defenderStrength)}</Text>
+        </View>
         <View style={[styles.stat, { flex: 1.4 }]}>
           <Glyph name="flag-variant" size={14} color={chanceTone} />
           <Text style={[styles.statValue, { color: chanceTone }]}>
@@ -270,6 +326,13 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
           <Glyph name="airplane" size={14} color={colors.mutedForeground} />
           <Text style={[styles.statValue, { color: colors.foreground }]}>{percent(preview.airSuperiority, 0)}</Text>
         </View>
+        {Object.entries(clampedForce).some(([unitId, n]) => (n ?? 0) > 0 && isNavalUnit(unitId as UnitId)) ? (
+          // Ships committed: how much of the sea off that coast the fleet will hold.
+          <View style={styles.stat} accessibilityLabel={tr('السيطرة البحرية', 'Sea control')}>
+            <Glyph name="ferry" size={14} color={colors.mutedForeground} />
+            <Text style={[styles.statValue, { color: colors.foreground }]}>{percent(preview.seaControl, 0)}</Text>
+          </View>
+        ) : null}
         <View style={styles.stat}>
           <Glyph name="scale-balance" size={14} color={colors.mutedForeground} />
           <Text style={[styles.statValue, { color: colors.foreground }]}>{preview.ratio.toFixed(1)}:1</Text>
@@ -280,35 +343,78 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
           </View>
         )) : null}
       </View>
-      {declaresWar || atCap ? (
-        <Text style={[ui.small, { color: atCap ? colors.warning : colors.destructive }]} numberOfLines={2}>
-          {atCap
-            ? tr(`بلغت حد الجبهات (${MAX_CONCURRENT_OPERATIONS}). انتظر انتهاء عملية أو اسحب قواتها.`, `Front limit reached (${MAX_CONCURRENT_OPERATIONS}). Wait for an operation to end or withdraw one.`)
-            : tr(
-              `إعلان حرب على ${nationName(world, defenderId)}${preview.alliedDefenders.length ? ` وسيتدخل ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join('، ')}` : ''}.`,
-              `Declares war on ${nationName(world, defenderId)}${preview.alliedDefenders.length ? `; ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join(', ')} will step in` : ''}.`,
-            )}
+      {deployed ? (
+        <Text style={[ui.small, { color: verdict.tone, fontWeight: '700' }]} numberOfLines={2}>
+          {verdict.text}
+          {reinforcing ? tr(' (بعد التعزيز)', ' (after reinforcement)') : ''}
         </Text>
       ) : null}
-      <Button
-        label={atCap ? tr('الجبهات ممتلئة', 'Fronts full') : declaresWar && deployed ? tr('إعلان الحرب والهجوم', 'Declare war & attack') : deployed ? tr('هجوم', 'Attack') : tr('اختر القوات', 'Choose forces')}
-        icon="flash-outline"
-        tone="danger"
-        disabled={!deployed || atCap}
-        onPress={launch}
-      />
+      {reinforcing ? (
+        <Button
+          label={deployed
+            ? tr(`تعزيز الجبهة بـ ${count(chosenTotal)} وحدة`, `Reinforce the front with ${count(chosenTotal)} units`)
+            : tr('اختر وحدات التعزيز أدناه', 'Choose reinforcement units below')}
+          icon="add"
+          tone="primary"
+          disabled={!deployed}
+          onPress={reinforce}
+        />
+      ) : (
+        <>
+          {declaresWar || atCap ? (
+            <Text style={[ui.small, { color: atCap ? colors.warning : colors.destructive }]} numberOfLines={2}>
+              {atCap
+                ? tr(`بلغت حد الجبهات (${MAX_CONCURRENT_OPERATIONS}). انتظر انتهاء عملية أو اسحب قواتها.`, `Front limit reached (${MAX_CONCURRENT_OPERATIONS}). Wait for an operation to end or withdraw one.`)
+                : tr(
+                  `إعلان حرب على ${nationName(world, defenderId)}${preview.alliedDefenders.length ? ` وسيتدخل ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join('، ')}` : ''}.`,
+                  `Declares war on ${nationName(world, defenderId)}${preview.alliedDefenders.length ? `; ${preview.alliedDefenders.map((id) => nationName(world, id)).slice(0, 2).join(', ')} will step in` : ''}.`,
+                )}
+            </Text>
+          ) : null}
+          <Button
+            label={atCap ? tr('الجبهات ممتلئة', 'Fronts full') : declaresWar && deployed ? tr('إعلان الحرب والهجوم', 'Declare war & attack') : deployed ? tr('هجوم', 'Attack') : tr('اختر القوات', 'Choose forces')}
+            icon="flash-outline"
+            tone="danger"
+            disabled={!deployed || atCap}
+            onPress={launch}
+          />
+        </>
+      )}
     </>
   );
 
   return (
-    <Sheet centered visible={!!territoryId && !hidden} title={tr(`هجوم على ${placeName(world, territoryId)}`, `Attack ${placeName(world, territoryId)}`)} onClose={onClose} footer={footer}>
+    <Sheet centered visible={!!territoryId && !hidden}
+      title={reinforcing ? tr(`تعزيز جبهة ${placeName(world, territoryId)}`, `Reinforce the front in ${placeName(world, territoryId)}`) : tr(`هجوم على ${placeName(world, territoryId)}`, `Attack ${placeName(world, territoryId)}`)}
+      onClose={onClose} footer={footer}>
       <View style={ui.wrap}>
-        <Pill label={nationName(world, defenderId)} color={colors.destructive} />
+        <Pill label={`${defenderFlag ? `${defenderFlag} ` : ''}${nationName(world, defenderId)}`} color={colors.destructive} />
         <Pill label={`${terrain.label} +${terrain.defense}%${terrain.river ? tr(' · نهر', ' · river') : ''}`} color={colors.warning} />
         <Pill label={MODE_LABEL[preview.mode]} color={colors.mutedForeground} />
         <Pill label={tr(`جبهات ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`, `Fronts ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`)} color={colors.mutedForeground} />
       </View>
 
+      {reinforcing && existingOp ? (
+        <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.primary }]}>
+          <View style={ui.row}>
+            <Glyph name="fire" size={14} color={colors.warning} />
+            <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>
+              {tr(`تقاتل على هذا الإقليم منذ ${world.tick - existingOp.startedTick} أسبوع`, `Fighting here for ${world.tick - existingOp.startedTick} weeks`)}
+            </Text>
+          </View>
+          <View style={ui.wrap}>
+            {(Object.entries(existingOp.force) as [UnitId, number][]).filter(([, n]) => n > 0).map(([unitId, n]) => (
+              <Pill key={unitId} label={`${UNITS[unitId].name} ${count(n)}`} color={colors.primary} />
+            ))}
+          </View>
+          <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={2}>
+            {tr('هذه قواتك الملتزمة بالجبهة الآن. حدّد أدناه وحدات جديدة تنضم إليها وتقاتل من الأسبوع القادم.',
+              'These are your units committed to the front. Pick fresh units below to join them; they fight from next week.')}
+          </Text>
+        </View>
+      ) : null}
+
+      {!reinforcing ? (
       <Pressable onPress={onPickPin} style={[styles.pinRow, { backgroundColor: colors.secondary, borderColor: colors.border }]}
         accessibilityLabel={tr('تحديد نقطة الانطلاق على الخريطة', 'Pick the launch point on the map')}>
         <Glyph name="map-marker-radius" size={20} color={colors.warning} />
@@ -321,6 +427,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         </View>
         <Glyph name="gesture-tap" size={18} color={colors.primary} />
       </Pressable>
+      ) : null}
 
       {deployed ? (
         <LogisticsSummary
@@ -351,18 +458,22 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         </View>
       ) : null}
 
-      <View style={styles.options}>
-        {availableTargets(world, territoryId).map((key) => (
-          <IconOption key={key} icon={TARGET_ICONS[key]} label={TARGET_SHORT[key]} active={target === key}
-            tone={key === 'capital' ? colors.destructive : undefined} onPress={() => setTarget(key)} />
-        ))}
-      </View>
-      <View style={styles.options}>
-        {STRATEGY_ORDER.map((key) => (
-          <IconOption key={key} icon={STRATEGY_ICONS[key]} label={STRATEGIES[key].name} active={strategy === key}
-            fit={strategyFit(world, playerId, territoryId, key)} onPress={() => setStrategy(key)} />
-        ))}
-      </View>
+      {!reinforcing ? (
+        <>
+          <View style={styles.options}>
+            {availableTargets(world, territoryId).map((key) => (
+              <IconOption key={key} icon={TARGET_ICONS[key]} label={TARGET_SHORT[key]} active={target === key}
+                tone={key === 'capital' ? colors.destructive : undefined} onPress={() => setTarget(key)} />
+            ))}
+          </View>
+          <View style={styles.options}>
+            {STRATEGY_ORDER.map((key) => (
+              <IconOption key={key} icon={STRATEGY_ICONS[key]} label={STRATEGIES[key].name} active={strategy === key}
+                fit={strategyFit(world, playerId, territoryId, key)} onPress={() => setStrategy(key)} />
+            ))}
+          </View>
+        </>
+      ) : null}
 
       <View style={[styles.master, { backgroundColor: colors.secondary }]}>
         <View style={ui.row}>
@@ -389,6 +500,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
               key={unitId}
               unitId={unitId}
               free={free}
+              committed={existingOp?.force[unitId] ?? 0}
               value={clampedForce[unitId] ?? 0}
               onChange={(n) => setForce({ ...clampedForce, [unitId]: n })}
             />
@@ -558,6 +670,7 @@ const styles = StyleSheet.create({
   tileCount: { fontSize: 13, fontWeight: '800', textAlign: 'auto' },
   tileLabel: { fontSize: 9, textAlign: 'auto' },
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 7 },
+  frontBox: { borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 8, gap: 6 },
   master: { borderRadius: 11, padding: 9, gap: 2 },
   reportGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
   logisticsBox: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 7, gap: 6 },

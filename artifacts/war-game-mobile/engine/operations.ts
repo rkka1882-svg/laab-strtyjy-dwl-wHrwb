@@ -1,9 +1,9 @@
 import { bi, say, tr } from './i18n';
-import { declareWar, performAttack, previewBattle, resolveLaunch, validateForce } from './combat';
-import { UNITS, isAirUnit, isOccupyingUnit } from './data/units';
+import { committedForce, declareWar, performAttack, previewBattle, resolveLaunch, validateForce } from './combat';
+import { UNITS, isAirUnit, isNavalUnit, isOccupyingUnit } from './data/units';
 import { inventoryPower } from './power';
 import { assessCommand, chooseStrategy, commandExplanation } from './commander';
-import { cloneWorld, isAtWar, logEvent, nationName, placeName, truceWeeks } from './world';
+import { cloneWorld, isAtWar, isHuman, logEvent, nationName, placeName, truceWeeks } from './world';
 import type { ActionResult, AttackPlan, CombatOperation, Inventory, UnitId, World } from './types';
 
 /** Estimated campaign weeks, not a timer guaranteeing victory. Similar armies can fight for years. */
@@ -29,7 +29,7 @@ export function queueOperation(
     return tr(`بلغت الحد الأقصى من الجبهات المفتوحة (${MAX_CONCURRENT_OPERATIONS}). انتظر انتهاء إحدى العمليات قبل فتح جبهة جديدة.`, `Front limit reached (${MAX_CONCURRENT_OPERATIONS}). Wait for an operation to end before opening another.`);
   }
   if (active.some((op) => op.territoryId === territoryId)) {
-    return tr('توجد عملية قائمة على هذا الإقليم بالفعل؛ عزّزها أو انتظر نتيجتها بدل فتح جبهة مكررة.', 'An operation is already under way here; wait for its outcome instead of opening a duplicate front.');
+    return tr('توجد عملية قائمة على هذا الإقليم بالفعل. لإنزال قوات جديدة إليه اضغط «تعزيز» في لوحة الإقليم، أو انتظر نتيجة العملية.', 'An operation is already under way here. To send fresh troops, use "Reinforce" on the territory panel, or wait for it to end.');
   }
   const defender = world.territories[territoryId]?.ownerId;
   if (defender && truceWeeks(world, attackerId, defender) > 0) {
@@ -59,6 +59,10 @@ export function queueOperation(
       defendingAirDefense: (Object.entries(preview.defenderForce) as [UnitId, number][]).reduce(
         (n, [unit, count]) => n + (UNITS[unit].category === 'airDefense' ? count : 0), 0),
       armor: entries.some(([unit, count]) => count > 0 && UNITS[unit].category === 'armor'),
+      ships: entries.reduce((n, [unit, count]) => n + (isNavalUnit(unit) ? count : 0), 0),
+      defendingShips: (Object.entries(preview.defenderForce) as [UnitId, number][]).reduce(
+        (n, [unit, count]) => n + (isNavalUnit(unit) ? count : 0), 0),
+      seaControl: preview.seaControl,
       civilians: 0, damage: 0,
     },
   };
@@ -79,6 +83,40 @@ export function startOperation(world: World, attackerId: string, territoryId: st
   return typeof result === 'string'
     ? { world, ok: false, message: result }
     : { world: next, ok: true, message: next.events[0]?.text ?? '', data: result };
+}
+
+/**
+ * Send freshly trained units to a front the player already has open. The units stay in the
+ * home inventory (weekly combat clamps the deployed force to surviving stock) but are reserved
+ * for this front like any other committed unit, so they fight from the next weekly engagement.
+ */
+export function reinforceOperation(world: World, operationId: string, units: Inventory): ActionResult<CombatOperation> {
+  const next = cloneWorld(world);
+  const op = next.operations.find((row) => row.id === operationId && row.attackerId === next.playerId && row.status === 'active');
+  if (!op) return { world, ok: false, message: tr('لا توجد عملية قائمة تخصك بهذا الرقم.', 'You have no active operation with that id.') };
+  const added = (Object.entries(units) as [UnitId, number][]).filter(([, n]) => n > 0);
+  if (!added.length) return { world, ok: false, message: tr('اختر وحدات لتعزيز الجبهة.', 'Choose units to reinforce the front.') };
+  const committed = committedForce(next, op.attackerId, op.id);
+  for (const [unitId, n] of added) {
+    const available = (next.nations[op.attackerId].inventory[unitId] ?? 0) - (committed[unitId] ?? 0);
+    if (n > available) {
+      return { world, ok: false, message: (committed[unitId] ?? 0) > 0
+        ? tr(`المتاح من ${UNITS[unitId].name} للتعزيز ${available} فقط؛ الباقي ملتزم بجبهات أخرى.`, `Only ${available} ${UNITS[unitId].name} are free for reinforcement; the rest are committed to other fronts.`)
+        : tr(`لا تملك هذا العدد من ${UNITS[unitId].name}.`, `You don't have that many ${UNITS[unitId].name}.`) };
+    }
+  }
+  for (const [unitId, n] of added) op.force[unitId] = (op.force[unitId] ?? 0) + n;
+  const preview = previewBattle(next, op.attackerId, op.territoryId, op.force, op.plan);
+  const ground = (Object.entries(op.force) as [UnitId, number][]).some(([id, n]) => n > 0 && isOccupyingUnit(id));
+  const elapsed = next.tick - op.startedTick;
+  op.estimatedWeeks = Math.max(elapsed + 1, operationWeeks(preview.ratio, ground));
+  const totalAdded = added.reduce((sum, [, n]) => sum + n, 0);
+  const totalForce = Object.values(op.force).reduce((sum, n) => sum + (n ?? 0), 0);
+  logEvent(next, 'war', () => tr(
+    `عزّزت ${nationName(next, op.attackerId)} جبهة ${placeName(next, op.territoryId)} بـ${totalAdded} وحدة؛ مجموع قواتها هناك الآن ${totalForce}.`,
+    `${nationName(next, op.attackerId)} reinforced the front in ${placeName(next, op.territoryId)} with ${totalAdded} units; its force there is now ${totalForce}.`,
+  ), [op.attackerId, op.defenderId]);
+  return { world: next, ok: true, message: next.events[0]?.text ?? '', data: op };
 }
 
 function finish(world: World, op: CombatOperation, reason: string, cancelled = false): void {
@@ -118,7 +156,7 @@ export function advanceOperations(world: World): void {
     // Player orders and treaties take priority over the automatic commander.
     if (op.halted || truceWeeks(world, op.attackerId, op.defenderId) > 0) continue;
     if (inventoryPower(op.force) < 1) { finish(world, op, bi(() => tr('فشل الهجوم بعد نفاد القوات', 'The assault failed: no troops left'))); continue; }
-    const automatic = op.attackerId !== world.playerId || op.autoCommand;
+    const automatic = !isHuman(world, op.attackerId) || op.autoCommand;
     const oldCommand = op.command;
     const oldStrategy = op.plan.strategy;
     if (automatic && (world.tick - op.startedTick) % 4 === 0) {

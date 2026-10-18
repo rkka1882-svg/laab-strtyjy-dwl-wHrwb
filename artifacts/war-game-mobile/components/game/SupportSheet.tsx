@@ -10,9 +10,7 @@ import {
   UNITS,
   enemiesOf,
   exposureChance,
-  joinWar,
   nationName,
-  sendSupport,
   spareUnits,
   supportBlocker,
   tr,
@@ -72,10 +70,10 @@ export function SupportSheet({ campaign, world, recipientId, onClose }: {
 
   function submit() {
     if (choice === 'join') {
-      if (campaign.apply(joinWar(world, playerId, recipientId!, enemyId!)).ok) onClose();
+      if (campaign.act('joinWar', recipientId!, enemyId!).ok) onClose();
       return;
     }
-    if (draft && campaign.apply(sendSupport(world, draft)).ok) onClose();
+    if (draft && campaign.act('sendSupport', draft).ok) onClose();
   }
 
   return (

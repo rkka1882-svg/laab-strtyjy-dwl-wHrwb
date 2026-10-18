@@ -6,4 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type MatchStateOwners = {[key: string]: string};
+export interface ActionOutcome {
+  ok: boolean;
+  message: string;
+}

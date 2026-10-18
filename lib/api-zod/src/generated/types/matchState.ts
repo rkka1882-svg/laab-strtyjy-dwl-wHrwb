@@ -5,22 +5,38 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-import type { MatchEvent } from './matchEvent';
+import type { ActionOutcome } from './actionOutcome';
+import type { ChatMessage } from './chatMessage';
 import type { MatchPlayer } from './matchPlayer';
 import type { MatchStateMode } from './matchStateMode';
-import type { MatchStateOwners } from './matchStateOwners';
 import type { MatchStatePhase } from './matchStatePhase';
+import type { MatchStateWorld } from './matchStateWorld';
 
 export interface MatchState {
   matchId: string;
   mode: MatchStateMode;
   phase: MatchStatePhase;
-  round: number;
-  requiredPlayers: number;
+  /** The caller's public id, matching their entry in players. */
   playerId: string;
   players: MatchPlayer[];
-  owners: MatchStateOwners;
-  events: MatchEvent[];
+  /** Epoch ms; nations still unchosen then are assigned at random. */
+  choosingEndsAt: number;
+  /**
+     * Epoch ms when the war is decided on world-power share.
+     * @nullable
+     */
+  endsAt: number | null;
+  serverNow: number;
+  /** Real milliseconds per in-game week. */
+  weekMs: number;
   /** @nullable */
   winnerTeam: number | null;
+  version: number;
+  /**
+     * The full game world (the same World the single-player engine runs), with playerId set to the caller's nation; null when unchanged since `since`.
+     * @nullable
+     */
+  world: MatchStateWorld;
+  messages: ChatMessage[];
+  outcome?: ActionOutcome;
 }

@@ -1,4 +1,7 @@
 import { tr } from '@/engine/i18n';
+import { nationName } from '@/engine/world';
+import type { Proposal, UnitId, World } from '@/engine/types';
+import { CATEGORY_LABELS, NAVAL_ROLE_LABELS, UNITS, navalRole } from '@/engine/data/units';
 
 /** Formats an amount held in millions of USD. */
 export function money(millions: number): string {
@@ -65,4 +68,18 @@ function hslToHex(h: number, s: number, l: number): string {
       .padStart(2, '0');
   };
   return `#${channel(0)}${channel(8)}${channel(4)}`;
+}
+
+/** One line for an offer waiting on the player: peace from anyone, a truce or alliance from another commander. */
+export function proposalTitle(world: World, proposal: Proposal): string {
+  const from = nationName(world, proposal.fromId);
+  if (proposal.kind === 'alliance') return tr(`${from} تعرض عليك تحالفاً`, `${from} offers you an alliance`);
+  if (proposal.kind === 'truce') return tr(`${from} تعرض هدنة`, `${from} offers a truce`);
+  return tr(`${from} تعرض السلام`, `${from} offers peace`);
+}
+
+/** A unit's kind for lists: ships show their role at sea (coastal, escort…), others their category. */
+export function unitKind(unitId: UnitId): string {
+  const role = navalRole(unitId);
+  return role ? NAVAL_ROLE_LABELS[role] : CATEGORY_LABELS[UNITS[unitId].category];
 }

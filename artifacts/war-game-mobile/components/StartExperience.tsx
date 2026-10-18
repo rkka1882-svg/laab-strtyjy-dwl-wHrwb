@@ -1,14 +1,14 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -18,30 +18,28 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   cancelMatchQueue,
+  getLeaderboard,
   getMatch,
   getMatchQueue,
+  getOnlineStats,
   joinMatchQueue,
-  submitMatchAction,
 } from '@workspace/api-client-react';
 import type {
+  LeaderboardRow,
   MatchState,
+  OnlineStats,
   QueueInputMode,
   QueueStatus,
 } from '@workspace/api-client-react';
-import { countryPrice, isArabic, say, tr, type Lang } from '@/engine';
+import { isArabic, tr, type Lang } from '@/engine';
 import { useLanguage } from '@/hooks/useLanguage';
+import { useOnlineCampaign } from '@/hooks/useOnlineCampaign';
 import type { Wallet } from '@/hooks/useWallet';
-import { WorldMap } from '@/components/WorldMap';
 import { WarGlobe } from '@/components/WarGlobe';
-import {
-  COUNTRY_BY_ID,
-  formatUnits,
-  getGarrison,
-  getTerrain,
-  type Country,
-} from '@/constants/game';
+import { GameScreen } from '@/components/game/GameScreen';
 
-const PLAYER_KEY = 'war-game-online-player-v1';
+/** After this long without a match, offer a game against the computer in the meantime. */
+const WAIT_OFFER_MS = 45_000;
 /** Each language is named in itself, so either reader finds theirs. */
 const LANGS: { key: Lang; label: string }[] = [
   { key: 'en', label: 'English' },
@@ -55,21 +53,29 @@ type Props = {
   onMapScreenChange: (isOpen: boolean) => void;
   onContinue: () => void;
   onStartAI: (difficulty: Difficulty) => void;
+  /** Keep the place in the queue and play the computer until the match is found. */
+  onPlayWhileWaiting: (mode: QueueInputMode, since: number) => void;
+  /** A match found while the player was busy against the computer, to open right away. */
+  openMatchId: string | null;
+  onMatchOpened: () => void;
   wallet: Wallet;
 };
 
-function createPlayerId(): string {
-  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
 function apiMessage(error: unknown): string {
-  if (error instanceof Error) {
-    if (/404|network|fetch/i.test(error.message)) {
-      return tr('تعذر الاتصال بخادم المباراة. حاول مرة أخرى.', 'Could not reach the match server. Try again.');
-    }
-    if (/409/.test(error.message)) return tr('اختار لاعب آخر هذه الدولة قبلك.', 'Another player picked this nation first.');
+  const status = (error as { status?: number })?.status;
+  if (status === 404) return tr('لا توجد غرفة بهذا الرقم، أو امتلأت.', 'No room with that code, or it is already full.');
+  if (status === 402) return tr('رصيد النقاط لا يكفي.', 'Not enough points.');
+  if (status === 409) return tr('اختار لاعب آخر هذه الدولة قبلك.', 'Another player picked this nation first.');
+  if (status === undefined || /network|fetch/i.test(String((error as Error)?.message))) {
+    return tr('تعذر الاتصال بخادم المباراة. حاول مرة أخرى.', 'Could not reach the match server. Try again.');
   }
   return tr('تعذر إكمال العملية الآن.', 'Could not complete that right now.');
+}
+
+/** m:ss for countdowns. */
+function clock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
 export function StartExperience({
@@ -77,6 +83,9 @@ export function StartExperience({
   onMapScreenChange,
   onContinue,
   onStartAI,
+  onPlayWhileWaiting,
+  openMatchId,
+  onMatchOpened,
   wallet,
 }: Props) {
   const insets = useSafeAreaInsets();
@@ -86,31 +95,71 @@ export function StartExperience({
   const safeBottom = Platform.OS === 'web' ? 28 : insets.bottom;
   const [page, setPage] = useState<Page>('home');
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
-  const [playerId, setPlayerId] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const playerId = wallet.playerId;
+  const [displayName, setDisplayName] = useState(wallet.name);
   const [mode, setMode] = useState<QueueInputMode>('solo-pvp');
   const [queue, setQueue] = useState<QueueStatus | null>(null);
   const [match, setMatch] = useState<MatchState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [roomCode, setRoomCode] = useState('');
+  const [rejoinId, setRejoinId] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  /** Device time of the last queue status, to run the countdown on the server's clock. */
+  const [queueAt, setQueueAt] = useState(Date.now());
+  const [queuedSince, setQueuedSince] = useState(Date.now());
+  const [stats, setStats] = useState<OnlineStats | null>(null);
+  const [board, setBoard] = useState<LeaderboardRow[] | null>(null);
+
+  useEffect(() => {
+    if (!displayName && wallet.name) setDisplayName(wallet.name);
+  }, [wallet.name, displayName]);
+
+  // How many commanders are around, shown small on the mode and waiting screens.
+  useEffect(() => {
+    if (page !== 'modes' && page !== 'queue') return;
+    let alive = true;
+    const load = () => getOnlineStats().then((next) => alive && setStats(next)).catch(() => undefined);
+    void load();
+    const timer = setInterval(load, 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [page]);
+
+  // A match found while playing the computer opens as soon as the player comes back here.
+  useEffect(() => {
+    if (!openMatchId || !playerId) return;
+    onMatchOpened();
+    openMatch(openMatchId).catch((openError: unknown) => setError(apiMessage(openError)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openMatchId, playerId]);
 
   useEffect(() => {
     onMapScreenChange(page === 'match');
   }, [page, onMapScreenChange]);
 
+  // The royale countdown ticks every second while waiting.
   useEffect(() => {
-    AsyncStorage.getItem(PLAYER_KEY)
-      .then((saved) => {
-        if (saved) {
-          const parsed = JSON.parse(saved) as { id: string; name: string };
-          setPlayerId(parsed.id);
-          setDisplayName(parsed.name);
-        } else {
-          setPlayerId(createPlayerId());
-        }
+    if (page !== 'queue') return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [page]);
+
+  // A match still running on the server (app closed, phone slept) can be rejoined.
+  useEffect(() => {
+    if (page !== 'modes' || !playerId) return;
+    let alive = true;
+    getMatchQueue(playerId)
+      .then((status) => {
+        if (alive) setRejoinId(status.status === 'matched' ? status.matchId : null);
       })
-      .catch(() => setPlayerId(createPlayerId()));
-  }, []);
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [page, playerId]);
 
   useEffect(() => {
     if (page !== 'queue' || !playerId) return;
@@ -120,6 +169,7 @@ export function StartExperience({
         const status = await getMatchQueue(playerId);
         if (!alive) return;
         setQueue(status);
+        setQueueAt(Date.now());
         setError('');
         if (status.status === 'matched' && status.matchId) {
           const current = await getMatch({
@@ -146,25 +196,13 @@ export function StartExperience({
     };
   }, [page, playerId]);
 
-  useEffect(() => {
-    if (page !== 'match' || !match || !playerId) return;
-    let alive = true;
-    const timer = setInterval(() => {
-      getMatch({ matchId: match.matchId, playerId })
-        .then((current) => {
-          if (alive) setMatch(current);
-        })
-        .catch((pollError) => {
-          if (alive) setError(apiMessage(pollError));
-        });
-    }, 2500);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [page, match?.matchId, playerId]);
+  async function openMatch(matchId: string) {
+    const current = await getMatch({ matchId, playerId });
+    setMatch(current);
+    setPage('match');
+  }
 
-  async function enterQueue(selectedMode: QueueInputMode) {
+  async function enterQueue(selectedMode: QueueInputMode, code?: string) {
     const cleanName = displayName.trim();
     if (cleanName.length < 2) {
       setError(tr('اكتب اسماً من حرفين على الأقل قبل البحث.', 'Enter a name of at least two letters before searching.'));
@@ -174,23 +212,18 @@ export function StartExperience({
     setError('');
     setMode(selectedMode);
     try {
-      await AsyncStorage.setItem(
-        PLAYER_KEY,
-        JSON.stringify({ id: playerId, name: cleanName }),
-      );
+      await wallet.setName(cleanName);
       const status = await joinMatchQueue({
         playerId,
         displayName: cleanName,
         mode: selectedMode,
+        roomCode: code,
       });
       setQueue(status);
+      setQueueAt(Date.now());
+      setQueuedSince(Date.now());
       if (status.status === 'matched' && status.matchId) {
-        const current = await getMatch({
-          matchId: status.matchId,
-          playerId,
-        });
-        setMatch(current);
-        setPage('match');
+        await openMatch(status.matchId);
       } else {
         setPage('queue');
       }
@@ -217,17 +250,14 @@ export function StartExperience({
 
   if (page === 'match' && match) {
     return (
-      <OnlineMatch
-        match={match}
+      <OnlineGame
+        key={match.matchId}
+        initial={match}
         playerId={playerId}
-        safeTop={safeTop}
-        safeBottom={safeBottom}
-        onChange={setMatch}
-        onError={setError}
         wallet={wallet}
         onExit={() => {
           setMatch(null);
-          setPage('home');
+          setPage('modes');
         }}
       />
     );
@@ -249,23 +279,77 @@ export function StartExperience({
               <Ionicons name="radio-outline" size={34} color="#FFFFFF" />
             </View>
           </View>
-          <Text style={styles.queueTitle}>{tr('جارٍ البحث عن القادة', 'Searching for commanders')}</Text>
-          <Text style={styles.queueSub}>
-            {mode === 'random-alliance'
-              ? tr('نكوّن فريقين عشوائيين، لاعبان في كل تحالف', 'Building two random teams, two players per alliance')
-              : tr('نبحث عن خصم حقيقي لمباراة فردية', 'Looking for a real opponent for a 1v1')}
+          <Text style={styles.queueTitle}>
+            {mode === 'royale'
+              ? tr('ساحة المعركة الكبرى', 'Battle royale lobby')
+              : mode === 'private'
+                ? tr('غرفة خاصة', 'Private room')
+                : tr('جارٍ البحث عن خصم', 'Searching for an opponent')}
           </Text>
-          <View style={styles.queueCount}>
-            <Text style={styles.queueCountValue}>
-              {current?.playersWaiting ?? 1} / {current?.requiredPlayers ?? (mode === 'random-alliance' ? 4 : 2)}
-            </Text>
-            <Text style={styles.queueCountLabel}>{tr('لاعبون جاهزون', 'Players ready')}</Text>
-          </View>
+          <Text style={styles.queueSub}>
+            {mode === 'royale'
+              ? tr(`تبدأ الحرب عند انتهاء العد التنازلي بكل من دخل، أو فور اكتمال ${current?.requiredPlayers ?? 100} لاعب.`, `The war starts when the countdown ends with everyone who joined, or as soon as ${current?.requiredPlayers ?? 100} players are in.`)
+              : mode === 'private'
+                ? tr('أرسل هذا الرقم لصديقك. تبدأ المواجهة فور دخوله.', 'Send this code to your friend. The match starts as soon as they join.')
+                : tr('نبحث عن خصم حقيقي لمباراة فردية', 'Looking for a real opponent for a 1v1')}
+          </Text>
+          {mode === 'private' ? (
+            <View style={styles.queueCount}>
+              <Text selectable style={styles.roomCode}>{current?.roomCode ?? '······'}</Text>
+              <Text style={styles.queueCountLabel}>{tr('رقم الغرفة', 'Room code')}</Text>
+            </View>
+          ) : mode === 'royale' && current?.startsAt ? (
+            <View style={styles.queueCount}>
+              <Text style={styles.countdown}>{clock(current.startsAt - current.serverNow - (now - queueAt))}</Text>
+              <Text style={styles.queueCountLabel}>
+                {tr(`${current.playersWaiting} / ${current.requiredPlayers} لاعب في الساحة`, `${current.playersWaiting} / ${current.requiredPlayers} players in the lobby`)}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.queueCount}>
+              <Text style={styles.queueCountValue}>
+                {current?.playersWaiting ?? 1} / {current?.requiredPlayers ?? 2}
+              </Text>
+              <Text style={styles.queueCountLabel}>{tr('لاعبون جاهزون', 'Players ready')}</Text>
+            </View>
+          )}
           <View style={styles.searchLine}>
             <ActivityIndicator color="#FFFFFF" />
-            <Text style={styles.searchText}>{tr('البحث مستمر تلقائياً...', 'Still searching...')}</Text>
+            <Text style={styles.searchText}>
+              {mode === 'private' ? tr('بانتظار صديقك...', 'Waiting for your friend...') : tr('البحث مستمر تلقائياً...', 'Still searching...')}
+            </Text>
           </View>
+          {stats ? (
+            <Text style={styles.onlineNow}>{tr(`${stats.online} لاعب متصل الآن`, `${stats.online} players online now`)}</Text>
+          ) : null}
           {!!error && <Text style={styles.error}>{error}</Text>}
+          {mode === 'private' && current?.roomCode ? (
+            <Pressable
+              onPress={() => {
+                void Share.share({
+                  message: tr(
+                    `تعال نلعب Apex! افتح اللعبة ← فردي 1 ضد 1 ← مع صديق خاص، واكتب رقم الغرفة: ${current.roomCode}`,
+                    `Let's play Apex! Open the game → Solo 1 v 1 → With a friend, and enter room code: ${current.roomCode}`,
+                  ),
+                }).catch(() => undefined);
+              }}
+              style={({ pressed }) => [styles.shareButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="share-social-outline" size={17} color="#111111" />
+              <Text style={styles.compactButtonText}>{tr('أرسل الرقم لصديقك', 'Send the code to your friend')}</Text>
+            </Pressable>
+          ) : null}
+          {now - queuedSince >= WAIT_OFFER_MS ? (
+            <Pressable
+              onPress={() => onPlayWhileWaiting(mode, queuedSince)}
+              style={({ pressed }) => [styles.waitButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="hardware-chip-outline" size={16} color="#7FA8FF" />
+              <Text style={styles.waitButtonText}>
+                {tr('العب ضد الكمبيوتر وأنت تنتظر', 'Play the computer while you wait')}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={leaveQueue}
             disabled={busy}
@@ -274,7 +358,7 @@ export function StartExperience({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.outlineButtonText}>{tr('إلغاء البحث', 'Cancel search')}</Text>
+            <Text style={styles.outlineButtonText}>{mode === 'private' ? tr('إغلاق الغرفة', 'Close room') : tr('إلغاء البحث', 'Cancel search')}</Text>
           </Pressable>
         </View>
       </LinearGradient>
@@ -345,7 +429,9 @@ export function StartExperience({
         <View style={styles.topBar}>
           <View style={styles.onlineBadge}>
             <View style={styles.onlineDot} />
-            <Text style={styles.onlineText}>{tr('الخوادم متصلة', 'Servers online')}</Text>
+            <Text style={styles.onlineText}>
+              {stats ? tr(`${stats.online} متصل الآن`, `${stats.online} online now`) : tr('الخوادم متصلة', 'Servers online')}
+            </Text>
           </View>
           <Pressable
             onPress={() => {
@@ -365,26 +451,45 @@ export function StartExperience({
             <Text style={styles.sectionDescription}>
               {tr('كل طور يملك قواعد مطابقة مختلفة، لكن الحدود والتضاريس تؤثر في جميع المعارك.', 'Each mode has its own matchmaking, but borders and terrain shape every battle.')}
             </Text>
+            {rejoinId && (
+              <ModeCard
+                icon="flash"
+                label={tr('مباراة جارية', 'Match in progress')}
+                title={tr('العودة إلى المعركة', 'Return to the battle')}
+                description={tr('مباراتك الأونلاين ما زالت مستمرة. أثناء غيابك يدير الكمبيوتر دولتك.', 'Your online match is still running. While you are away the computer runs your nation.')}
+                accent="#F1C470"
+                badge={tr('أونلاين', 'Online')}
+                onPress={() => {
+                  setBusy(true);
+                  openMatch(rejoinId)
+                    .catch((rejoinError: unknown) => {
+                      setRejoinId(null);
+                      setError(apiMessage(rejoinError));
+                    })
+                    .finally(() => setBusy(false));
+                }}
+              />
+            )}
             <ModeCard
-              icon="people"
-              label={tr('تحالف عشوائي', 'Random alliance')}
-              title={tr('فريقان · 2 ضد 2', 'Teams · 2 v 2')}
-              description={tr('تدخل مع حليف عشوائي ضد تحالف من لاعبين حقيقيين.', 'Team up with a random ally against an alliance of real players.')}
+              icon="earth"
+              label={tr('معركة كبرى', 'Battle royale')}
+              title={tr('حتى 100 لاعب · عدّ تنازلي 3 دقائق', 'Up to 100 players · 3 min countdown')}
+              description={tr('ادخل الساحة، وبعد 3 دقائق تبدأ الحرب بكل من حضر حتى لو كانوا 30. كل قائد ضد الجميع، والكمبيوتر يدير بقية الدول.', 'Join the lobby; after 3 minutes the war starts with everyone there, even if only 30 came. Every commander for themselves, the computer runs the other nations.')}
               accent="#5ECF9A"
               badge={tr('أونلاين', 'Online')}
               onPress={() => {
-                setMode('random-alliance');
+                setMode('royale');
                 setError('');
               }}
               footer={
-                mode === 'random-alliance' ? (
+                mode === 'royale' ? (
                   <OnlineForm
                     name={displayName}
                     setName={setDisplayName}
                     error={error}
                     busy={busy}
-                    onStart={() => void enterQueue('random-alliance')}
-                    button={tr('ابحث عن فريق', 'Find a team')}
+                    onStart={() => void enterQueue('royale')}
+                    button={tr('ادخل الساحة', 'Join the lobby')}
                   />
                 ) : undefined
               }
@@ -393,7 +498,7 @@ export function StartExperience({
               icon="person"
               label={tr('مواجهة مباشرة', 'Head to head')}
               title={tr('فردي · 1 ضد 1', 'Solo · 1 v 1')}
-              description={tr('لا حلفاء. أنت وخصم حقيقي على خريطة واحدة.', 'No allies. You and a real opponent on one map.')}
+              description={tr('أنت وخصم حقيقي على خريطة العالم، والكمبيوتر يدير بقية الدول. العب مع غريب أو مع صديقك برقم غرفة خاصة.', 'You and a real opponent on the world map, the computer runs the rest. Play a stranger, or a friend with a private room code.')}
               accent="#FFFFFF"
               badge={tr('أونلاين', 'Online')}
               onPress={() => {
@@ -401,7 +506,7 @@ export function StartExperience({
                 setError('');
               }}
               footer={
-                mode === 'solo-pvp' ? (
+                mode === 'solo-pvp' || mode === 'private' ? (
                   <OnlineForm
                     name={displayName}
                     setName={setDisplayName}
@@ -409,7 +514,83 @@ export function StartExperience({
                     busy={busy}
                     onStart={() => void enterQueue('solo-pvp')}
                     button={tr('ابحث عن خصم', 'Find an opponent')}
-                  />
+                  >
+                    <Pressable
+                      onPress={() => {
+                        if (board) {
+                          setBoard(null);
+                          return;
+                        }
+                        getLeaderboard().then(setBoard).catch(() => setBoard([]));
+                      }}
+                      style={styles.rankRow}
+                    >
+                      <Ionicons name="trophy-outline" size={14} color="#F1C470" />
+                      <Text style={styles.rankText}>
+                        {wallet.account
+                          ? tr(`تقييمك ${wallet.account.rating} · ${wallet.account.wins} فوز · ${wallet.account.losses} خسارة`, `Rating ${wallet.account.rating} · ${wallet.account.wins}W ${wallet.account.losses}L`)
+                          : tr('ترتيب اللاعبين', 'Leaderboard')}
+                      </Text>
+                      <Text style={styles.rankLink}>{board ? tr('إخفاء', 'Hide') : tr('الترتيب', 'Top players')}</Text>
+                    </Pressable>
+                    {board ? (
+                      <View style={styles.board}>
+                        {board.length ? board.slice(0, 10).map((row, index) => (
+                          <View key={row.publicId} style={styles.boardRow}>
+                            <Text style={[styles.boardName, row.publicId === wallet.account?.publicId && styles.boardMe]} numberOfLines={1}>
+                              {index + 1}. {row.name}
+                            </Text>
+                            <Text style={styles.boardValue}>{row.rating} · {row.wins}/{row.losses}</Text>
+                          </View>
+                        )) : (
+                          <Text style={styles.friendHint}>{tr('لا توجد مباريات مصنّفة بعد. كن الأول!', 'No rated matches yet. Be the first!')}</Text>
+                        )}
+                      </View>
+                    ) : null}
+                    <View style={styles.friendBox}>
+                      <View style={styles.friendHeader}>
+                        <Ionicons name="people-circle-outline" size={16} color="#F1C470" />
+                        <Text style={styles.friendTitle}>{tr('مع صديق خاص', 'With a friend')}</Text>
+                      </View>
+                      <Text style={styles.friendHint}>
+                        {tr('أنشئ غرفة وأرسل رقمها لصديقك، أو اكتب رقم غرفته وادخلا معاً.', 'Create a room and send its code to your friend, or type their code to join them.')}
+                      </Text>
+                      <Pressable
+                        onPress={() => void enterQueue('private')}
+                        disabled={busy}
+                        style={({ pressed }) => [styles.friendButton, (pressed || busy) && styles.pressed]}
+                      >
+                        <Ionicons name="add-circle-outline" size={16} color="#F1C470" />
+                        <Text style={styles.friendButtonText}>{tr('إنشاء غرفة خاصة', 'Create a private room')}</Text>
+                      </Pressable>
+                      <View style={styles.codeRow}>
+                        <TextInput
+                          value={roomCode}
+                          onChangeText={(text) => setRoomCode(text.replace(/[^0-9]/g, '').slice(0, 6))}
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          placeholder={tr('رقم الغرفة', 'Room code')}
+                          placeholderTextColor="#6E6F77"
+                          style={[styles.nameInput, styles.codeInput]}
+                          textAlign="center"
+                        />
+                        <Pressable
+                          onPress={() => {
+                            if (roomCode.length !== 6) {
+                              setError(tr('رقم الغرفة من 6 أرقام.', 'The room code has 6 digits.'));
+                              return;
+                            }
+                            void enterQueue('private', roomCode);
+                          }}
+                          disabled={busy}
+                          style={({ pressed }) => [styles.joinButton, (pressed || busy) && styles.pressed]}
+                        >
+                          <Ionicons name="enter-outline" size={16} color="#111111" />
+                          <Text style={styles.compactButtonText}>{tr('دخول', 'Join')}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </OnlineForm>
                 ) : undefined
               }
             />
@@ -563,6 +744,7 @@ function OnlineForm({
   busy,
   onStart,
   button,
+  children,
 }: {
   name: string;
   setName: (name: string) => void;
@@ -570,6 +752,8 @@ function OnlineForm({
   busy: boolean;
   onStart: () => void;
   button: string;
+  /** Extra ways in, under the main button (the private room). */
+  children?: React.ReactNode;
 }) {
   return (
     <View style={styles.onlineForm}>
@@ -599,6 +783,7 @@ function OnlineForm({
         )}
         <Text style={styles.compactButtonText}>{button}</Text>
       </Pressable>
+      {children}
     </View>
   );
 }
@@ -646,315 +831,54 @@ function DifficultyCard({
   );
 }
 
-function OnlineMatch({
-  match,
+/**
+ * Asks once, on the first online match, for permission to warn the player when their nation is
+ * attacked while the app is closed. Quietly does nothing where push is unavailable (web, Expo Go).
+ */
+async function registerForPush(): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const Notifications = await import('expo-notifications');
+    const current = await Notifications.getPermissionsAsync();
+    const granted = current.granted || (current.canAskAgain && (await Notifications.requestPermissionsAsync()).granted);
+    if (!granted) return null;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('battles', {
+        name: tr('تنبيهات المعارك', 'Battle alerts'),
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+    const token = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
+    return token.data;
+  } catch {
+    return null;
+  }
+}
+
+/** An online match: the same game screen as the war against the computer, fed by the server. */
+function OnlineGame({
+  initial,
   playerId,
-  safeTop,
-  safeBottom,
-  onChange,
-  onError,
-  onExit,
   wallet,
+  onExit,
 }: {
-  match: MatchState;
+  initial: MatchState;
   playerId: string;
   wallet: Wallet;
-  safeTop: number;
-  safeBottom: number;
-  onChange: (match: MatchState) => void;
-  onError: (error: string) => void;
   onExit: () => void;
 }) {
-  const me = match.players.find((player) => player.id === playerId);
-  const [selectedId, setSelectedId] = useState(me?.countryId ?? '682');
-  const [units, setUnits] = useState(25000);
-  const [busy, setBusy] = useState(false);
-  const [bid, setBid] = useState(0);
-  const selected = COUNTRY_BY_ID.get(selectedId);
-  const price = countryPrice(selectedId);
-  const hasChosen = !!me?.countryId;
-
+  const campaign = useOnlineCampaign(initial, playerId, onExit);
+  const { online } = campaign;
+  const { refresh, setPushToken } = wallet;
+  // The server pays the winners; re-read the balance and record once the match ends.
   useEffect(() => {
-    if (match.phase === 'finished' && me && match.winnerTeam === me.team) {
-      wallet.reward(`match-${match.matchId}`);
-    }
-  }, [match.phase, match.winnerTeam, match.matchId, me, wallet]);
-  const terrain = getTerrain(selectedId);
-  const heldIds = useMemo(
-    () =>
-      Object.entries(match.owners)
-        .filter(([, owner]) => owner === playerId)
-        .map(([country]) => country),
-    [match.owners, playerId],
-  );
-  const allyPlayerIds = useMemo(
-    () =>
-      new Set(
-        match.players
-          .filter((player) => player.team === me?.team && player.id !== playerId)
-          .map((player) => player.id),
-      ),
-    [match.players, me?.team, playerId],
-  );
-  const allyIds = useMemo(
-    () =>
-      Object.entries(match.owners)
-        .filter(([, owner]) => allyPlayerIds.has(owner))
-        .map(([country]) => country),
-    [match.owners, allyPlayerIds],
-  );
-  const ownerId = match.owners[selectedId];
-  const owner = match.players.find((player) => player.id === ownerId);
-  const owned = ownerId === playerId;
-  const allied = !!owner && owner.team === me?.team && owner.id !== playerId;
-  const adjacent = heldIds.some((id) =>
-    COUNTRY_BY_ID.get(id)?.neighbors.includes(selectedId),
-  );
-
-  async function act(
-    kind: 'choose-country' | 'auto-country' | 'attack' | 'pass',
-  ) {
-    if (kind === 'choose-country' && wallet.points < price) {
-      onError(tr('رصيد النقاط لا يكفي لهذه الدولة.', 'Not enough points for this nation.'));
-      return;
-    }
-    setBusy(true);
-    onError('');
-    try {
-      const current = await submitMatchAction(match.matchId, {
-        playerId,
-        kind,
-        countryId: kind === 'pass' || kind === 'auto-country' ? undefined : selectedId,
-        units: kind === 'attack' ? Math.min(units, me?.forces ?? units) : undefined,
-        budget: kind === 'auto-country' ? Math.min(bid, wallet.points) : undefined,
-      });
-      if (kind === 'choose-country' || kind === 'auto-country') {
-        const mine = current.players.find((player) => player.id === playerId)?.countryId;
-        if (mine) {
-          wallet.spend(countryPrice(mine));
-          setSelectedId(mine);
-        }
-      }
-      onChange(current);
-      void Haptics.notificationAsync(
-        Haptics.NotificationFeedbackType.Success,
-      );
-    } catch (actionError) {
-      onError(apiMessage(actionError));
-      Alert.alert(tr('تعذر تنفيذ الأمر', 'Order failed'), apiMessage(actionError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <View style={[styles.matchPage, { paddingTop: safeTop }]}>
-      <ScrollView
-        contentContainerStyle={{ paddingBottom: safeBottom + 28 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.matchHeader}>
-          <Pressable onPress={onExit} style={styles.matchExit}>
-            <Ionicons name="close" size={20} color="#ADAEB4" />
-          </Pressable>
-          <View>
-            <Text style={styles.matchEyebrow}>
-              {match.mode === 'random-alliance' ? tr('تحالف عشوائي · 2 ضد 2', 'Random alliance · 2 v 2') : tr('مواجهة · 1 ضد 1', 'Head to head · 1 v 1')}
-            </Text>
-            <Text style={styles.matchTitle}>
-              {match.phase === 'choosing'
-                ? tr('اختيار الدولة', 'Choose nation')
-                : match.phase === 'finished'
-                  ? tr(`الفريق ${Number(match.winnerTeam) + 1} انتصر`, `Team ${Number(match.winnerTeam) + 1} wins`)
-                  : tr(`الدور ${match.round}`, `Round ${match.round}`)}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.playerStrip}>
-          {match.players.map((player) => (
-            <View
-              key={player.id}
-              style={[
-                styles.playerPill,
-                player.id === playerId && styles.playerPillMe,
-              ]}
-            >
-              <View
-                style={[
-                  styles.teamDot,
-                  {
-                    backgroundColor:
-                      player.team === me?.team ? '#5ECF9A' : '#F17870',
-                  },
-                ]}
-              />
-              <Text style={styles.playerName} numberOfLines={1}>
-                {player.id === playerId ? tr('أنت', 'You') : player.displayName}
-              </Text>
-              {player.submitted && (
-                <Ionicons name="checkmark-circle" size={13} color="#5ECF9A" />
-              )}
-            </View>
-          ))}
-        </View>
-
-        <View style={styles.onlineMapCard}>
-          <View style={styles.mapTopline}>
-            <Text style={styles.mapAccuracy}>{tr('حدود Natural Earth · 1:50M', 'Natural Earth borders · 1:50M')}</Text>
-            <Text style={styles.mapInstruction}>
-              {match.phase === 'choosing'
-                ? tr('اضغط لاختيار دولتك', 'Tap to choose your nation')
-                : tr('اختر دولة على حدودك', 'Pick a country on your border')}
-            </Text>
-          </View>
-          <WorldMap
-            mode="political"
-            selectedId={selectedId}
-            playerId={me?.countryId ?? null}
-            heldIds={heldIds}
-            allyIds={allyIds}
-            hasCampaign
-            onSelect={(country: Country) => {
-              setSelectedId(country.id);
-              void Haptics.selectionAsync();
-            }}
-          />
-        </View>
-
-        <View style={styles.orderCard}>
-          <View style={styles.orderHeader}>
-            <View style={styles.terrainPill}>
-              <Ionicons name="triangle-outline" size={13} color="#FFFFFF" />
-              <Text style={styles.terrainPillText}>{terrain.label}</Text>
-            </View>
-            <View>
-              <Text style={styles.orderCountry}>{selected ? tr(selected.name, selected.nameEn) : tr('الدولة', 'Nation')}</Text>
-              <Text style={styles.orderMeta}>
-                {tr(`دفاع +${terrain.defense}٪ · حامية ${formatUnits(getGarrison(selectedId))}`, `Defence +${terrain.defense}% · garrison ${formatUnits(getGarrison(selectedId))}`)}
-              </Text>
-            </View>
-          </View>
-
-          {match.phase === 'choosing' ? (
-            <>
-              <Text style={styles.priceLine}>
-                {price ? tr(`${price} نقطة`, `${price} pts`) : tr('مجانية', 'Free')} · {tr(`رصيدك ${wallet.points} نقطة`, `you have ${wallet.points} pts`)}
-              </Text>
-              <Pressable
-                onPress={() => void act('choose-country')}
-                disabled={busy || hasChosen || (!!ownerId && ownerId !== playerId) || wallet.points < price}
-                style={({ pressed }) => [
-                  styles.goldButton,
-                  (pressed || busy || hasChosen || (!!ownerId && ownerId !== playerId) || wallet.points < price) &&
-                    styles.disabled,
-                ]}
-              >
-                {busy ? <ActivityIndicator color="#111111" /> : <Ionicons name="flag" size={18} color="#111111" />}
-                <Text style={styles.goldButtonText}>
-                  {me?.countryId === selectedId
-                    ? tr('تم اختيار هذه الدولة', 'Nation chosen')
-                    : tr('اعتماد الدولة', 'Confirm nation')}
-                </Text>
-              </Pressable>
-              {!hasChosen && (
-                <View style={styles.randomEntry}>
-                  <Text style={styles.randomTitle}>{tr('دخول عشوائي', 'Random entry')}</Text>
-                  <Text style={styles.randomHint}>
-                    {tr('بلا نقاط تحصل على دولة لا يطلبها أحد، وبالنقاط تحصل على أقوى دولة لم يحجزها لاعب آخر ويغطيها مبلغك.', 'With no points you get a nation nobody wants; with points you get the strongest unclaimed nation they cover.')}
-                  </Text>
-                  <View style={styles.forceRow}>
-                    {[0, 10, 25, 50, 100, 150].filter((n) => n <= wallet.points).map((n) => (
-                      <Pressable
-                        key={n}
-                        onPress={() => setBid(n)}
-                        style={[styles.forceOption, bid === n && styles.forceOptionActive]}
-                      >
-                        <Text style={styles.forceOptionText}>{n ? n : tr('مجاناً', 'Free')}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  <Pressable
-                    onPress={() => void act('auto-country')}
-                    disabled={busy}
-                    style={({ pressed }) => [styles.passButton, styles.randomButton, (pressed || busy) && styles.disabled]}
-                  >
-                    <Text style={styles.passText}>{tr('اختر لي دولة', 'Pick for me')}</Text>
-                  </Pressable>
-                </View>
-              )}
-            </>
-          ) : match.phase === 'active' ? (
-            me?.submitted ? (
-              <View style={styles.waitingOrder}>
-                <ActivityIndicator color="#FFFFFF" />
-                <Text style={styles.waitingOrderText}>{tr('تم إرسال أمرك · ننتظر بقية القادة', 'Order sent · waiting for the other commanders')}</Text>
-              </View>
-            ) : (
-              <>
-                {!owned && !allied && adjacent && (
-                  <View style={styles.forceRow}>
-                    {[10000, 25000, 50000].map((force) => (
-                      <Pressable
-                        key={force}
-                        onPress={() => setUnits(force)}
-                        style={[
-                          styles.forceOption,
-                          units === force && styles.forceOptionActive,
-                        ]}
-                      >
-                        <Text style={styles.forceOptionText}>{formatUnits(force)}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-                <View style={styles.orderButtons}>
-                  <Pressable
-                    onPress={() => void act('pass')}
-                    disabled={busy}
-                    style={styles.passButton}
-                  >
-                    <Text style={styles.passText}>{tr('تمرير الدور', 'Pass turn')}</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void act('attack')}
-                    disabled={busy || owned || allied || !adjacent}
-                    style={[
-                      styles.attackButton,
-                      (busy || owned || allied || !adjacent) && styles.disabled,
-                    ]}
-                  >
-                    <Ionicons name="flash" size={16} color="#FFF5F2" />
-                    <Text style={styles.attackText}>
-                      {owned
-                        ? tr('تحت سيطرتك', 'Under your control')
-                        : allied
-                          ? tr('أرض حليف', 'Allied land')
-                          : adjacent
-                            ? tr('إصدار الهجوم', 'Order attack')
-                            : tr('ليست على حدودك', 'Not on your border')}
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            )
-          ) : (
-            <Text style={styles.finishedText}>{tr('انتهت هذه المباراة.', 'This match is over.')}</Text>
-          )}
-        </View>
-
-        {!!match.events.length && (
-          <View style={styles.latestEvent}>
-            <Ionicons name="radio-outline" size={18} color="#FFFFFF" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.latestLabel}>{tr('آخر التطورات', 'Latest')}</Text>
-              <Text style={styles.latestText}>{say(match.events[0].text)}</Text>
-            </View>
-          </View>
-        )}
-      </ScrollView>
-    </View>
-  );
+    if (online.finished) refresh();
+  }, [online.finished, refresh]);
+  useEffect(() => {
+    void registerForPush().then((token) => token && setPushToken(token));
+  }, [setPushToken]);
+  return <GameScreen campaign={campaign} wallet={wallet} onExit={onExit} />;
 }
 
 const styles = StyleSheet.create({
@@ -1197,46 +1121,28 @@ const styles = StyleSheet.create({
   error: { color: '#F28A83', fontSize: 10, textAlign: 'center', marginTop: 12 },
   outlineButton: { minHeight: 48, width: '100%', borderWidth: 1, borderColor: '#434448', borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 28 },
   outlineButtonText: { color: '#C3C4C8', fontSize: 12, fontWeight: '700' },
-  matchPage: { flex: 1, backgroundColor: '#0C0C0C', paddingHorizontal: 15 },
-  matchHeader: { minHeight: 69, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
-  matchExit: { width: 38, height: 38, borderRadius: 13, backgroundColor: '#1B1B1D', alignItems: 'center', justifyContent: 'center' },
-  matchEyebrow: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'auto' },
-  matchTitle: { color: '#EFEFF0', fontSize: 21, fontWeight: '800', textAlign: 'auto', marginTop: 2 },
-  playerStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
-  playerPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, borderWidth: 1, borderColor: '#303033', backgroundColor: '#171719', paddingHorizontal: 8, paddingVertical: 6 },
-  playerPillMe: { borderColor: '#E4E4E7' },
-  teamDot: { width: 6, height: 6, borderRadius: 4 },
-  playerName: { color: '#BCBDC2', fontSize: 8, maxWidth: 75 },
-  onlineMapCard: { borderWidth: 1, borderColor: '#303134', borderRadius: 19, padding: 9, backgroundColor: '#141416' },
-  mapTopline: { flexDirection: 'row-reverse', justifyContent: 'space-between', padding: 3, marginBottom: 7 },
-  mapAccuracy: { color: '#66676E', fontSize: 7 },
-  mapInstruction: { color: '#C4C4C8', fontSize: 9, fontWeight: '700' },
-  orderCard: { marginTop: 11, borderRadius: 18, borderWidth: 1, borderColor: '#323336', padding: 14, backgroundColor: '#181819' },
-  orderHeader: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
-  terrainPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, backgroundColor: '#242528' },
-  terrainPillText: { color: '#FFFFFF', fontSize: 8 },
-  orderCountry: { color: '#EDEEEF', fontSize: 18, fontWeight: '800', textAlign: 'auto' },
-  orderMeta: { color: '#83858D', fontSize: 8, textAlign: 'auto', marginTop: 3 },
-  forceRow: { flexDirection: 'row', gap: 6, marginTop: 13 },
-  forceOption: { flex: 1, minHeight: 34, borderRadius: 9, backgroundColor: '#1F2022', borderWidth: 1, borderColor: '#353639', alignItems: 'center', justifyContent: 'center' },
-  forceOptionActive: { borderColor: '#FFFFFF', backgroundColor: '#232426' },
-  forceOptionText: { color: '#E0E0E2', fontSize: 10, fontWeight: '700' },
-  orderButtons: { flexDirection: 'row-reverse', gap: 8, marginTop: 10 },
-  passButton: { minHeight: 43, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: '#434448', alignItems: 'center', justifyContent: 'center' },
-  passText: { color: '#ACADB3', fontSize: 10, fontWeight: '700' },
-  attackButton: { flex: 1, minHeight: 43, borderRadius: 11, backgroundColor: '#B94E47', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  attackText: { color: '#FFF5F2', fontSize: 10, fontWeight: '800' },
-  waitingOrder: { minHeight: 48, marginTop: 13, borderRadius: 11, backgroundColor: '#202022', flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  waitingOrderText: { color: '#B9BABF', fontSize: 10 },
-  finishedText: { color: '#FFFFFF', textAlign: 'center', marginTop: 15, fontSize: 12, fontWeight: '700' },
-  latestEvent: { marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: '#161618', flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
-  latestLabel: { color: '#E4E4E7', fontSize: 8, fontWeight: '700', textAlign: 'auto' },
-  latestText: { color: '#ABACB2', fontSize: 10, lineHeight: 17, textAlign: 'auto', marginTop: 3 },
-  priceLine: { color: '#ADAEB4', fontSize: 10, textAlign: 'auto', marginTop: 12, marginBottom: 8 },
-  randomEntry: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderColor: '#2A2A2E' },
-  randomTitle: { color: '#EDEEEF', fontSize: 12, fontWeight: '800', textAlign: 'auto' },
-  randomHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'auto', marginTop: 3 },
-  randomButton: { marginTop: 10 },
+  roomCode: { color: '#F1C470', fontSize: 40, fontWeight: '800', letterSpacing: 8, writingDirection: 'ltr' },
+  countdown: { color: '#FFFFFF', fontSize: 48, fontWeight: '800', writingDirection: 'ltr', fontVariant: ['tabular-nums'] },
+  friendBox: { marginTop: 4, paddingTop: 11, borderTopWidth: 1, borderColor: '#2A2A2E', gap: 8 },
+  friendHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  friendTitle: { color: '#F1C470', fontSize: 12, fontWeight: '800', textAlign: 'auto' },
+  friendHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'auto' },
+  friendButton: { minHeight: 40, borderRadius: 12, borderWidth: 1, borderColor: '#F1C47066', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  friendButtonText: { color: '#F1C470', fontSize: 12, fontWeight: '800' },
+  codeRow: { flexDirection: 'row', gap: 8 },
+  codeInput: { flex: 1, letterSpacing: 4, fontSize: 15, fontWeight: '700' },
+  joinButton: { minHeight: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#F1C470', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  onlineNow: { color: '#787981', fontSize: 10, marginTop: 10 },
+  shareButton: { minHeight: 46, width: '100%', borderRadius: 14, backgroundColor: '#F1C470', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 22 },
+  waitButton: { minHeight: 46, width: '100%', borderRadius: 14, borderWidth: 1, borderColor: '#7FA8FF66', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 },
+  waitButtonText: { color: '#7FA8FF', fontSize: 12, fontWeight: '800' },
+  rankRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  rankText: { flex: 1, color: '#BCBDC2', fontSize: 10, fontWeight: '700', textAlign: 'auto' },
+  rankLink: { color: '#F1C470', fontSize: 10, fontWeight: '800' },
+  board: { gap: 4, paddingBottom: 4 },
+  boardRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  boardName: { flex: 1, color: '#A9AAB0', fontSize: 10, textAlign: 'auto' },
+  boardMe: { color: '#F1C470', fontWeight: '800' },
+  boardValue: { color: '#787981', fontSize: 10, writingDirection: 'ltr' },
   pressed: { opacity: 0.78, transform: [{ scale: 0.985 }] },
-  disabled: { opacity: 0.42 },
 });

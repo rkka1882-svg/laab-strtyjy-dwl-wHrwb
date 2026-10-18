@@ -11,5 +11,6 @@ export type QueueInputMode = typeof QueueInputMode[keyof typeof QueueInputMode];
 
 export const QueueInputMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;

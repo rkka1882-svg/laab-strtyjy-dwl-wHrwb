@@ -13,6 +13,7 @@ export * from './commander';
 export * from './market';
 export * from './diplomacy';
 export * from './tick';
+export * from './commands';
 export * from './mobilization';
 export * from './investments';
 export * from './wareconomy';
@@ -25,6 +26,6 @@ export { RESOURCE_LABELS, RESOURCE_SITES, miningBase, sitesIn, type ResourceKind
 export { project } from './projection';
 export { CAPITALS, PORTS, type City } from './data/cities';
 export { COUNTRY_PRICES, FREE_POOL, PRICE_ORDER, assignCountry, countryPrice, isPlayable } from './data/prices';
-export { UNITS, UNIT_IDS, CATEGORY_LABELS, CATEGORY_ORDER, isAirUnit, isNavalUnit, isOccupyingUnit, canDeployOverseas, survivability, survivabilityLabel } from './data/units';
+export { UNITS, UNIT_IDS, CATEGORY_LABELS, CATEGORY_ORDER, NAVAL_ROLE_LABELS, isAirUnit, isNavalUnit, isOccupyingUnit, canDeployOverseas, navalRole, survivability, survivabilityLabel, type NavalRole } from './data/units';
 export { TECHS, doctrineCost, type TechDef } from './data/techs';
 export { terrainFor } from './terrain';

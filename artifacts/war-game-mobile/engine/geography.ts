@@ -1,3 +1,4 @@
+import { CAPITALS, PORTS } from './data/cities';
 import { terrainFor } from './terrain';
 import type { CountryInput, Terrain } from './types';
 
@@ -35,4 +36,19 @@ export function terrainOf(id: string): Terrain {
     terrainCache.set(id, terrain);
   }
   return terrain;
+}
+
+/** Beyond this, a fleet operates far from its home waters. */
+export const FAR_SEA_KM = 1500;
+
+/** Great-circle distance between two territories' capitals (or ports), in km; null if either is unknown. */
+export function distanceKm(a: string, b: string): number | null {
+  const from = CAPITALS[a] ?? PORTS[a];
+  const to = CAPITALS[b] ?? PORTS[b];
+  if (!from || !to) return null;
+  const rad = Math.PI / 180;
+  const dLat = (to.lat - from.lat) * rad;
+  const dLon = (to.lon - from.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(from.lat * rad) * Math.cos(to.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
 }

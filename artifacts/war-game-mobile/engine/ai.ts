@@ -22,6 +22,7 @@ import {
   enemiesOf,
   getRelation,
   isAtWar,
+  isHuman,
   logEvent,
   nationName,
   nationGdp,
@@ -117,7 +118,7 @@ function importArms(world: World, nation: Nation, category: UnitCategory, budget
     );
     if (quantity <= 0) continue;
     const request = { buyerId: nation.id, sellerId: choice.seller.nationId, unitId: choice.unitId, quantity, total: quantity * price };
-    if (choice.seller.nationId === world.playerId ? !playerTakesOrders(world, nation.id) : !exportDecision(world, request).accept) continue;
+    if (isHuman(world, choice.seller.nationId) ? !playerTakesOrders(world, nation.id, choice.seller.nationId) : !exportDecision(world, request).accept) continue;
     submitOffer(world, nation.id, choice.seller.nationId, choice.unitId, quantity, price);
     return;
   }
@@ -179,12 +180,14 @@ function wageWar(world: World, nation: Nation): void {
     if (!war) continue;
     const weeks = world.tick - war.startTick;
 
-    if (enemyId === world.playerId) {
+    if (isHuman(world, enemyId)) {
       const losing = militaryPower(world, nation.id) < militaryPower(world, enemyId) * 0.65;
       const pending = world.proposals.some((p) => p.fromId === nation.id && p.toId === enemyId);
       if (losing && weeks >= 3 && !pending && chance(world, 0.18)) {
         world.proposals.push({ id: newId(world, 'peace'), kind: 'peace', fromId: nation.id, toId: enemyId, createdTick: world.tick });
-        logEvent(world, 'diplomacy', () => tr(`${nationName(world, nation.id)} تعرض عليك السلام.`, `${nationName(world, nation.id)} offers you peace.`), [nation.id, enemyId]);
+        logEvent(world, 'diplomacy', () => world.humans?.length
+          ? tr(`${nationName(world, nation.id)} تعرض السلام على ${nationName(world, enemyId)}.`, `${nationName(world, nation.id)} offers ${nationName(world, enemyId)} peace.`)
+          : tr(`${nationName(world, nation.id)} تعرض عليك السلام.`, `${nationName(world, nation.id)} offers you peace.`), [nation.id, enemyId]);
         continue;
       }
     } else if (weeks > 8) {
@@ -197,7 +200,7 @@ function wageWar(world: World, nation: Nation): void {
     }
 
     // انهيار حاسم: جيش معدوم وأرض مفقودة تعني استسلاماً رسمياً ينهي الحرب فوراً.
-    if (nation.id !== world.playerId && weeks >= 4) {
+    if (!isHuman(world, nation.id) && weeks >= 4) {
       const myPower = militaryPower(world, nation.id);
       const theirPower = militaryPower(world, enemyId);
       if (theirPower > 50 && myPower < theirPower * 0.22) {
@@ -218,7 +221,7 @@ function wageWar(world: World, nation: Nation): void {
     if (
       !mobilizationBlocker(world, nation) &&
       (invaded || coalitionPower(world, enemyId) > militaryPower(world, nation.id) * 1.2) &&
-      chance(world, invaded ? 0.6 : enemyId === world.playerId && world.difficulty === 'hard' ? 0.5 : 0.35)
+      chance(world, invaded ? 0.6 : isHuman(world, enemyId) && world.difficulty === 'hard' ? 0.5 : 0.35)
     ) {
       mobilizeInPlace(world, nation);
     }
@@ -228,7 +231,7 @@ function wageWar(world: World, nation: Nation): void {
       Math.min(1, (-getRelation(world, nation.id, enemyId) - 35) / 65),
     );
     const difficultyPressure =
-      enemyId === world.playerId
+      isHuman(world, enemyId)
         ? world.difficulty === 'hard'
           ? 0.15
           : world.difficulty === 'normal'
@@ -257,7 +260,7 @@ function wageWar(world: World, nation: Nation): void {
     if (!hasOccupier && !hasAirStrike) continue;
     const plan = { strategy: chooseStrategy(world, nation.id, targetId, force), target: chooseTarget(world, targetId) };
     const preview = previewBattle(world, nation.id, targetId, force, plan);
-    const threshold = enemyId === world.playerId ? 0.5 : 0.6;
+    const threshold = isHuman(world, enemyId) ? 0.5 : 0.6;
     const airStrikeReady =
       !hasOccupier && hasAirStrike && preview.airSuperiority >= 0.3 && preview.ratio >= 0.3;
     if (preview.winChance >= threshold || airStrikeReady) {
@@ -304,12 +307,12 @@ function considerWar(world: World, nation: Nation): void {
   );
   for (const targetId of targets) {
     if (areAllied(world, nation.id, targetId) || isAtWar(world, nation.id, targetId)) continue;
-    const rules = targetId === world.playerId ? VS_PLAYER[world.difficulty] : VS_PLAYER.normal;
+    const rules = isHuman(world, targetId) ? VS_PLAYER[world.difficulty] : VS_PLAYER.normal;
     const relation = getRelation(world, nation.id, targetId);
     if (relation > rules.relation) continue;
     if (mine < coalitionPower(world, targetId) * rules.edge) continue;
     const hostility = Math.max(0, Math.min(1, (rules.relation - relation) / 50));
-    const baseChance = targetId === world.playerId && world.difficulty === 'hard' ? 0.18 : 0.06;
+    const baseChance = isHuman(world, targetId) && world.difficulty === 'hard' ? 0.18 : 0.06;
     if (!chance(world, Math.min(0.48, baseChance + hostility * 0.25))) continue;
     const targetTerritory = pick(world, frontline(world, nation, targetId));
     if (!targetTerritory) continue;
@@ -334,7 +337,7 @@ function seekAllies(world: World, nation: Nation): void {
     (other) =>
       other.alive &&
       other.id !== nation.id &&
-      other.id !== world.playerId &&
+      !isHuman(world, other.id) &&
       !areAllied(world, nation.id, other.id) &&
       getRelation(world, other.id, threat.id) <= -30 &&
       allianceScore(world, nation.id, other.id) >= 40,
@@ -345,7 +348,7 @@ function seekAllies(world: World, nation: Nation): void {
 
 export function aiTick(world: World): void {
   const order = Object.values(world.nations)
-    .filter((nation) => nation.alive && nation.id !== world.playerId)
+    .filter((nation) => nation.alive && !isHuman(world, nation.id))
     .map((nation) => ({ nation, key: random(world) }))
     .sort((a, b) => a.key - b.key);
   for (const { nation } of order) {

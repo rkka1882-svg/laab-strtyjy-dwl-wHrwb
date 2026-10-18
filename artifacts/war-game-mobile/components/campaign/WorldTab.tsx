@@ -3,20 +3,13 @@ import { Text, View } from 'react-native';
 import {
   VICTORY_SHARE,
   alliancesOf,
-  answerPeace,
-  answerRepairClaim,
   dateLabel,
-  joinBloc,
-  leaveAlliance,
   MOBILIZATION_WEEKS,
   mobilizationBlocker,
   mobilizationSize,
-  mobilize,
   nationName,
   powerStandings,
-  proposePeace,
   peaceReparations,
-  surrender,
   type World,
   labels,
   placeName,
@@ -25,7 +18,7 @@ import {
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
-import { count, money, percent, power } from './format';
+import { count, money, percent, power, proposalTitle } from './format';
 import { Button, Card, Chip, Empty, Line, ProgressBar, SectionTitle, ui } from './ui';
 
 const DIFFICULTY_LABEL = labels({ easy: ['سهل', 'Easy'], normal: ['متوسط', 'Normal'], hard: ['صعب', 'Hard'] });
@@ -40,6 +33,8 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
   const myWars = world.wars.filter((war) => war.a === playerId || war.b === playerId);
   const otherWars = world.wars.filter((war) => war.a !== playerId && war.b !== playerId);
   const proposals = world.proposals.filter((p) => p.toId === playerId);
+  const [leaving, setLeaving] = useState(false);
+  const { online } = campaign;
   const repairClaims = world.repairClaims.filter((claim) => claim.recipientId === playerId && claim.status === 'pending');
   const myAlliances = alliancesOf(world, playerId);
   const blocs = world.alliances.filter((a) => a.kind === 'bloc' && !a.members.includes(playerId));
@@ -70,8 +65,16 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
 
       {proposals.length ? (
         <>
-          <SectionTitle title={tr('عروض سلام', 'Peace offers')} />
-          {proposals.map((proposal) => (
+          <SectionTitle title={tr('عروض بانتظار ردك', 'Offers awaiting your answer')} />
+          {proposals.map((proposal) => proposal.kind !== 'peace' ? (
+            <Card key={proposal.id}>
+              <Text style={[ui.text, { color: colors.foreground }]}>{proposalTitle(world, proposal)} ({dateLabel(proposal.createdTick)}).</Text>
+              <View style={ui.wrap}>
+                <Button compact tone="success" icon="checkmark" label={tr('قبول', 'Accept')} onPress={() => campaign.act('answerPeace', proposal.id, true)} />
+                <Button compact tone="danger" icon="close" label={tr('رفض', 'Decline')} onPress={() => campaign.act('answerPeace', proposal.id, false)} />
+              </View>
+            </Card>
+          ) : (
             <Card key={proposal.id}>
               <Text style={[ui.text, { color: colors.foreground }]}>
                 {tr(`${nationName(world, proposal.fromId)} تعرض إنهاء الحرب (${dateLabel(proposal.createdTick)}).`, `${nationName(world, proposal.fromId)} offers to end the war (${dateLabel(proposal.createdTick)}).`)}
@@ -87,9 +90,9 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
                   label={tr('قبول السلام ودفع التعويضات', 'Accept peace & pay')}
                   disabled={(world.wars.find((war) => (war.a === proposal.fromId && war.b === proposal.toId) || (war.a === proposal.toId && war.b === proposal.fromId))?.initiatorId ?? proposal.fromId) === playerId
                     && world.nations[playerId].treasury < peaceReparations(world, proposal.fromId, proposal.toId)}
-                  onPress={() => campaign.apply(answerPeace(world, proposal.id, true))}
+                  onPress={() => campaign.act('answerPeace', proposal.id, true)}
                 />
-                <Button compact tone="danger" icon="flame-outline" label={tr('مواصلة الحرب', 'Fight on')} onPress={() => campaign.apply(answerPeace(world, proposal.id, false))} />
+                <Button compact tone="danger" icon="flame-outline" label={tr('مواصلة الحرب', 'Fight on')} onPress={() => campaign.act('answerPeace', proposal.id, false)} />
               </View>
             </Card>
           ))}
@@ -109,8 +112,8 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
                 {Object.values(claim.assets).some((levels) => (levels ?? 0) > 0) ? tr(' وإعادة مستويات المنشآت المتضررة', ' and restores damaged facility levels') : ''}.
               </Text>
               <View style={ui.wrap}>
-                <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, true))} />
-                <Button compact tone="danger" icon="close" label={tr('رفض العرض', 'Reject')} onPress={() => campaign.apply(answerRepairClaim(world, claim.id, false))} />
+                <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(claim.amount)}`, `Accept ${money(claim.amount)}`)} onPress={() => campaign.act('answerRepairClaim', claim.id, true)} />
+                <Button compact tone="danger" icon="close" label={tr('رفض العرض', 'Reject')} onPress={() => campaign.act('answerRepairClaim', claim.id, false)} />
               </View>
             </Card>
           ))}
@@ -134,7 +137,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
             icon="megaphone-outline"
             label={mobilizationBlocker(world, world.nations[playerId]) ?? tr('إعلان التعبئة العامة', 'Declare general mobilization')}
             disabled={!!mobilizationBlocker(world, world.nations[playerId])}
-            onPress={() => campaign.apply(mobilize(world, playerId))}
+            onPress={() => campaign.act('mobilize')}
           />
         </Card>
       ) : null}
@@ -153,7 +156,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
                   <Button compact tone="success" icon="leaf-outline"
                     label={mustPay && due > 0 ? tr(`سلام · دفع ${money(due)}`, `Peace · pay ${money(due)}`) : tr('عرض سلام', 'Offer peace')}
                     disabled={mustPay && due > 0 && !canAfford}
-                    onPress={() => campaign.apply(proposePeace(world, playerId, enemy))}
+                    onPress={() => campaign.act('proposePeace', enemy)}
                   />
                   <Button
                     compact
@@ -166,7 +169,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
                         return;
                       }
                       setSurrenderTo(null);
-                      campaign.apply(surrender(world, playerId, enemy));
+                      campaign.act('surrender', enemy);
                     }}
                   />
                 </View>
@@ -197,7 +200,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
           <Card key={alliance.id}>
             <View style={[ui.row, { justifyContent: 'space-between' }]}>
               <Text style={[ui.strong, { color: colors.success }]}>{say(alliance.name)}</Text>
-              <Button compact tone="secondary" label={tr('انسحاب', 'Leave')} onPress={() => campaign.apply(leaveAlliance(world, playerId, alliance.id))} />
+              <Button compact tone="secondary" label={tr('انسحاب', 'Leave')} onPress={() => campaign.act('leaveAlliance', alliance.id)} />
             </View>
             <Text style={[ui.small, { color: colors.mutedForeground }]}>
               {alliance.members.filter((id) => id !== playerId).map((id) => nationName(world, id)).join(tr('، ', ', '))}
@@ -211,7 +214,7 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
         <Card key={bloc.id}>
           <View style={[ui.row, { justifyContent: 'space-between' }]}>
             <Text style={[ui.strong, { color: colors.foreground }]}>{say(bloc.name)}</Text>
-            <Button compact tone="success" label={tr('طلب الانضمام', 'Ask to join')} onPress={() => campaign.apply(joinBloc(world, playerId, bloc.id))} />
+            <Button compact tone="success" label={tr('طلب الانضمام', 'Ask to join')} onPress={() => campaign.act('joinBloc', bloc.id)} />
           </View>
           <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`${bloc.members.length} دولة عضو`, `${bloc.members.length} member nations`)}</Text>
         </Card>
@@ -228,6 +231,49 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
         <Empty icon="globe-outline" title={tr('العالم في سلام حالياً', 'The world is at peace')} />
       )}
 
+      {online ? (
+        <>
+          <SectionTitle title={tr('المباراة الأونلاين', 'Online match')} subtitle={tr(`أسبوع كل ${Math.round(online.weekMs / 1000)} ثوانٍ للجميع · الكمبيوتر يقود دولة أي قائد يغيب`, `One week every ${Math.round(online.weekMs / 1000)} s for everyone · the computer runs the nation of any absent commander`)} />
+          <Card>
+            {online.players.map((player) => (
+              <Line
+                key={player.id}
+                label={`${player.displayName}${player.team === online.myTeam ? tr(' (أنت)', ' (you)') : ''}`}
+                value={player.eliminated
+                  ? tr('خرج', 'Out')
+                  : `${player.countryId && world.nations[player.countryId] ? nationName(world, player.countryId) : '—'}${player.away ? tr(' · غائب', ' · away') : ''}`}
+                tone={player.eliminated ? colors.destructive : player.team === online.myTeam ? colors.primary : undefined}
+              />
+            ))}
+            {!online.finished ? (
+              <>
+                <Button
+                  tone="danger"
+                  icon="flag-outline"
+                  label={leaving ? tr('تأكيد الانسحاب من المباراة', 'Confirm leaving the match') : tr('الانسحاب من المباراة', 'Leave the match')}
+                  onPress={() => {
+                    if (!leaving) {
+                      setLeaving(true);
+                      return;
+                    }
+                    setLeaving(false);
+                    online.forfeit();
+                  }}
+                />
+                {leaving ? (
+                  <Text style={[ui.small, { color: colors.destructive }]}>
+                    {tr('الانسحاب خسارة: تخرج من المباراة ويتولى الكمبيوتر دولتك. اضغط مرة أخرى للتأكيد.', 'Leaving counts as a loss: you are out and the computer takes your nation. Tap again to confirm.')}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+            <Button tone="secondary" icon="home-outline" label={tr('القائمة الرئيسية (المباراة تستمر)', 'Main menu (the match goes on)')} onPress={onExit} />
+          </Card>
+        </>
+      ) : null}
+
+      {online ? null : (
+      <>
       <SectionTitle title={tr('إعدادات الحملة', 'Campaign settings')} />
       <Card>
         <Text style={[ui.small, { color: colors.mutedForeground }]}>
@@ -240,6 +286,8 @@ export function WorldTab({ campaign, world, onExit }: { campaign: Campaign; worl
         <Line label={tr('مستوى الصعوبة', 'Difficulty')} value={DIFFICULTY_LABEL[world.difficulty]} />
         <Button tone="secondary" icon="home-outline" label={tr('القائمة الرئيسية', 'Main menu')} onPress={onExit} />
       </Card>
+      </>
+      )}
     </View>
   );
 }

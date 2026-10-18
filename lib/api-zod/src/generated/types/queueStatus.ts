@@ -14,10 +14,22 @@ export interface QueueStatus {
   mode: QueueStatusMode;
   /** @minimum 0 */
   playersWaiting: number;
-  /** @minimum 0 */
+  /**
+     * Players needed (1 v 1, private) or the lobby's capacity (royale).
+     * @minimum 0
+     */
   requiredPlayers: number;
   /** @nullable */
   matchId: string | null;
   /** @minimum 0 */
   position: number;
+  /**
+     * Royale lobby only, epoch ms when the countdown ends and the match starts.
+     * @nullable
+     */
+  startsAt: number | null;
+  /** Server clock in epoch ms, to run countdowns without trusting the device clock. */
+  serverNow: number;
+  /** @nullable */
+  roomCode: string | null;
 }

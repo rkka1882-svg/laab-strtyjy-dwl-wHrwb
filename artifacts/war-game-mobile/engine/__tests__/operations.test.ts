@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  CATEGORY_LABELS, INTEGRATION_WEEKS, advanceWeeks, TRUCE_WEEKS, UNITS, nationName, say, setLang, terrainOf, advanceOperations, assetIncome, integration, nationAssetIncome, battleConditions, createWorld, haltOperation, proposeTruce, truceWeeks, trucesTick, migrateWorld, militaryPower, operationWeeks,
+  CATEGORY_LABELS, INTEGRATION_WEEKS, advanceWeeks, TRUCE_WEEKS, UNITS, nationName, say, setLang, terrainOf, advanceOperations, assetIncome, integration, nationAssetIncome, battleConditions, createWorld, haltOperation, proposeTruce, reinforceOperation, truceWeeks, trucesTick, migrateWorld, militaryPower, operationWeeks,
   previewBattle, startOperation, strategyFit, withdrawOperation, economyTick, type CountryInput, type World,
 } from '../index';
 
@@ -144,6 +144,32 @@ test('peace and withdrawal stop further damage; old saves migrate without active
   const legacy = setup();
   delete (legacy as Partial<World>).operations;
   assert.deepEqual(migrateWorld(legacy).operations, []);
+});
+
+test('reinforcement adds freshly trained units to an existing front without a duplicate', () => {
+  const world = setup();
+  world.nations['682'].inventory = { infantry: 30000 };
+  const started = startOperation(world, '682', '887', { infantry: 10000 });
+  assert.ok(started.ok, started.message);
+  const opId = started.data!.id;
+  const weeksBefore = started.world.operations.find((op) => op.id === opId)!.estimatedWeeks;
+  const reinforced = reinforceOperation(started.world, opId, { infantry: 5000 });
+  assert.ok(reinforced.ok, reinforced.message);
+  const op = reinforced.world.operations.find((row) => row.id === opId)!;
+  assert.equal(op.force.infantry, 15000, 'the fresh units join the committed force');
+  assert.ok(op.estimatedWeeks < weeksBefore, 'a stronger front promises a shorter campaign');
+  const again = reinforceOperation(reinforced.world, opId, { infantry: 5000 });
+  assert.ok(again.ok, again.message);
+  const over = reinforceOperation(again.world, opId, { infantry: 99999 });
+  assert.equal(over.ok, false, 'only free units left at home can reinforce');
+  assert.equal(reinforceOperation(again.world, opId, {}).ok, false, 'an empty reinforcement is refused');
+  round(again.world);
+  assert.ok(again.world.operations.find((row) => row.id === opId)!.report, 'the reinforced front keeps fighting');
+  assert.equal(
+    again.world.operations.filter((row) => row.territoryId === '887' && row.status === 'active').length,
+    1,
+    'reinforcement never opens a second front on the same territory',
+  );
 });
 
 test('one nation can open several fronts at once, up to the cap', () => {

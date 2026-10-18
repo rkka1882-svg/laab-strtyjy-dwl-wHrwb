@@ -9,4 +9,5 @@
 export type GetMatchParams = {
 matchId: string;
 playerId: string;
+since?: number;
 };

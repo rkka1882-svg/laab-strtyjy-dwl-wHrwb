@@ -14,7 +14,8 @@ export type QueueInputMode = typeof QueueInputMode[keyof typeof QueueInputMode];
 
 export const QueueInputMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;
 
 export interface QueueInput {
@@ -30,6 +31,11 @@ export interface QueueInput {
      * @maxLength 24
      */
   displayName: string;
+  /**
+     * Private mode only. Omit to open a new room; give a friend's code to join theirs.
+     * @pattern ^[0-9]{6}$
+     */
+  roomCode?: string;
 }
 
 export type QueueStatusStatus = typeof QueueStatusStatus[keyof typeof QueueStatusStatus];
@@ -49,7 +55,8 @@ export type QueueStatusMode = typeof QueueStatusMode[keyof typeof QueueStatusMod
 
 export const QueueStatusMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;
 
 export interface QueueStatus {
@@ -58,12 +65,118 @@ export interface QueueStatus {
   mode: QueueStatusMode;
   /** @minimum 0 */
   playersWaiting: number;
-  /** @minimum 0 */
+  /**
+     * Players needed (1 v 1, private) or the lobby's capacity (royale).
+     * @minimum 0
+     */
   requiredPlayers: number;
   /** @nullable */
   matchId: string | null;
   /** @minimum 0 */
   position: number;
+  /**
+     * Royale lobby only, epoch ms when the countdown ends and the match starts.
+     * @nullable
+     */
+  startsAt: number | null;
+  /** Server clock in epoch ms, to run countdowns without trusting the device clock. */
+  serverNow: number;
+  /** @nullable */
+  roomCode: string | null;
+}
+
+export interface OnlineStats {
+  online: number;
+  /** Players waiting in the 1 v 1 queue. */
+  waiting: number;
+  lobbyPlayers: number;
+  /** @nullable */
+  lobbyStartsAt: number | null;
+  serverNow: number;
+}
+
+export type AccountSyncInputLang = typeof AccountSyncInputLang[keyof typeof AccountSyncInputLang];
+
+
+export const AccountSyncInputLang = {
+  ar: 'ar',
+  en: 'en',
+} as const;
+
+export interface AccountSyncInput {
+  /**
+     * @minLength 8
+     * @maxLength 80
+     * @pattern ^[A-Za-z0-9_-]+$
+     */
+  playerId: string;
+  /**
+     * @minLength 2
+     * @maxLength 24
+     */
+  displayName?: string;
+  /**
+     * The old on-device balance, carried over once when the account is created.
+     * @minimum 0
+     */
+  localPoints?: number;
+  /** @maxLength 200 */
+  pushToken?: string;
+  lang?: AccountSyncInputLang;
+}
+
+export interface SpendInput {
+  /**
+     * @minLength 8
+     * @maxLength 80
+     */
+  playerId: string;
+  /**
+     * @minimum 0
+     * @maximum 1000
+     */
+  amount: number;
+}
+
+export interface RewardInput {
+  /**
+     * @minLength 8
+     * @maxLength 80
+     */
+  playerId: string;
+  /** @maxLength 80 */
+  campaignId: string;
+}
+
+export interface Account {
+  publicId: string;
+  name: string;
+  points: number;
+  wins: number;
+  losses: number;
+  rating: number;
+  ratedGames: number;
+}
+
+export interface LeaderboardRow {
+  publicId: string;
+  name: string;
+  rating: number;
+  wins: number;
+  losses: number;
+}
+
+export interface ChatMessage {
+  id: number;
+  /** Sender's public id. */
+  from: string;
+  fromName: string;
+  /** Public id of the only other reader; absent when sent to everyone. */
+  to?: string;
+  text?: string;
+  /** Key of a quick phrase, shown in the reader's language. */
+  phrase?: string;
+  at: number;
 }
 
 export interface MatchPlayer {
@@ -72,23 +185,14 @@ export interface MatchPlayer {
   team: number;
   /** @nullable */
   countryId: string | null;
-  forces: number;
-  submitted: boolean;
   eliminated: boolean;
+  /** Not seen for a while; the AI runs the nation until the player returns. */
+  away: boolean;
 }
 
-export type MatchEventKind = typeof MatchEventKind[keyof typeof MatchEventKind];
-
-
-export const MatchEventKind = {
-  war: 'war',
-  system: 'system',
-} as const;
-
-export interface MatchEvent {
-  round: number;
-  text: string;
-  kind: MatchEventKind;
+export interface ActionOutcome {
+  ok: boolean;
+  message: string;
 }
 
 export type MatchStateMode = typeof MatchStateMode[keyof typeof MatchStateMode];
@@ -96,7 +200,8 @@ export type MatchStateMode = typeof MatchStateMode[keyof typeof MatchStateMode];
 
 export const MatchStateMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;
 
 export type MatchStatePhase = typeof MatchStatePhase[keyof typeof MatchStatePhase];
@@ -108,20 +213,39 @@ export const MatchStatePhase = {
   finished: 'finished',
 } as const;
 
-export type MatchStateOwners = {[key: string]: string};
+/**
+ * The full game world (the same World the single-player engine runs), with playerId set to the caller's nation; null when unchanged since `since`.
+ * @nullable
+ */
+export type MatchStateWorld = { [key: string]: unknown } | null;
 
 export interface MatchState {
   matchId: string;
   mode: MatchStateMode;
   phase: MatchStatePhase;
-  round: number;
-  requiredPlayers: number;
+  /** The caller's public id, matching their entry in players. */
   playerId: string;
   players: MatchPlayer[];
-  owners: MatchStateOwners;
-  events: MatchEvent[];
+  /** Epoch ms; nations still unchosen then are assigned at random. */
+  choosingEndsAt: number;
+  /**
+     * Epoch ms when the war is decided on world-power share.
+     * @nullable
+     */
+  endsAt: number | null;
+  serverNow: number;
+  /** Real milliseconds per in-game week. */
+  weekMs: number;
   /** @nullable */
   winnerTeam: number | null;
+  version: number;
+  /**
+     * The full game world (the same World the single-player engine runs), with playerId set to the caller's nation; null when unchanged since `since`.
+     * @nullable
+     */
+  world: MatchStateWorld;
+  messages: ChatMessage[];
+  outcome?: ActionOutcome;
 }
 
 export type MatchActionInputKind = typeof MatchActionInputKind[keyof typeof MatchActionInputKind];
@@ -130,8 +254,17 @@ export type MatchActionInputKind = typeof MatchActionInputKind[keyof typeof Matc
 export const MatchActionInputKind = {
   'choose-country': 'choose-country',
   'auto-country': 'auto-country',
-  attack: 'attack',
-  pass: 'pass',
+  command: 'command',
+  forfeit: 'forfeit',
+  chat: 'chat',
+} as const;
+
+export type MatchActionInputLang = typeof MatchActionInputLang[keyof typeof MatchActionInputLang];
+
+
+export const MatchActionInputLang = {
+  ar: 'ar',
+  en: 'en',
 } as const;
 
 export interface MatchActionInput {
@@ -150,14 +283,24 @@ export interface MatchActionInput {
   /** @pattern ^(?:[0-9]{3}(?:-[0-9]+)?|X[0-9]+)$ */
   countryId?: string;
   /**
-     * @minimum 1000
-     * @maximum 100000
+     * Name of an engine command (engine/commands.ts) for kind=command.
+     * @maxLength 40
      */
-  units?: number;
+  command?: string;
+  /** @maxItems 8 */
+  args?: unknown[];
+  lang?: MatchActionInputLang;
+  /** @maxLength 200 */
+  text?: string;
+  /** @maxLength 20 */
+  phrase?: string;
+  /** @maxLength 40 */
+  to?: string;
 }
 
 export type GetMatchParams = {
 matchId: string;
 playerId: string;
+since?: number;
 };
 

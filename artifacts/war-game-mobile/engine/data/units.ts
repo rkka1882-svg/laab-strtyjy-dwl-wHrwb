@@ -762,6 +762,32 @@ export function isNavalUnit(id: UnitId): boolean {
   return NAVAL_CATEGORIES.has(UNITS[id].category);
 }
 
+/**
+ * What a ship does at sea. Coastal craft guard home waters, escorts hunt submarines, destroyers
+ * shield the fleet from aircraft, submarines strike unseen, carriers sail far out.
+ */
+export type NavalRole = 'coastal' | 'escort' | 'destroyer' | 'submarine' | 'carrier';
+
+const COASTAL_SHIPS = new Set<UnitId>(['patrolBoat', 'milgem']);
+const DESTROYERS = new Set<UnitId>(['type45', 'arleighBurke', 'type055']);
+
+export function navalRole(id: UnitId): NavalRole | null {
+  const category = UNITS[id].category;
+  if (category === 'submarine') return 'submarine';
+  if (category === 'carrier') return 'carrier';
+  if (category !== 'warship') return null;
+  if (COASTAL_SHIPS.has(id)) return 'coastal';
+  return DESTROYERS.has(id) ? 'destroyer' : 'escort';
+}
+
+export const NAVAL_ROLE_LABELS: Record<NavalRole, string> = labels({
+  coastal: ['حماية الساحل · قريبة', 'Coastal · close in'],
+  escort: ['مرافقة ومكافحة غواصات', 'Escort · sub hunter'],
+  destroyer: ['مظلة دفاع جوي للأسطول', 'Fleet air defence'],
+  submarine: ['غواصة · مخفية', 'Submarine · hidden'],
+  carrier: ['حاملة · أعالي البحار', 'Carrier · far out'],
+});
+
 /** Units that can reach a territory with no land border to the attacker. */
 export function canDeployOverseas(id: UnitId): boolean {
   return isAirUnit(id) || isNavalUnit(id) || UNITS[id].category === 'special';

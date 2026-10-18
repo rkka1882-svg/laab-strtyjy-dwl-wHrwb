@@ -15,7 +15,6 @@ import {
   areAllied,
   diplomacyCost,
   getRelation,
-  improveRelations,
   isAtWar,
   militaryPower,
   gdpTrend,
@@ -31,24 +30,15 @@ import {
   enemiesOf,
   heldShare,
   canRequestSupport,
-  requestSupport,
   supportRequestWait,
   pendingSupportResponses,
-  recallSupport,
-  respondToSupport,
   type SupportResponse,
   peaceReparations,
-  proposeAlliance,
-  proposePeace,
   placeName,
   say,
   tr,
-  proposeTruce,
-  haltOperation,
-  withdrawOperation,
   truceWeeks,
   nationName,
-  signIntelPact,
   terrainOf,
   type Inventory,
   type TerrainKey,
@@ -58,6 +48,7 @@ import {
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import { GrowthFactors } from './GrowthFactors';
+import { NationFlag, nationFlagEmoji } from './NationFlag';
 import { SupportSheet } from './SupportSheet';
 import type { Campaign } from '@/hooks/useCampaign';
 
@@ -286,25 +277,33 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
     ? Object.values(recentBattle.defenderLosses ?? {}).reduce((n, v) => n + (v ?? 0), 0)
     : 0;
   const tone = mine ? colors.landPlayer : atWar ? colors.destructive : allied ? colors.landAlly : MUTED;
-  const status = mine ? tr('دولتك', 'Yours')
+  const flag = nationFlagEmoji(owner.id);
+  // Online: another commander leads this nation.
+  const commander = mine ? undefined : campaign.online?.players.find((player) => player.countryId === owner.id && !player.eliminated);
+  const relationText = mine ? tr('دولتك', 'Yours')
     : atWar ? tr('حرب', 'At war')
     : allied ? tr('حليف', 'Ally')
     : `${Math.round(relation)} · ${relationLabel(relation)}`;
+  const status = commander ? `${commander.displayName} · ${relationText}` : relationText;
   const kinds = [...new Set(sitesIn(territoryId).map((site) => site.kind))];
   const peace = (to: string, due: number, payer: boolean) => (
     <Action icon="handshake" color={colors.success}
       label={payer && due > 0 ? money(due) : tr('سلام', 'Peace')}
       disabled={payer && due > 0 && world.nations[playerId].treasury < due}
-      onPress={() => campaign.apply(proposePeace(world, playerId, to))} />
+      onPress={() => campaign.act('proposePeace', to)} />
   );
 
   return (
     <View style={{ gap: 7 }}>
       {/* الصف الأول: الاسم والحالة وصفات الأرض بأيقونات. */}
       <View style={styles.header}>
-        <View style={[styles.mark, { backgroundColor: tone }]}>
-          <Glyph name={mine ? 'flag' : atWar ? 'fire' : allied ? 'shield-check' : 'map-marker'} size={15} color="#FFFFFF" />
-        </View>
+        {flag ? (
+          <NationFlag nationId={owner.id} size={30} fontSize={21} border={tone} />
+        ) : (
+          <View style={[styles.mark, { backgroundColor: tone }]}>
+            <Glyph name={mine ? 'flag' : atWar ? 'fire' : allied ? 'shield-check' : 'map-marker'} size={15} color="#FFFFFF" />
+          </View>
+        )}
         <View style={{ flexShrink: 1 }}>
           {/* أرض مضمومة لم تعد دولة: تظهر باسم الدولة التي ضمّتها فقط. */}
           <Text style={styles.name} numberOfLines={1}>{occupied ? nationName(world, owner.id) : placeName(world, territoryId)}</Text>
@@ -380,7 +379,7 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
                 icon={response === 'protest' ? 'bullhorn' : response === 'sanctions' ? 'cancel' : response === 'war' ? 'lightning-bolt' : 'eye-off'}
                 label={RESPONSE_LABELS[response]}
                 color={response === 'war' ? colors.destructive : response === 'sanctions' ? colors.warning : '#7FB3FF'}
-                onPress={() => campaign.apply(respondToSupport(world, support.id, response, playerId))} />
+                onPress={() => campaign.act('respondToSupport', support.id, response)} />
             ))}
           </ScrollView>
         </View>
@@ -395,7 +394,7 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
               : tr('علني', 'open')} · {tr(`${Math.max(0, support.untilTick - world.tick)} أسبوع`, `${Math.max(0, support.untilTick - world.tick)} wk`)}
           </Text>
           {support.kind !== 'arms' ? (
-            <Pressable onPress={() => campaign.apply(recallSupport(world, support.id, playerId))} style={styles.recall} accessibilityLabel={tr('إيقاف الدعم', 'Stop support')}>
+            <Pressable onPress={() => campaign.act('recallSupport', support.id)} style={styles.recall} accessibilityLabel={tr('إيقاف الدعم', 'Stop support')}>
               <Glyph name="undo-variant" size={13} color={colors.destructive} />
               <Text style={[styles.programText, { color: colors.destructive, flex: 0 }]}>{support.kind === 'troops' ? tr('سحب', 'Recall') : tr('إيقاف', 'Stop')}</Text>
             </Pressable>
@@ -429,7 +428,8 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
         </View>
       ) : null}
 
-      {/* الصف الأخير: كل الأفعال أيقونات بكلمة واحدة في سطر واحد. */}
+      {/* الصف الأخير: كل الأفعال أيقونات بكلمة واحدة في سطر واحد. من خرج من المباراة يشاهد فقط. */}
+      {campaign.online?.spectating ? null : (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
         {mine ? (
           <>
@@ -437,38 +437,42 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
             <Action icon="trending-up" label={tr('استثمار', 'Invest')} color={colors.success} onPress={onInvest} />
           </>
         ) : null}
-        {!mine && !allied ? (
+        {!mine && !allied && myOp ? (
+          <Action strong icon="shield-plus" label={tr('تعزيز', 'Reinforce')} color={colors.success} onPress={() => onAttack(territoryId)} />
+        ) : null}
+        {!mine && !allied && !myOp ? (
           <Action strong icon="lightning-bolt" label={tr('هجوم', 'Attack')} color={colors.destructive} onPress={() => onAttack(territoryId)} />
         ) : null}
         {other && otherAtWar && myOp ? (
           <Action icon={myOp.halted ? 'play' : 'pause'} label={myOp.halted ? tr('تقدّم', 'Advance') : tr('ثبّت', 'Hold')} color={colors.warning}
-            onPress={() => campaign.apply(haltOperation(world, myOp.id, !myOp.halted))} />
+            onPress={() => campaign.act('haltOperation', myOp.id, !myOp.halted)} />
         ) : null}
         {other && otherAtWar ? (
           <Action icon="timer-sand" label={truceLeft ? `${truceLeft}w` : tr('هدنة', 'Truce')} color={colors.warning} disabled={truceLeft > 0}
-            onPress={() => campaign.apply(proposeTruce(world, playerId, other))} />
+            onPress={() => campaign.act('proposeTruce', other)} />
         ) : null}
         {other && otherAtWar ? peace(other, otherDue, otherPayer) : atWar ? peace(owner.id, peaceDue, peacePayer) : null}
         {other && otherAtWar && myOp ? (
           <Action icon="undo-variant" label={tr('انسحاب', 'Pull out')} color={colors.destructive}
-            onPress={() => campaign.apply(withdrawOperation(world, myOp.id))} />
+            onPress={() => campaign.act('withdrawOperation', myOp.id)} />
         ) : null}
         {!mine && !allied && !atWar ? (
-          <Action icon="account-multiple-plus" label={tr('تحالف', 'Ally')} color={colors.success} onPress={() => campaign.apply(proposeAlliance(world, playerId, owner.id))} />
+          <Action icon="account-multiple-plus" label={tr('تحالف', 'Ally')} color={colors.success} onPress={() => campaign.act('proposeAlliance', owner.id)} />
         ) : null}
         {!mine && !atWar ? (
-          <Action icon="message-text" label={money(diplomacyCost(world, playerId))} color="#7FB3FF" onPress={() => campaign.apply(improveRelations(world, playerId, owner.id))} />
+          <Action icon="message-text" label={money(diplomacyCost(world, playerId))} color="#7FB3FF" onPress={() => campaign.act('improveRelations', owner.id)} />
         ) : null}
         {!mine && !atWar && !world.nations[playerId].intelPartners.includes(owner.id) ? (
-          <Action icon="eye" label={tr('استخبارات', 'Intel')} color="#7FB3FF" onPress={() => campaign.apply(signIntelPact(world, playerId, owner.id))} />
+          <Action icon="eye" label={tr('استخبارات', 'Intel')} color="#7FB3FF" onPress={() => campaign.act('signIntelPact', owner.id)} />
         ) : null}
         {canAsk ? (
           <Action icon="bullhorn" label={askWait ? tr(`طلب دعم ${askWait}w`, `Ask help ${askWait}w`) : tr('طلب دعم', 'Ask for help')} color={colors.success}
-            disabled={askWait > 0} onPress={() => campaign.apply(requestSupport(world, playerId, owner.id))} />
+            disabled={askWait > 0} onPress={() => campaign.act('requestSupport', owner.id)} />
         ) : null}
         {canSupport ? <Action icon="hand-heart" label={tr('دعم', 'Support')} color="#7FB3FF" onPress={() => setSupportFor(owner.id)} /> : null}
         {!mine && !atWar ? <Action icon="cart" label={tr('شراء', 'Buy')} color="#C9D6E6" onPress={() => onTrade(owner.id)} /> : null}
       </ScrollView>
+      )}
       {supportFor === owner.id ? <SupportSheet campaign={campaign} world={world} recipientId={owner.id} onClose={() => setSupportFor(null)} /> : null}
     </View>
   );

@@ -14,5 +14,6 @@ export type QueueStatusMode = typeof QueueStatusMode[keyof typeof QueueStatusMod
 
 export const QueueStatusMode = {
   'solo-pvp': 'solo-pvp',
-  'random-alliance': 'random-alliance',
+  royale: 'royale',
+  private: 'private',
 } as const;

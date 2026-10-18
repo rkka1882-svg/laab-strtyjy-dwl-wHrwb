@@ -19,7 +19,7 @@ import {
   nationHasCoast,
 } from './world';
 import { heldShare } from './holds';
-import type { ActionResult, UnitId, World } from './types';
+import type { ActionResult, Proposal, UnitId, World } from './types';
 
 const MAX_INTEL_PARTNERS = 3;
 /** Strategic systems no nation will license for foreign production. */
@@ -56,9 +56,35 @@ export function formPact(world: World, a: string, b: string): void {
   logEvent(world, 'diplomacy', () => tr(`وقّعت ${nationName(world, a)} و${nationName(world, b)} معاهدة دفاع مشترك، وفتحتا أسواقهما للتجارة.`, `${nationName(world, a)} and ${nationName(world, b)} signed a mutual defence treaty and opened their markets to each other.`), [a, b]);
 }
 
+const PROPOSAL_LABELS: Record<Proposal['kind'], () => string> = {
+  peace: () => tr('السلام', 'peace'),
+  truce: () => tr('هدنة', 'a truce'),
+  alliance: () => tr('تحالفاً', 'an alliance'),
+};
+
+/**
+ * Online matches: an offer to another human waits in their inbox for them to decide,
+ * instead of the AI answering for them at once. Returns null when the other side is AI.
+ */
+function askHuman(world: World, kind: Proposal['kind'], fromId: string, toId: string): ActionResult | null {
+  if (toId === fromId || !world.humans?.includes(toId)) return null;
+  if (world.proposals.some((p) => p.kind === kind && p.fromId === fromId && p.toId === toId)) {
+    return { world, ok: false, message: tr('عرضك السابق ما زال بانتظار الرد.', 'Your previous offer still awaits an answer.') };
+  }
+  const next = cloneWorld(world);
+  next.proposals.push({ id: newId(next, kind), kind, fromId, toId, createdTick: next.tick });
+  logEvent(next, 'diplomacy', () => tr(
+    `${nationName(next, fromId)} تعرض ${PROPOSAL_LABELS[kind]()} على ${nationName(next, toId)}.`,
+    `${nationName(next, fromId)} offers ${nationName(next, toId)} ${PROPOSAL_LABELS[kind]()}.`,
+  ), [fromId, toId]);
+  return { world: next, ok: true, message: tr(`أُرسل العرض إلى ${nationName(world, toId)}، والقرار لقائدها.`, `Offer sent to ${nationName(world, toId)}; its commander decides.`) };
+}
+
 export function proposeAlliance(world: World, fromId: string, toId: string): ActionResult {
   if (areAllied(world, fromId, toId)) return { world, ok: false, message: tr('أنتما حليفان بالفعل.', 'You are already allies.') };
   if (isAtWar(world, fromId, toId)) return { world, ok: false, message: tr('لا تحالف مع دولة تحاربها.', 'No alliance with a nation you are fighting.') };
+  const asked = askHuman(world, 'alliance', fromId, toId);
+  if (asked) return asked;
   const score = allianceScore(world, fromId, toId);
   const next = cloneWorld(world);
   if (score < 40) {
@@ -277,6 +303,8 @@ export function surrender(world: World, loserId: string, winnerId: string): Acti
 
 export function proposePeace(world: World, fromId: string, toId: string): ActionResult {
   if (!isAtWar(world, fromId, toId)) return { world, ok: false, message: tr('لا حرب بينكما.', 'You are not at war.') };
+  const asked = askHuman(world, 'peace', fromId, toId);
+  if (asked) return asked;
   const next = cloneWorld(world);
   const decision = peaceDecision(next, toId, fromId);
   if (!decision.accept) {
@@ -312,15 +340,21 @@ export function truceDecision(world: World, aiId: string, otherId: string): { ac
 export function proposeTruce(world: World, fromId: string, toId: string): ActionResult {
   if (!isAtWar(world, fromId, toId)) return { world, ok: false, message: tr('لا حرب بينكما.', 'You are not at war.') };
   if (truceWeeks(world, fromId, toId) > 0) return { world, ok: false, message: tr(`هدنة سارية بالفعل (${truceWeeks(world, fromId, toId)} أسبوع).`, `A truce is already in force (${truceWeeks(world, fromId, toId)} weeks).`) };
+  const asked = askHuman(world, 'truce', fromId, toId);
+  if (asked) return asked;
   const next = cloneWorld(world);
   const decision = truceDecision(next, toId, fromId);
   if (!decision.accept) {
     return { world: next, ok: false, message: tr(`${nationName(world, toId)} رفضت الهدنة: ${decision.reason}.`, `${nationName(world, toId)} rejected the truce: ${decision.reason}.`) };
   }
-  next.truces = [...(next.truces ?? []), { a: fromId, b: toId, untilTick: next.tick + TRUCE_WEEKS }];
-  adjustRelation(next, fromId, toId, 5);
-  logEvent(next, 'diplomacy', () => tr(`هدنة ${TRUCE_WEEKS} أسبوعاً بين ${nationName(next, fromId)} و${nationName(next, toId)}؛ الجبهات تتجمد على خطوطها.`, `${TRUCE_WEEKS}-week truce between ${nationName(next, fromId)} and ${nationName(next, toId)}; the fronts freeze in place.`), [fromId, toId]);
+  signTruce(next, fromId, toId);
   return { world: next, ok: true, message: tr(`قبلت ${nationName(world, toId)} الهدنة (${decision.reason}). الجبهات متجمدة ${TRUCE_WEEKS} أسبوعاً.`, `${nationName(world, toId)} accepted the truce (${decision.reason}). Fronts frozen for ${TRUCE_WEEKS} weeks.`) };
+}
+
+function signTruce(world: World, a: string, b: string): void {
+  world.truces = [...(world.truces ?? []), { a, b, untilTick: world.tick + TRUCE_WEEKS }];
+  adjustRelation(world, a, b, 5);
+  logEvent(world, 'diplomacy', () => tr(`هدنة ${TRUCE_WEEKS} أسبوعاً بين ${nationName(world, a)} و${nationName(world, b)}؛ الجبهات تتجمد على خطوطها.`, `${TRUCE_WEEKS}-week truce between ${nationName(world, a)} and ${nationName(world, b)}; the fronts freeze in place.`), [a, b]);
 }
 
 /** Drops expired truces (fronts thaw) and truces whose war has ended. */
@@ -337,7 +371,25 @@ export function trucesTick(world: World): void {
 export function answerPeace(world: World, proposalId: string, accept: boolean): ActionResult {
   const proposal = world.proposals.find((p) => p.id === proposalId);
   if (!proposal) return { world, ok: false, message: tr('العرض لم يعد قائماً.', 'The offer no longer stands.') };
+  if (world.playerId && proposal.toId !== world.playerId) return { world, ok: false, message: tr('هذا العرض ليس موجهاً إليك.', 'This offer is not addressed to you.') };
   const next = cloneWorld(world);
+  if (proposal.kind !== 'peace') {
+    next.proposals = next.proposals.filter((p) => p.id !== proposalId);
+    if (!accept) {
+      adjustRelation(next, proposal.fromId, proposal.toId, -3);
+      return { world: next, ok: true, message: tr('رُفض العرض.', 'Offer declined.') };
+    }
+    if (proposal.kind === 'alliance') {
+      if (isAtWar(next, proposal.fromId, proposal.toId)) return { world, ok: false, message: tr('لا تحالف مع دولة تحاربها.', 'No alliance with a nation you are fighting.') };
+      if (!areAllied(next, proposal.fromId, proposal.toId)) formPact(next, proposal.fromId, proposal.toId);
+      return { world: next, ok: true, message: tr(`أصبحت حليفاً لـ${nationName(next, proposal.fromId)}.`, `You are now allied with ${nationName(next, proposal.fromId)}.`) };
+    }
+    if (!isAtWar(next, proposal.fromId, proposal.toId) || truceWeeks(next, proposal.fromId, proposal.toId) > 0) {
+      return { world: next, ok: false, message: tr('لم تعد الهدنة ممكنة.', 'A truce is no longer possible.') };
+    }
+    signTruce(next, proposal.fromId, proposal.toId);
+    return { world: next, ok: true, message: tr(`قبلت الهدنة؛ الجبهات متجمدة ${TRUCE_WEEKS} أسبوعاً.`, `Truce accepted; fronts frozen for ${TRUCE_WEEKS} weeks.`) };
+  }
   if (accept) {
     if (!endWar(next, proposal.fromId, proposal.toId)) {
       const amount = peaceReparations(world, proposal.fromId, proposal.toId);

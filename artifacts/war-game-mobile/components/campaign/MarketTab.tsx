@@ -14,10 +14,6 @@ import {
   licenseFee,
   monthLabel,
   nationName,
-  placeArmsOffer,
-  requestLicense,
-  respondToOffer,
-  sellAllOrders,
   sellersOf,
   type ArmsOffer,
   type UnitCategory,
@@ -149,15 +145,15 @@ export function MarketTab({
                   `No need to answer at once: each order waits ${PLAYER_RESPONSE_WEEKS} weeks (~5 minutes at normal speed). Sell when you need cash to boost your economy.`)}
               </Text>
               <Button icon="cash-outline" tone="success" label={tr(`بيع الكل · ${money(pendingValue)}`, `Sell all · ${money(pendingValue)}`)}
-                onPress={() => campaign.apply(sellAllOrders(world, playerId))} />
+                onPress={() => campaign.act('sellAllOrders')} />
             </Card>
           ) : null}
           {incoming.map((offer) => (
             <OfferCard key={offer.id} world={world} offer={offer}>
               {offer.status === 'pending' ? (
                 <View style={ui.wrap}>
-                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.apply(respondToOffer(world, offer.id, true))} />
-                  <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.apply(respondToOffer(world, offer.id, false))} />
+                  <Button compact tone="success" icon="checkmark" label={tr(`قبول واستلام ${money(offer.total)}`, `Accept ${money(offer.total)}`)} onPress={() => campaign.act('respondToOffer', offer.id, true)} />
+                  <Button compact tone="danger" icon="close" label={tr('رفض وإعادة المبلغ', 'Decline & refund')} onPress={() => campaign.act('respondToOffer', offer.id, false)} />
                 </View>
               ) : null}
             </OfferCard>
@@ -279,7 +275,7 @@ function UnitSheet({
                 label={tr('إرسال عرض شراء', 'Send purchase offer')}
                 disabled={amount <= 0}
                 onPress={() => {
-                  if (campaign.apply(placeArmsOffer(world, playerId, seller.nationId, unitId, amount, unitPrice)).ok) onClose();
+                  if (campaign.act('placeArmsOffer', seller.nationId, unitId, amount, unitPrice).ok) onClose();
                 }}
               />
               {world.nations[seller.nationId].makers[unitId] ? (
@@ -288,7 +284,7 @@ function UnitSheet({
                   tone="secondary"
                   icon="git-pull-request-outline"
                   label={tr(`ترخيص إنتاج محلي · ${money(licenseFee(unitId))}`, `Local production licence · ${money(licenseFee(unitId))}`)}
-                  onPress={() => campaign.apply(requestLicense(world, playerId, seller.nationId, unitId))}
+                  onPress={() => campaign.act('requestLicense', seller.nationId, unitId)}
                 />
               ) : null}
             </View>

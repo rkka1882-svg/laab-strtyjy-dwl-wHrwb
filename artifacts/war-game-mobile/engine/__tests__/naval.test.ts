@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   advanceWeeks,
+  blockadeOn,
   createWorld,
+  declareWar,
   gdpTrend,
   migrateWorld,
   placeArmsOffer,
@@ -86,4 +88,53 @@ test('older saves receive their starting fleets once', () => {
   const boats = world.nations['682'].inventory.patrolBoat;
   migrateWorld(world);
   assert.equal(world.nations['682'].inventory.patrolBoat, boats);
+});
+
+/** Iran with only the fleet given, so each test controls who is at sea. */
+function iranWithFleet(fleet: Record<string, number>): World {
+  const world = fresh('840');
+  for (const id of UNIT_IDS) if (isNavalUnit(id)) delete world.nations['364'].inventory[id];
+  Object.assign(world.nations['364'].inventory, fleet);
+  return world;
+}
+
+test('coastal boats are a weak fleet far from home; frigates hold up overseas', () => {
+  const world = iranWithFleet({ meko: 10 });
+  // About the same raw naval strength in each force.
+  const boats = previewBattle(world, '840', '364', { patrolBoat: 200 }).seaControl;
+  const frigates = previewBattle(world, '840', '364', { meko: 23 }).seaControl;
+  assert.ok(frigates > boats * 1.5, `frigates ${frigates} vs boats ${boats}`);
+});
+
+test('coastal boats defend their home coast better than they would elsewhere', () => {
+  const force = { fremm: 20 };
+  const home = previewBattle(iranWithFleet({ patrolBoat: 200 }), '840', '364', force).seaControl;
+  const sameStrengthFrigates = previewBattle(iranWithFleet({ meko: 23 }), '840', '364', force).seaControl;
+  assert.ok(home < sameStrengthFrigates, `the US holds less sea against home boats (${home}) than equal frigates (${sameStrengthFrigates})`);
+});
+
+test('submarines are deadlier against a fleet without anti-submarine escorts', () => {
+  const subs = { virginia: 10 };
+  // Equal naval strength: destroyers barely hunt submarines, frigates are built for it.
+  const vsDestroyers = previewBattle(iranWithFleet({ type055: 10 }), '840', '364', subs).seaControl;
+  const vsEscorts = previewBattle(iranWithFleet({ fremm: 15 }), '840', '364', subs).seaControl;
+  assert.ok(vsDestroyers > vsEscorts, `${vsDestroyers} > ${vsEscorts}`);
+});
+
+test('destroyers shield a fleet from enemy air power', () => {
+  const world = iranWithFleet({ meko: 15 });
+  world.nations['364'].inventory.su35 = 400;
+  const destroyers = previewBattle(world, '840', '364', { type055: 10 }).seaControl;
+  const frigates = previewBattle(world, '840', '364', { fremm: 15 }).seaControl;
+  assert.ok(destroyers > frigates, `${destroyers} > ${frigates}`);
+});
+
+test('a far-off enemy cannot blockade a coast with missile boats alone', () => {
+  const world = iranWithFleet({ patrolBoat: 20 });
+  for (const id of UNIT_IDS) if (isNavalUnit(id)) delete world.nations['840'].inventory[id];
+  world.nations['840'].inventory.patrolBoat = 300;
+  declareWar(world, '840', '364');
+  assert.equal(blockadeOn(world, '364'), 0, 'boats on the other side of the world do not close Iran');
+  world.nations['840'].inventory = { ...world.nations['840'].inventory, patrolBoat: 0, arleighBurke: 60 };
+  assert.ok(blockadeOn(world, '364') > 0.5, 'a blue-water fleet does');
 });
