@@ -222,10 +222,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const clampedForce = useMemo(() => {
     const next: Inventory = {};
     if (!force) {
-      // Reinforcing starts from zero extra units: the slider decides what joins the front.
-      if (reinforcing) return next;
+      // Reinforcing sends every free unit that can reach (the new army); attacking sends half.
       for (const [unitId, , free] of available) {
-        const amount = usable(unitId) ? Math.floor(free * 0.5) : 0;
+        const amount = usable(unitId) ? Math.floor(free * (reinforcing ? 1 : 0.5)) : 0;
         if (amount > 0) next[unitId] = amount;
       }
       return next;
@@ -352,8 +351,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
       {reinforcing ? (
         <Button
           label={deployed
-            ? tr(`تعزيز الجبهة بـ ${count(chosenTotal)} وحدة`, `Reinforce the front with ${count(chosenTotal)} units`)
-            : tr('اختر وحدات التعزيز أدناه', 'Choose reinforcement units below')}
+            ? tr(`أرسل ${count(chosenTotal)} وحدة جديدة إلى الجبهة`, `Send ${count(chosenTotal)} new units to the front`)
+            : freeTotal ? tr('اختر الوحدات الجديدة أدناه', 'Choose the new units below')
+            : tr('لا وحدات جديدة متاحة — صنّع أو اشترِ أسلحة', 'No new units free — build or buy weapons')}
           icon="add"
           tone="primary"
           disabled={!deployed}
@@ -408,8 +408,8 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
             ))}
           </View>
           <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={2}>
-            {tr('هذه قواتك الملتزمة بالجبهة الآن. حدّد أدناه وحدات جديدة تنضم إليها وتقاتل من الأسبوع القادم.',
-              'These are your units committed to the front. Pick fresh units below to join them; they fight from next week.')}
+            {tr('هذه قواتك التي تقاتل هنا الآن. الوحدات الجديدة (من التصنيع أو الشراء أو الدعم) مختارة أدناه تلقائياً؛ اضغط «أرسل» فتنضم للهجوم من الأسبوع القادم.',
+              'These units are fighting here now. Your new units (built, bought or donated) are pre-selected below; press "Send" and they join the assault next week.')}
           </Text>
         </View>
       ) : null}

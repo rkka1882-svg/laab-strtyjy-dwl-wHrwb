@@ -30,6 +30,7 @@ import {
   enemiesOf,
   heldShare,
   canRequestSupport,
+  committedForce,
   supportRequestWait,
   pendingSupportResponses,
   type SupportResponse,
@@ -102,6 +103,25 @@ export function Tile({ icon, value, color = INK, label }: { icon: GlyphName; val
   );
 }
 
+/** A number with its name underneath, so nothing has to be guessed from an icon. */
+function InfoBox({ label, value, color = INK }: { label: string; value: string; color?: string }) {
+  return (
+    <View style={styles.infoBox}>
+      <Text style={[styles.boxValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      <Text style={styles.boxLabel} numberOfLines={1}>{label}</Text>
+    </View>
+  );
+}
+
+function Badge({ icon, text, color }: { icon: GlyphName; text: string; color: string }) {
+  return (
+    <View style={[styles.badge, { borderColor: `${color}55` }]}>
+      <Glyph name={icon} size={12} color={color} />
+      <Text style={styles.badgeText} numberOfLines={1}>{text}</Text>
+    </View>
+  );
+}
+
 /** Square action: icon over one short word. */
 function Action({ icon, label, color, onPress, disabled, strong }: {
   icon: GlyphName; label: string; color: string; onPress: () => void; disabled?: boolean; strong?: boolean;
@@ -154,34 +174,29 @@ function EconomyTrend({ world, nationId, trend, population }: { world: World; na
   const low = Math.min(...points);
   const high = Math.max(...points);
   const tone2 = (share: number | null) => (share === null ? MUTED : share >= 0 ? colors.success : colors.destructive);
+  const year = trend.year ?? trend.outlook;
   return (
-    <View style={[styles.trend, { borderColor: `${tone}66`, backgroundColor: `${tone}14` }]}>
+    <View style={[styles.trend, { borderColor: `${tone}55` }]}>
       <View style={styles.trendHead}>
-        <Glyph name={rising ? 'trending-up' : 'trending-down'} size={22} color={tone} />
-        <View style={{ flexShrink: 1 }}>
-          <Text style={[styles.trendTitle, { color: tone }]}>
-            {rising ? tr('الاقتصاد في صعود', 'Economy rising') : tr('الاقتصاد في نزول', 'Economy falling')}
-          </Text>
-          <Text style={styles.sub}>
-            {money(trend.gdp)} · {tr('للفرد', 'per person')} {perCapita(trend.gdp, population)}
-          </Text>
-        </View>
-        {points.length > 1 ? (
-          <View style={styles.spark}>
-            {points.map((value, index) => {
-              const prev = points[index - 1] ?? value;
-              const height = high > low ? 4 + ((value - low) / (high - low)) * 22 : 14;
-              return <View key={index} style={[styles.sparkBar, { height, backgroundColor: value >= prev ? colors.success : colors.destructive }]} />;
-            })}
-          </View>
-        ) : null}
+        <Glyph name={rising ? 'trending-up' : 'trending-down'} size={20} color={tone} />
+        <Text style={[styles.trendTitle, { color: tone, flex: 1 }]}>
+          {rising ? tr('الاقتصاد ينمو', 'The economy is growing') : tr('الاقتصاد ينكمش', 'The economy is shrinking')}
+        </Text>
+        <Text style={styles.sub}>{tr('آخر 6 أشهر', 'Last 6 months')}</Text>
       </View>
-      <View style={styles.trendRow}>
-        <Text style={styles.trendCell}>{tr('أسبوع', 'Week')} <Text style={{ color: tone2(trend.weekly) }}>{signed(trend.weekly)}</Text></Text>
-        <Text style={styles.trendCell}>{tr('3 أشهر', '3 months')} <Text style={{ color: tone2(trend.quarter) }}>{signed(trend.quarter)}</Text></Text>
-        <Text style={styles.trendCell}>{tr('سنة', 'Year')} <Text style={{ color: tone2(trend.year) }}>{signed(trend.year)}</Text></Text>
-        <Text style={styles.trendCell}>{tr('النمو المتوقع', 'Outlook')} <Text style={{ color: tone2(trend.outlook) }}>{signed(trend.outlook)}{tr('/سنة', '/yr')}</Text></Text>
-        <Text style={styles.trendCell}>{tr('التضخم', 'Inflation')} <Text style={{ color: inflation > 0.06 ? colors.destructive : inflation > 0.035 ? colors.warning : colors.success }}>{percent(inflation, 1)}</Text></Text>
+      {points.length > 1 ? (
+        <View style={styles.spark}>
+          {points.map((value, index) => {
+            const height = high > low ? 6 + ((value - low) / (high - low)) * 30 : 20;
+            return <View key={index} style={[styles.sparkBar, { height, backgroundColor: `${tone}${index === points.length - 1 ? '' : '99'}` }]} />;
+          })}
+        </View>
+      ) : null}
+      <View style={styles.boxes}>
+        <InfoBox label={tr('التغير في سنة', 'Change in a year')} value={signed(year)} color={tone2(year)} />
+        <InfoBox label={tr('النمو المتوقع سنوياً', 'Expected yearly growth')} value={signed(trend.outlook)} color={tone2(trend.outlook)} />
+        <InfoBox label={tr('التضخم', 'Inflation')} value={percent(inflation, 1)}
+          color={inflation > 0.06 ? colors.destructive : inflation > 0.035 ? colors.warning : colors.success} />
       </View>
       {nation.sanctions ? (
         <Text style={[styles.trendNote, { color: colors.destructive }]}>
@@ -286,6 +301,12 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
     : `${Math.round(relation)} · ${relationLabel(relation)}`;
   const status = commander ? `${commander.displayName} · ${relationText}` : relationText;
   const kinds = [...new Set(sitesIn(territoryId).map((site) => site.kind))];
+  const trendTone = rising ? colors.success : colors.destructive;
+  // Units at home not sent to any front: the new army waiting for orders.
+  const committedHere = mine ? committedForce(world, playerId) : {};
+  const freeUnits = mine ? (Object.entries(owner.inventory) as [UnitId, number][])
+    .reduce((n, [id, total]) => n + Math.max(0, total - (committedHere[id] ?? 0)), 0) : 0;
+  const myFronts = world.operations.filter((op) => op.status === 'active' && op.attackerId === playerId).length;
   const peace = (to: string, due: number, payer: boolean) => (
     <Action icon="handshake" color={colors.success}
       label={payer && due > 0 ? money(due) : tr('سلام', 'Peace')}
@@ -327,44 +348,81 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
         </View>
       ) : null}
 
-      {/* الصف الثاني: أرقام مختصرة بأيقونات، تمرَّر أفقياً إن زادت. */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setEconomyOf(showEconomy ? null : owner.id);
-          }}
-          accessibilityRole="button"
-          style={showEconomy ? styles.tileActive : undefined}
-        >
-          <Tile
-            icon={rising ? 'trending-up' : 'trending-down'}
-            value={money(nationGdp(world, owner.id))}
-            color={rising ? colors.success : colors.destructive}
-            label={tr('الاقتصاد', 'Economy')}
-          />
-        </Pressable>
-        <Tile icon="account-multiple" value={count(population * 1e6)} label={tr('السكان', 'Population')} />
-        <Tile icon="account-cash" value={perCapita(nationGdp(world, owner.id), population)} label={tr('الناتج للفرد', 'GDP per person')} />
-        {knownHelp.length ? <Tile icon="hand-heart" value={String(knownHelp.length)} color="#7FB3FF" label={tr('دعم خارجي معروف', 'Known foreign support')} /> : null}
-        {owner.sanctions ? <Tile icon="cancel" value={percent(owner.sanctions, 0)} color={colors.destructive} label={tr('عقوبات', 'Sanctions')} /> : null}
-        {owner.blockade ? <Tile icon="ferry" value={percent(owner.blockade, 0)} color={colors.destructive} label={tr('حصار بحري', 'Blockade')} /> : null}
-        {inflationOf(owner) > 0.04 ? <Tile icon="cash-minus" value={percent(inflationOf(owner), 0)} color={colors.warning} label={tr('التضخم', 'Inflation')} /> : null}
-        <Tile icon="shield-half-full" value={power(militaryPower(world, owner.id))} label={tr('القوة', 'Power')} />
-        <Tile icon={TERRAIN_ICONS[terrain.key]} value={`+${terrain.defense}%`} color={colors.warning} label={terrain.label} />
-        {territory.control < 100 ? (
-          <Tile icon="flag-variant" value={percent(territory.control / 100, 0)} color={territory.control < 50 ? colors.destructive : colors.success} label={tr('السيطرة', 'Control')} />
+      {/* الاقتصاد: ثلاثة أرقام بعناوين واضحة؛ النقر يفتح التفاصيل. */}
+      <Pressable
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setEconomyOf(showEconomy ? null : owner.id);
+        }}
+        accessibilityRole="button"
+        style={[styles.section, showEconomy && { borderColor: `${trendTone}88` }]}
+      >
+        <View style={styles.sectionHead}>
+          <Glyph name="chart-line" size={14} color={trendTone} />
+          <Text style={styles.sectionTitle}>{tr('الاقتصاد', 'Economy')}</Text>
+          <Text style={[styles.sectionNote, { color: trendTone }]}>
+            {rising ? tr('في صعود', 'Rising') : tr('في نزول', 'Falling')} {signed(trend.year ?? trend.outlook)}{tr(' سنوياً', ' a year')}
+          </Text>
+          <Glyph name={showEconomy ? 'chevron-up' : 'chevron-down'} size={16} color={MUTED} />
+        </View>
+        <View style={styles.boxes}>
+          <InfoBox label={tr('الناتج المحلي', 'GDP')} value={money(nationGdp(world, owner.id))} color={trendTone} />
+          <InfoBox label={tr('السكان', 'Population')} value={count(population * 1e6)} />
+          <InfoBox label={tr('دخل الفرد', 'Per person')} value={perCapita(nationGdp(world, owner.id), population)} />
+        </View>
+      </Pressable>
+      {showEconomy ? <EconomyTrend world={world} nationId={owner.id} trend={trend} population={population} /> : null}
+
+      {/* الجيش: القوة الكلية ثم عدد كل صنف باسمه. */}
+      <View style={styles.section}>
+        <View style={styles.sectionHead}>
+          <Glyph name="shield-half-full" size={14} color={tone} />
+          <Text style={styles.sectionTitle}>{tr('الجيش', 'Army')}</Text>
+          <Text style={[styles.sectionNote, { color: INK }]}>
+            {tr('القوة', 'Power')} {power(militaryPower(world, owner.id))}
+            {!mine ? <Text style={{ color: MUTED }}>{tr(` · قوتك ${power(militaryPower(world, playerId))}`, ` · yours ${power(militaryPower(world, playerId))}`)}</Text> : null}
+          </Text>
+        </View>
+        {forces.length ? (
+          <View style={styles.boxes}>
+            {forces.slice(0, 9).map(({ category, total }) => (
+              <View key={category} style={styles.unitBox}>
+                <Glyph name={CATEGORY_ICONS[category]} size={15} color={MUTED} />
+                <View style={{ flexShrink: 1 }}>
+                  <Text style={styles.boxValue} numberOfLines={1}>{count(total)}</Text>
+                  <Text style={styles.boxLabel} numberOfLines={1}>{CATEGORY_LABELS[category]}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.sub}>{tr('لا قوات متبقية.', 'No forces left.')}</Text>
+        )}
+        {mine && freeUnits > 0 && myFronts > 0 ? (
+          <Text style={[styles.hint, { color: colors.success }]}>
+            {tr(`${count(freeUnits)} وحدة غير مرسلة لأي جبهة. افتح الدولة المعادية واضغط «أرسل قوات».`,
+              `${count(freeUnits)} units are not at any front. Open the enemy country and press "Send troops".`)}
+          </Text>
         ) : null}
-        {territory.reserves > 0 ? <Tile icon="barrel" value={`${territory.reserves.toFixed(0)}B`} color="#F5A524" label={tr('احتياطي النفط', 'Oil reserves')} /> : null}
+      </View>
+
+      {/* معلومات الأرض: كل شارة بكلمتها حتى لا تحتاج تخميناً. */}
+      <View style={styles.badges}>
+        <Badge icon={TERRAIN_ICONS[terrain.key]} text={tr(`${terrain.label}: دفاع +${terrain.defense}%`, `${terrain.label}: defence +${terrain.defense}%`)} color={colors.warning} />
+        {territory.control < 100 ? (
+          <Badge icon="flag-variant" text={tr(`السيطرة ${percent(territory.control / 100, 0)}`, `Control ${percent(territory.control / 100, 0)}`)} color={territory.control < 50 ? colors.destructive : colors.success} />
+        ) : null}
+        {territory.reserves > 0 ? <Badge icon="barrel" text={tr(`نفط ${territory.reserves.toFixed(0)} مليار برميل`, `Oil ${territory.reserves.toFixed(0)}B bbl`)} color="#F5A524" /> : null}
         {kinds.filter((kind) => kind !== 'oil').map((kind) => (
-          <Tile key={kind} icon={SITE_ICONS[kind].icon} value="" color={SITE_ICONS[kind].color} label={RESOURCE_LABELS[kind]} />
+          <Badge key={kind} icon={SITE_ICONS[kind].icon} text={RESOURCE_LABELS[kind]} color={SITE_ICONS[kind].color} />
         ))}
-        {chokepoint ? <Tile icon="anchor" value="" color="#7FB3FF" label={chokepoint.name} /> : null}
-        {recentLosses ? <Tile icon="target" value={`−${count(recentLosses)}`} color={colors.destructive} label={tr('آخر خسائرها', 'Latest losses')} /> : null}
-        {forces.slice(0, 6).map(({ category, total }) => (
-          <Tile key={category} icon={CATEGORY_ICONS[category]} value={count(total)} label={CATEGORY_LABELS[category]} />
-        ))}
-      </ScrollView>
+        {chokepoint ? <Badge icon="anchor" text={chokepoint.name} color="#7FB3FF" /> : null}
+        {owner.sanctions ? <Badge icon="cancel" text={tr(`عقوبات ${percent(owner.sanctions, 0)}`, `Sanctions ${percent(owner.sanctions, 0)}`)} color={colors.destructive} /> : null}
+        {owner.blockade ? <Badge icon="ferry" text={tr(`حصار ${percent(owner.blockade, 0)}`, `Blockade ${percent(owner.blockade, 0)}`)} color={colors.destructive} /> : null}
+        {inflationOf(owner) > 0.04 ? <Badge icon="cash-minus" text={tr(`تضخم ${percent(inflationOf(owner), 0)}`, `Inflation ${percent(inflationOf(owner), 0)}`)} color={colors.warning} /> : null}
+        {knownHelp.length ? <Badge icon="hand-heart" text={tr(`دعم خارجي ${knownHelp.length}`, `Foreign support ${knownHelp.length}`)} color="#7FB3FF" /> : null}
+        {recentLosses ? <Badge icon="target" text={tr(`آخر خسائرها −${count(recentLosses)}`, `Latest losses −${count(recentLosses)}`)} color={colors.destructive} /> : null}
+      </View>
 
       {exposedAgainstMe.map((support) => (
         <View key={support.id} style={[styles.alert, { borderColor: colors.destructive }]}>
@@ -438,7 +496,7 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
           </>
         ) : null}
         {!mine && !allied && myOp ? (
-          <Action strong icon="shield-plus" label={tr('تعزيز', 'Reinforce')} color={colors.success} onPress={() => onAttack(territoryId)} />
+          <Action strong icon="shield-plus" label={tr('أرسل قوات', 'Send troops')} color={colors.success} onPress={() => onAttack(territoryId)} />
         ) : null}
         {!mine && !allied && !myOp ? (
           <Action strong icon="lightning-bolt" label={tr('هجوم', 'Attack')} color={colors.destructive} onPress={() => onAttack(territoryId)} />
@@ -485,23 +543,32 @@ const styles = StyleSheet.create({
   sub: { color: MUTED, fontSize: 10, textAlign: 'auto' },
   status: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 1 },
   statusText: { fontSize: 10, fontWeight: '800' },
-  strip: { gap: 5, paddingEnd: 4 },
   tile: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 7, height: 26 },
   tileText: { fontSize: 11, fontWeight: '800' },
-  tileActive: { borderRadius: 9, borderWidth: 1, borderColor: '#FFFFFF55' },
-  trend: { borderWidth: 1, borderRadius: 12, padding: 8, gap: 6 },
+  trend: { borderWidth: 1, borderRadius: 12, padding: 9, gap: 8, backgroundColor: 'rgba(255,255,255,0.04)' },
+  section: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: 8, gap: 6, backgroundColor: 'rgba(255,255,255,0.03)' },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sectionTitle: { color: INK, fontSize: 12, fontWeight: '800' },
+  sectionNote: { flex: 1, fontSize: 11, fontWeight: '700', textAlign: 'right' },
+  boxes: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  infoBox: { flexBasis: '30%', flexGrow: 1, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 5 },
+  unitBox: { flexBasis: '30%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 7, paddingVertical: 4 },
+  boxValue: { color: INK, fontSize: 13, fontWeight: '800', textAlign: 'auto' },
+  boxLabel: { color: MUTED, fontSize: 9, fontWeight: '700', textAlign: 'auto' },
+  hint: { fontSize: 10, fontWeight: '700', textAlign: 'auto' },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: TILE },
+  badgeText: { color: INK, fontSize: 10, fontWeight: '700' },
   trendHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   trendTitle: { fontSize: 13, fontWeight: '800', textAlign: 'auto' },
-  trendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 },
-  trendCell: { color: MUTED, fontSize: 11, fontWeight: '700' },
   alert: { borderWidth: 1, borderRadius: 12, padding: 7, gap: 6, backgroundColor: 'rgba(255,80,80,0.08)' },
   alertText: { fontSize: 11, fontWeight: '800', textAlign: 'auto' },
   program: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: TILE, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 5 },
   programText: { flex: 1, color: INK, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
   recall: { flexDirection: 'row', alignItems: 'center', gap: 3, flex: 0 },
   trendNote: { color: MUTED, fontSize: 10, fontWeight: '700', textAlign: 'auto' },
-  spark: { marginStart: 'auto', flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: 26 },
-  sparkBar: { width: 3, borderRadius: 1.5 },
+  spark: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 36 },
+  sparkBar: { flex: 1, borderRadius: 2 },
   front: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },

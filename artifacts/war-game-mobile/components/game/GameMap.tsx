@@ -316,7 +316,8 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
       const text = labelFor(c.id);
       return text ? [{ id: c.id, text, x: center.x, y: center.y }] : [];
     });
-    return [...countries, ...CityLabels.filter((city) => annotationZoom >= 2 || city.id === `city-${selectedId}`)];
+    // The capital shows only for the tapped country.
+    return [...countries, ...CityLabels.filter((city) => city.id === `city-${selectedId}`)];
   }, [width, annotationZoom, labelFor, selectedId]);
   const layerSize = { width: width * LAND_RES, height: canvasHeight * LAND_RES };
   const px = width ? MAP_W / width / annotationZoom : 1;

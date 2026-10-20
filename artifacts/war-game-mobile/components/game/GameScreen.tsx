@@ -130,9 +130,8 @@ function useLabels(world: World | null) {
     const territory = world?.territories[id];
     // الأرض المضمومة جزء من كتلة الدولة المسيطرة: لا اسم مستقل لها.
     const label = !territory || territory.ownerId !== territory.originalOwnerId ? null : placeName(world!, id);
-    // العلم بجانب الاسم يظهر للدولة المختارة عند النقر، أو عند التكبير الكافي.
-    const flag = label ? nationFlagEmoji(id) : null;
-    return [id, flag ? `${flag} ${label}` : label];
+    // لا أعلام على الخريطة: العلم يظهر في لوحة الدولة عند النقر عليها.
+    return [id, label];
   })));
 }
 
@@ -416,7 +415,10 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           setIntro(false);
           // Ground already taken belongs to its occupier: a tap there opens the occupier's panel
           // (Russia, not Azerbaijan, inside Russia's zone), noting which land it holds.
-          const holder = holderAt(world, id, point);
+          // Your own foothold inside enemy land still opens the enemy's panel, so Attack and
+          // Reinforce stay one tap away instead of showing your own country.
+          const found = holderAt(world, id, point);
+          const holder = found === playerId ? null : found;
           setSelectedId(holder ? world.nations[holder]?.homeId ?? id : id);
           setTappedHolder(holder ? { territoryId: id, holderId: holder } : null);
           void Haptics.selectionAsync();
