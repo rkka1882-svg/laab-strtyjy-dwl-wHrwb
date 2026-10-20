@@ -23,7 +23,6 @@
     "@workspace/api-client-react": "workspace:*",
     "babel-plugin-react-compiler": "^19.0.0-beta-e993439-20250117",
     "create-launch": "0.4.1",
-    "expo": "~57.0.7",
     "expo-blur": "~57.0.2",
     "expo-constants": "~57.0.6",
     "expo-font": "~57.0.1",
@@ -41,9 +40,7 @@
     "expo-symbols": "~57.0.1",
     "expo-system-ui": "~57.0.1",
     "expo-web-browser": "~57.0.1",
-    "react": "19.2.3",
     "react-dom": "19.2.3",
-    "react-native": "0.86.3",
     "react-native-gesture-handler": "~2.32.0",
     "react-native-keyboard-controller": "1.21.9",
     "react-native-reanimated": "4.5.1",
@@ -64,6 +61,9 @@
     "expo-screen-orientation": "~57.0.3",
     "i18n-iso-countries": "^7.14.0",
     "topojson-client": "^3.1.0",
-    "world-atlas": "^2.0.2"
+    "world-atlas": "^2.0.2",
+    "expo": "~57.0.28",
+    "react": "19.2.3",
+    "react-native": "0.86.3"
   }
 }

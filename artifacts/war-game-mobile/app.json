@@ -13,7 +13,8 @@
       "bundleIdentifier": "com.rkk60.apex"
     },
     "android": {
-      "package": "com.rkk60.apex"
+      "package": "com.rkk60.apex",
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/images/icon.png"
