@@ -308,7 +308,10 @@ export function Sheet({
         <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
       </View>
       {tabs}
-      <ScrollView style={wide ? styles.flex : styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+      {/* Cards that grow or appear above the one being used (a new production line, a finished
+          order) must not slide it away from under the finger. */}
+      <ScrollView style={wide ? styles.flex : styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled"
+        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}>
         {children}
       </ScrollView>
       {footer ? <View style={[styles.sheetFooter, { borderColor: colors.border }]}>{footer}</View> : null}

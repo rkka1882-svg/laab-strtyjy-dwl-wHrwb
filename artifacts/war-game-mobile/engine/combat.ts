@@ -6,7 +6,7 @@ import { UNITS, canDeployOverseas, isAirUnit, isNavalUnit, isOccupyingUnit, nava
 import { FAR_SEA_KM, distanceKm } from './geography';
 import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
-import { combatMultiplier, militaryPower, powerStandings } from './power';
+import { combatMultiplier, inventoryPower, militaryPower, powerStandings } from './power';
 import { weeklyIncome } from './economy';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
@@ -79,6 +79,8 @@ export type BattleReport = {
   controlDamage: number;
   /** Signed control change: positive = ground taken, negative = ground lost to a counterattack. */
   progress?: number;
+  /** Ground spent driving the defender's troops out of the launch territory first. */
+  pushedBack?: number;
   controlLeft: number;
   strikeOnly: boolean;
   alliedDefenders: string[];
@@ -334,6 +336,40 @@ export function isEncircled(world: World, territoryId: string): boolean {
   return neighbors.length > 0 && !neighbors.some((id) => world.territories[id]?.ownerId === owner.id);
 }
 
+/**
+ * How hard a nation's own land is being pressed while it attacks someone: each active assault
+ * on its territory counts, a third party's (e.g. the victim's ally) fully and the victim's own
+ * counterattack by half, and an assault on its homeland weighs half again as much. An assault
+ * counts in full only once it brings a quarter of the nation's own strength; a pinprick by a
+ * small state barely distracts a great power.
+ */
+export function homePressure(world: World, nationId: string, targetOwnerId: string): number {
+  const homeId = world.nations[nationId]?.homeId;
+  const own = militaryPower(world, nationId);
+  let pressure = 0;
+  for (const op of world.operations ?? []) {
+    if (op.status !== 'active' || op.halted || world.territories[op.territoryId]?.ownerId !== nationId) continue;
+    const weight = Math.min(1, (inventoryPower(op.force) * combatMultiplier(world.nations[op.attackerId])) / Math.max(1, own * 0.25));
+    pressure += weight * (op.attackerId === targetOwnerId ? 0.5 : 1) * (op.territoryId === homeId ? 1.5 : 1);
+  }
+  return pressure;
+}
+
+/**
+ * Counteroffensive: enemy troops that pushed into our launch territory from the very land we are
+ * attacking stand between us and its border. Our gains go first to driving them back out, so the
+ * two fronts never cross each other. Returns the ground spent on it.
+ */
+function clearLaunchBase(world: World, fromId: string | null, enemyId: string, targetId: string, progress: number): number {
+  const base = fromId ? world.territories[fromId] : undefined;
+  const hold = base?.holds?.[enemyId];
+  if (!base || !hold || hold.share <= 0 || (hold.from && hold.from !== targetId)) return 0;
+  const cleared = Math.min(hold.share, progress);
+  advanceHold(base, enemyId, -cleared, hold.from ?? null, hold.pin ?? null);
+  base.control = Math.min(100 - totalHeld(base), base.control + cleared);
+  return cleared;
+}
+
 /** Weeks the defender needs to bring its whole army to an invaded border. */
 export const RALLY_WEEKS = 4;
 /** General mobilization: the attacker advances at this share of its normal pace… */
@@ -341,27 +377,60 @@ export const MOBILIZED_PROGRESS = 0.45;
 /** …against a defence stiffened by masses of fresh conscripts. */
 export const MOBILIZED_DEFENSE = 1.2;
 
+/** A defender that can field this many times the attackers' combined strength never thins its fronts. */
+export const COMFORTABLE_DEFENSE = 2;
+
+/**
+ * How much of its army a defender can give this front while others are open. Fronts are weighed
+ * by the strength thrown at them, not counted: three small nations attacking a superpower barely
+ * dent it, while great powers attacking together stretch it thin and wear it down fast.
+ */
+export function frontShare(
+  world: World, ownerId: string, territoryId: string, attackerId: string, available: number, force?: Inventory,
+): number {
+  const threat = (nationId: string, inventory: Inventory) =>
+    inventoryPower(inventory) * combatMultiplier(world.nations[nationId]);
+  let here = force ? threat(attackerId, force) : 0;
+  let total = here;
+  let fronts = 1;
+  for (const op of world.operations ?? []) {
+    const target = world.territories[op.territoryId];
+    if (op.status !== 'active' || target?.ownerId !== ownerId) continue;
+    const power = threat(op.attackerId, op.force);
+    if (op.territoryId === territoryId) {
+      if (op.attackerId === attackerId && force) continue;
+      here += power;
+    } else fronts += 1;
+    total += power;
+  }
+  if (fronts <= 1 || total <= 0) return 1;
+  const proportional = here > 0 ? here / total : 1 / fronts;
+  return clamp(Math.max(proportional, available / (COMFORTABLE_DEFENSE * total)), 0.1, 1);
+}
+
 /**
  * The garrison defending a territory, plus air and border units from the owner's allies.
- * An army is in one place at a time: every extra front under attack thins each garrison.
+ * An army is in one place at a time: fronts opened by strong attackers thin each garrison.
  */
-export function defenders(world: World, territoryId: string, attackerId: string): Contributor[] {
+export function defenders(world: World, territoryId: string, attackerId: string, force?: Inventory): Contributor[] {
   const territory = world.territories[territoryId];
   const owner = world.nations[territory.ownerId];
   if (!owner?.alive) return [];
   const home = owner.homeId === territoryId;
-  const fronts = Math.max(1, frontsAgainst(world, owner.id, territoryId));
-  const groundSplit = 1 / (1 + 0.75 * (fronts - 1));
-  const airSplit = 1 / (1 + 0.4 * (fronts - 1));
-  const invasion = (world.operations ?? []).find(
-    (op) => op.status === 'active' && op.territoryId === territoryId && op.attackerId === attackerId,
-  );
-  const rally = invasion ? Math.min(1, (world.tick - invasion.startedTick) / RALLY_WEEKS) : 0;
   const idle = (nationId: string): Inventory => {
     const reserved = committedForce(world, nationId);
     return Object.fromEntries(entries(world.nations[nationId].inventory)
       .map(([id, n]) => [id, Math.max(0, n - (reserved[id] ?? 0))])) as Inventory;
   };
+  const split = frontShare(world, owner.id, territoryId, attackerId,
+    inventoryPower(idle(owner.id)) * combatMultiplier(owner) * (home ? 0.85 : 0.5), force);
+  const groundSplit = split;
+  // Aircraft switch fronts within days, so air cover thins less.
+  const airSplit = Math.min(1, split ** 0.5);
+  const invasion = (world.operations ?? []).find(
+    (op) => op.status === 'active' && op.territoryId === territoryId && op.attackerId === attackerId,
+  );
+  const rally = invasion ? Math.min(1, (world.tick - invasion.startedTick) / RALLY_WEEKS) : 0;
   const coastal = hasCoast(territoryId);
   const garrison = scale(idle(owner.id), (unitId) => {
     const category = UNITS[unitId].category;
@@ -397,7 +466,7 @@ export function defenders(world: World, territoryId: string, attackerId: string)
 }
 
 /** Battlefield conditions shown on the map as icons and folded into every engagement. */
-export type BattleCondition = 'combined' | 'unbalanced' | 'entrenched' | 'fatigue' | 'urban' | 'winter' | 'mud' | 'supply' | 'collapse' | 'mobilized';
+export type BattleCondition = 'combined' | 'unbalanced' | 'entrenched' | 'fatigue' | 'urban' | 'winter' | 'mud' | 'supply' | 'collapse' | 'mobilized' | 'pressure';
 
 export type Conditions = {
   list: BattleCondition[];
@@ -560,7 +629,7 @@ export function battleConditions(
   if (!territory || !defender) return out;
   const launch = resolveLaunch(world, attackerId, territoryId, { fromId });
   const attackingMode = typeof launch === 'string' ? attackMode(world, attackerId, territoryId) : launch.mode;
-  const defending = defendingOverride ?? defenders(world, territoryId, attackerId);
+  const defending = defendingOverride ?? defenders(world, territoryId, attackerId, force);
   out.logistics = {
     attacker: supplyReadiness(world, attackerId, force, fromId, attackingMode, operationId),
     defender: combinedReadiness(defending.map(({ nationId, force: defendingForce }) => ({
@@ -641,6 +710,13 @@ export function battleConditions(
     out.progress *= MOBILIZED_PROGRESS;
     out.defense *= MOBILIZED_DEFENSE;
     out.list.push('mobilized');
+  }
+  // حرب على جبهتين: دولة تُهاجَم أرضها تسحب الاحتياط والإمدادات لحمايتها، فيفتر هجومها.
+  const pressure = homePressure(world, attackerId, defender.id);
+  if (pressure > 0 && ground) {
+    out.attack *= Math.max(0.55, 1 - 0.15 * pressure);
+    out.progress *= Math.max(0.35, 1 - 0.25 * pressure);
+    out.list.push('pressure');
   }
   // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
   if (heldShare(territory, attackerId) > 0 && territory.control < 25) {
@@ -880,7 +956,7 @@ export function previewBattle(
 ): BattlePreview {
   const launch = resolveLaunch(world, attackerId, territoryId, plan);
   const mode = typeof launch === 'string' ? attackMode(world, attackerId, territoryId) : launch.mode;
-  const defending = defenders(world, territoryId, attackerId);
+  const defending = defenders(world, territoryId, attackerId, force);
   const attackers: Contributor[] = [
     { nationId: attackerId, force },
     ...expeditionaryContributors(world, attackerId, world.territories[territoryId].ownerId, 0.5),
@@ -1232,7 +1308,7 @@ export function performAttack(
 
   // Volunteers lent to the attacker join its offensives with half their strength.
   const attackers: Contributor[] = [{ nationId: attackerId, force }, ...expeditionaryContributors(world, attackerId, defenderId, 0.5)];
-  const defending = defenders(world, territoryId, attackerId);
+  const defending = defenders(world, territoryId, attackerId, force);
   for (const ally of defending.slice(1)) adjustRelation(world, attackerId, ally.nationId, -5);
   const conditions = battleConditions(world, attackerId, territoryId, force, fromId, operationId);
   const evaluation = evaluate(
@@ -1251,7 +1327,10 @@ export function performAttack(
   const attackerWon = ratio > 1;
   const forecast = forecastEngagement(world, attackers, defending, evaluation, conditions, strategy, terrain,
     strategyKey, ongoing, hasOccupier, territory.control, heldShare(territory, attackerId) > 0);
-  const progress = forecast.progress;
+  const pushedBack = hasOccupier && forecast.progress > 0
+    ? clearLaunchBase(world, fromId, defenderId, territoryId, forecast.progress)
+    : 0;
+  const progress = forecast.progress - pushedBack;
   territory.control = clamp(territory.control - progress, 0, 100);
   const controlDamage = Math.max(0, progress);
   // كل مهاجم يتقدم من حدوده ويحتفظ بحصته؛ الصدّ يعيد له الأرض حتى الحدود.
@@ -1395,6 +1474,11 @@ export function performAttack(
     }
   } else if (!hasOccupier) {
     logEvent(world, 'war', () => tr(`${attackerName()} نفذت ضربات جوية على ${name()}.`, `${attackerName()} carried out air strikes on ${name()}.`), [attackerId, defenderId]);
+  } else if (pushedBack > 0 && progress <= 0) {
+    logEvent(world, 'war', () => tr(
+      `هجوم مضاد: ${attackerName()} تطرد قوات ${defenderName()} من ${placeName(world, fromId!)} قبل العبور إلى ${name()}.`,
+      `Counteroffensive: ${attackerName()} drives ${defenderName()}'s troops out of ${placeName(world, fromId!)} before crossing into ${name()}.`,
+    ), [attackerId, defenderId]);
   } else if (progress > 0) {
     logEvent(
       world,
@@ -1442,6 +1526,7 @@ export function performAttack(
     captured,
     controlDamage,
     progress,
+    pushedBack,
     controlLeft: Math.max(0, territory.control),
     strikeOnly: !hasOccupier,
     alliedDefenders: defending.slice(1).map((c) => c.nationId),

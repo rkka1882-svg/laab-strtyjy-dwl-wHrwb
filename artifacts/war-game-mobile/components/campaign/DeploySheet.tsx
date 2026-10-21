@@ -88,6 +88,7 @@ const CONDITION_ICONS: Record<BattleCondition, { icon: GlyphName; good: boolean 
   supply: { icon: 'truck-alert', good: false },
   collapse: { icon: 'flag-outline', good: true },
   mobilized: { icon: 'account-group', good: false },
+  pressure: { icon: 'shield-alert', good: false },
 };
 
 

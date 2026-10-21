@@ -38,8 +38,8 @@ import { occupationShape, occupiedAt, type OccupationInput, type OccupationShape
 const ANIMATION_MS = 12_000;
 /** At most this many battles animate at once; the player's own come first. */
 const MAX_ANIMATED = 3;
-/** ~20 fps is plenty for map markers and keeps the JS thread free during wars. */
-const FRAME_MS = 33;
+/** ~15 fps is plenty for map markers and keeps the JS thread free for the weekly tick during wars. */
+const FRAME_MS = 66;
 const PLANE =
   'M1,0 L0.25,0.12 L-0.05,0.8 L-0.28,0.8 L-0.12,0.12 L-0.65,0.1 L-0.82,0.38 L-0.98,0.38 L-0.88,0 L-0.98,-0.38 L-0.82,-0.38 L-0.65,-0.1 L-0.12,-0.12 L-0.28,-0.8 L-0.05,-0.8 L0.25,-0.12 Z';
 // Keeps `name` live (a getter on the source) so labels follow the chosen language.
@@ -525,7 +525,7 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
       }))
       .filter((zone) => zone.geometry);
     return { front: frontIds, occupied: occupiedZones };
-  }, [world, playerId, colors, px]);
+  }, [world, playerId, colors]);
 
   const { capitals, facilities } = useMemo(() => {
     const capitalList: { id: string; at: Point; name: string }[] = [];
@@ -1044,9 +1044,9 @@ const FrontMarkers = memo(function FrontMarkers({ world, px }: { world: World; p
   );
 });
 
-const BADGE_ORDER: BattleCondition[] = ['mobilized', 'collapse', 'urban', 'winter', 'mud', 'supply', 'entrenched', 'fatigue'];
+const BADGE_ORDER: BattleCondition[] = ['mobilized', 'collapse', 'pressure', 'urban', 'winter', 'mud', 'supply', 'entrenched', 'fatigue'];
 const BADGE_COLORS: Partial<Record<BattleCondition, string>> = {
-  mobilized: '#A93226', collapse: '#2E7D32', urban: '#6B5B95', winter: '#2F80ED', mud: '#7A5230', supply: '#C0392B', entrenched: '#5D6D7E', fatigue: '#B9770E',
+  mobilized: '#A93226', collapse: '#2E7D32', urban: '#6B5B95', winter: '#2F80ED', mud: '#7A5230', supply: '#C0392B', entrenched: '#5D6D7E', fatigue: '#B9770E', pressure: '#D35400',
 };
 
 /** Tiny pictogram for a battlefield condition, drawn in a unit box (−5…5). */
@@ -1073,6 +1073,10 @@ function ConditionSymbol({ kind }: { kind: BattleCondition }) {
   if (kind === 'mobilized') {
     // حشود: ثلاث رؤوس متجاورة.
     return <G fill="#FFFFFF"><Circle cx={-2.8} cy={-0.5} r={1.4} /><Circle cx={0} cy={-1.6} r={1.6} /><Circle cx={2.8} cy={-0.5} r={1.4} /><Rect x={-4.2} y={1.2} width={8.4} height={2.6} rx={1.2} /></G>;
+  }
+  if (kind === 'pressure') {
+    // سهمان متقابلان: الدولة تُضرب من الخلف وهي تهاجم.
+    return <G {...w}><Path d="M-4,-2 L1,-2 M-1,-4 L1,-2 L-1,0" /><Path d="M4,2 L-1,2 M1,0 L-1,2 L1,4" /></G>;
   }
   if (kind === 'supply') {
     return <G {...w}><Line x1={-4} y1={0} x2={-1.2} y2={0} /><Line x1={1.2} y1={0} x2={4} y2={0} /><Line x1={-1.5} y1={-2.5} x2={1.5} y2={2.5} /></G>;

@@ -30,8 +30,8 @@ const CLOCK_POLL_MS = 20_000;
 export type Toast = { text: string; ok: boolean; id: number };
 
 /** In-app pace. Offline the world still advances one week per 15 real minutes unless paused. */
-export type Speed = 'paused' | 'realtime' | 'normal' | 'fast';
-export const SPEED_MS: Partial<Record<Speed, number>> = { normal: 6000, fast: 2000 };
+export type Speed = 'paused' | 'realtime' | 'normal' | 'fast' | 'turbo';
+export const SPEED_MS: Partial<Record<Speed, number>> = { normal: 3000, fast: 1200, turbo: 450 };
 
 /** What an online match adds on top of the campaign: the other commanders and the match clock. */
 export type OnlineInfo = {
@@ -239,12 +239,17 @@ export function useCampaign(): Campaign {
   useEffect(() => {
     const interval = SPEED_MS[speed];
     if (!loaded || !interval) return;
-    const timer = setInterval(() => {
+    // Each week is scheduled after the previous one was simulated and drawn, so a slow phone
+    // stretches the week instead of piling up ticks and freezing the screen mid-war.
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
       const current = worldRef.current;
-      if (!current?.playerId || current.winnerId || runningRef.current) return;
-      setWorld(advanceWeeks(current, 1));
-    }, interval);
-    return () => clearInterval(timer);
+      const started = Date.now();
+      if (current?.playerId && !current.winnerId && !runningRef.current) setWorld(advanceWeeks(current, 1));
+      timer = setTimeout(() => requestAnimationFrame(step), Math.max(150, interval - (Date.now() - started)));
+    };
+    timer = setTimeout(step, interval);
+    return () => clearTimeout(timer);
   }, [loaded, speed, setWorld]);
 
   const setSpeed = useCallback(

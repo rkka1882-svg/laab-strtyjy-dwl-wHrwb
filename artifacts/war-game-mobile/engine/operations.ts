@@ -189,7 +189,7 @@ export function advanceOperations(world: World): void {
     const report = performAttack(world, op.attackerId, op.territoryId, op.force, op.plan, true, op.id);
     if (typeof report === 'string') { finish(world, op, report, true); continue; }
     report.command = op.command;
-    op.stalledWeeks = (report.progress ?? 0) < 0.08 ? (op.stalledWeeks ?? 0) + 1 : 0;
+    op.stalledWeeks = (report.progress ?? 0) + (report.pushedBack ?? 0) < 0.08 ? (op.stalledWeeks ?? 0) + 1 : 0;
     const last = world.battles[0];
     last.operationId = op.id;
     op.visual = { ...last, id: op.id };

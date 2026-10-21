@@ -52,7 +52,8 @@
 - General mobilization (forced conscription) is available once a year in wartime: ~0.8% of the population joins the infantry, growth −5% for 26 weeks; losing AI nations use it too.
 - Battles are logged in `world.battles`; the map overlay draws advance arrows, blasts, pulsing contested territories with control %, and dashed front lines, with a front zoom.
 - The app runs in landscape. The map pans/pinches with a transform during the gesture and commits to the SVG viewBox on release so borders stay crisp; taps are hit-tested against country polygons.
-- In-app speed: paused / normal (6 s per week) / fast (2 s) / real time (15 min); offline catch-up still runs at 15 min per week unless paused.
+- In-app speed: paused / normal (3 s per week) / fast (1.2 s) / very fast (0.45 s) / real time (15 min); each week is scheduled after the previous one is simulated, so a slow phone stretches weeks instead of freezing. Offline catch-up still runs at 15 min per week unless paused.
+- Two-front pressure: an attacker whose own land is under assault (by a third party fully, by its victim at half weight, homeland ×1.5) loses attack and advance speed (`homePressure`, condition `pressure`). Counteroffensive: gains from a launch territory first push back the enemy hold that came from the targeted land (`clearLaunchBase`), so opposing fronts never pass each other.
 - Economy assets live on territories (airport, port/waterway, oil extraction, finite reserves) so conquest transfers them; oil price moves weekly. Any weapon can be built after paying a one-off production-line fee.
 - Map coordinates use Natural Earth 1 (scale 185.037, translate [500, 293.118]); `engine/projection.ts` projects lon/lat so oil fields, gas, gold and mineral sites (`engine/data/resources.ts`) sit exactly inside their countries (a test checks every site).
 - Attacks take a plan: a launch territory (own or allied border, else air/sea landing) and a strategy (balanced, blitz, siege, air-first, flank) that changes firepower, losses, advance speed and terrain exposure. Territories record `contestedBy`/`frontFrom`; the map shades the occupied part in the attacker's colour from that side, with a front line, unit markers and plane/blast animations for fresh battles.
@@ -67,6 +68,8 @@
 - In-match chat (quick phrases sent as keys, short text, optional private recipient) is stored per match (`chat:<id>`), rate-limited, and shown as one HUD icon plus a 5-second bubble. Eliminated players stay as spectators (only Diplomacy and Log). Attacks on a player who is out of the app send an Expo push (needs a native build with `expo-notifications`; silently off on web/Expo Go). While waiting in a queue a player may play the computer; `app/index.tsx` keeps the queue alive and shows a small chip under the HUD.
 - Online state lives in Postgres table `online_state` (key → JSON text + version, row-locked updates) so autoscaled instances share matches; without `DATABASE_URL` it falls back to memory. Match responses are gzip-compressed and omit the world when the client already has the version (`since`).
 - Arms deals escrow the buyer's money; the seller answers on the next tick (AI) or within 4 weeks (player), and a refusal refunds in full.
+- Arms orders are capped only by the buyer's treasury: on acceptance a year of the seller's exports ships at once and the rest in weekly shipments (a quarter year each, `offer.remaining`); a war between them or the seller's fall refunds the undelivered part.
+- Production pace (`nation.pace`, `setProductionPace`): a line runs ×1, ×2 (+50% per unit) or ×4 (+150%); batches pay the premium weekly on delivery (falling back to normal pace when the treasury cannot), weekly lines pay it in the unit price and may run up to capacity × pace.
 
 ## Product
 

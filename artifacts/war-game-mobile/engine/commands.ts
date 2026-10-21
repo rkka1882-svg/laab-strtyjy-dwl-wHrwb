@@ -6,7 +6,7 @@ import { joinWar, recallSupport, requestSupport, respondToSupport, sendSupport, 
 import { haltOperation, reinforceOperation, setOperationCommander, startOperation, withdrawOperation } from './operations';
 import { placeArmsOffer, respondToOffer, sellAllOrders } from './market';
 import { answerRepairClaim } from './repairs';
-import { openProductionLine, queueProduction, setProductionRate } from './production';
+import { openProductionLine, queueProduction, setProductionPace, setProductionRate } from './production';
 import { joinProgramme, startResearch } from './research';
 import {
   answerPeace,
@@ -66,6 +66,7 @@ export const COMMANDS = {
   openProductionLine: (w: World, me: string, unitId: UnitId) => openProductionLine(w, me, unitId),
   queueProduction: (w: World, me: string, unitId: UnitId, quantity: number) => queueProduction(w, me, unitId, quantity),
   setProductionRate: (w: World, me: string, unitId: UnitId, weeklyRate: number) => setProductionRate(w, me, unitId, weeklyRate),
+  setProductionPace: (w: World, me: string, unitId: UnitId, pace: number) => setProductionPace(w, me, unitId, pace),
   startResearch: (w: World, me: string, techId: string, partnerId?: string) => startResearch(w, me, techId, partnerId),
   joinProgramme: (w: World, me: string, ownerId: string, techId: string) => joinProgramme(w, me, ownerId, techId),
 } satisfies Record<string, (world: World, me: string, ...args: never[]) => ActionResult<unknown>>;

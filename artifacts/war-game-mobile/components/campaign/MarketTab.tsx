@@ -15,6 +15,7 @@ import {
   monthLabel,
   nationName,
   sellersOf,
+  weeklyShipment,
   type ArmsOffer,
   type UnitCategory,
   type UnitId,
@@ -194,6 +195,11 @@ function OfferCard({ world, offer, children }: { world: World; offer: ArmsOffer;
           ? tr(` · ينتظر ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} أسبوعاً أخرى`, ` · waits ${PLAYER_RESPONSE_WEEKS - (world.tick - offer.createdTick)} more weeks`)
           : ''}
       </Text>
+      {offer.remaining ? (
+        <Text style={[ui.small, { color: colors.warning }]}>
+          {tr(`في الطريق: ${count(offer.remaining)} وحدة تصل بشحنات أسبوعية`, `On the way: ${count(offer.remaining)} units in weekly shipments`)}
+        </Text>
+      ) : null}
       {offer.reason ? <Text style={[ui.small, { color: colors.destructive }]}>{say(offer.reason)}</Text> : null}
       {children}
     </Card>
@@ -222,8 +228,8 @@ function UnitSheet({
   const sellers = sellersOf(world, unitId, playerId).filter((s) => !sellerFilter || s.nationId === sellerFilter);
   const unitPrice = def.cost * priceRatio;
   const treasury = world.nations[playerId].treasury;
-  // Up to what you can pay for and what the busiest seller can export in a year.
-  const max = Math.max(0, Math.min(Math.floor(treasury / unitPrice), Math.max(0, ...sellers.map((seller) => seller.capacity))));
+  // As many as the treasury covers: a seller ships a year of exports at once and the rest weekly.
+  const max = sellers.length ? Math.max(0, Math.floor(treasury / unitPrice)) : 0;
   const amount = Math.round(share * max);
   return (
     <Sheet visible title={def.name} onClose={onClose}>
@@ -268,6 +274,16 @@ function UnitSheet({
               />
             </View>
             <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr(`طاقة التصدير: ${count(seller.capacity)} سنوياً`, `Export capacity: ${count(seller.capacity)} a year`)}</Text>
+            {amount > 0 ? (
+              <Text style={[ui.small, { color: colors.foreground }]}>
+                {amount <= seller.capacity
+                  ? tr(`تصل الكمية كلها مع الأسبوع القادم إن وافق.`, `All of it arrives next week if accepted.`)
+                  : tr(
+                    `يصل ${count(seller.capacity)} الأسبوع القادم، والباقي ${count(amount - seller.capacity)} خلال ~${Math.ceil((amount - seller.capacity) / weeklyShipment(world, { sellerId: seller.nationId, unitId }))} أسبوع.`,
+                    `${count(seller.capacity)} arrive next week, the other ${count(amount - seller.capacity)} over ~${Math.ceil((amount - seller.capacity) / weeklyShipment(world, { sellerId: seller.nationId, unitId }))} weeks.`,
+                  )}
+              </Text>
+            ) : null}
             <View style={ui.wrap}>
               <Button
                 compact

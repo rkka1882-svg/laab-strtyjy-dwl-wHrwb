@@ -16,6 +16,17 @@ const PER_MILLION_PEOPLE: Partial<Record<UnitId, number>> = {
   heavyInfantry: 40,
   commando: 6,
 };
+/**
+ * Overtime: a line can run at ×2 or ×4 its output (more shifts, subcontractors, emergency
+ * imports of parts); every unit it delivers then costs this share on top of its price.
+ */
+export const PACE_PREMIUM: Record<number, number> = { 1: 0, 2: 0.5, 4: 1.5 };
+export const PACES = [1, 2, 4] as const;
+
+export function paceOf(nation: Nation, unitId: UnitId): number {
+  return nation.pace?.[unitId] ?? 1;
+}
+
 /** Peacetime armies cannot exceed this share of the population under arms. */
 const MAX_PERSONNEL_SHARE = 0.005;
 
@@ -107,7 +118,7 @@ export function queueProduction(
   const error = placeOrder(next, nation, unitId, quantity);
   if (error) return { world, ok: false, message: error };
   const weeks = Math.ceil(
-    (quantity / Math.max(1, annualCapacity(next, nation, unitId))) * WEEKS_PER_YEAR,
+    (quantity / Math.max(1, annualCapacity(next, nation, unitId) * paceOf(nation, unitId))) * WEEKS_PER_YEAR,
   );
   const message = () => tr(
     `أُدرج ${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} في خطوط الإنتاج (~${weeks} أسبوع).`,
@@ -124,9 +135,19 @@ export function deliverProduction(world: World, nation: Nation): void {
       deliverAtRate(world, nation, order);
       continue;
     }
-    budget[order.unitId] ??= annualCapacity(world, nation, order.unitId) / WEEKS_PER_YEAR;
+    const base = annualCapacity(world, nation, order.unitId) / WEEKS_PER_YEAR;
+    const pace = paceOf(nation, order.unitId);
+    budget[order.unitId] ??= base * pace;
     const room = order.remaining - order.partial;
-    const used = Math.min(room, budget[order.unitId] ?? 0);
+    let used = Math.min(room, budget[order.unitId] ?? 0);
+    // Batches were prepaid at list price; overtime is billed weekly on what it delivers, and a
+    // week the treasury cannot pay for it the line runs at its normal pace.
+    const premium = PACE_PREMIUM[pace] ?? 0;
+    if (premium > 0 && used > 0) {
+      const charge = used * UNITS[order.unitId].cost * premium;
+      if (charge <= nation.treasury) nation.treasury -= charge;
+      else used = Math.min(used, base);
+    }
     budget[order.unitId] = (budget[order.unitId] ?? 0) - used;
     order.partial += used;
     const done = Math.floor(order.partial + 1e-9);
@@ -141,7 +162,39 @@ export function deliverProduction(world: World, nation: Nation): void {
 
 /** Weekly units/week a sustained rate may target: the line running flat out at nominal capacity. */
 export function productionRateCap(world: World, nation: Nation, unitId: UnitId): number {
-  return annualCapacity(world, nation, unitId) / WEEKS_PER_YEAR;
+  return (annualCapacity(world, nation, unitId) / WEEKS_PER_YEAR) * paceOf(nation, unitId);
+}
+
+/** Price of one unit off this nation's line at its current pace. */
+export function paceUnitCost(nation: Nation, unitId: UnitId): number {
+  return UNITS[unitId].cost * (1 + (PACE_PREMIUM[paceOf(nation, unitId)] ?? 0));
+}
+
+/** Runs a line at normal pace (1) or overtime (2 or 4), for every batch and weekly order on it. */
+export function setProductionPace(world: World, nationId: string, unitId: UnitId, pace: number): ActionResult {
+  const nation = world.nations[nationId];
+  if (!PACES.includes(pace as (typeof PACES)[number])) return { world, ok: false, message: tr('سرعة غير متاحة.', 'Unavailable pace.') };
+  if (annualCapacity(world, nation, unitId) <= 0) {
+    return { world, ok: false, message: tr('لا تملك خط إنتاج لهذه الوحدة.', 'No production line for this unit.') };
+  }
+  const next = cloneWorld(world);
+  const target = next.nations[nationId];
+  target.pace ??= {};
+  if (pace === 1) delete target.pace[unitId];
+  else target.pace[unitId] = pace;
+  // A weekly line keeps its share of the line's output when the pace changes.
+  const order = target.orders.find((row) => row.unitId === unitId && row.rate);
+  if (order) order.rate = Math.min(order.rate! * pace / paceOf(nation, unitId), productionRateCap(next, target, unitId));
+  return {
+    world: next,
+    ok: true,
+    message: pace === 1
+      ? tr(`عاد خط ${UNITS[unitId].name} إلى السرعة العادية.`, `${UNITS[unitId].name} line back to normal pace.`)
+      : tr(
+        `خط ${UNITS[unitId].name} يعمل الآن ×${pace}: تصل القوات أسرع، وكل وحدة تكلف +${Math.round(PACE_PREMIUM[pace] * 100)}٪.`,
+        `${UNITS[unitId].name} line now runs ×${pace}: troops arrive faster, each unit costs +${Math.round(PACE_PREMIUM[pace] * 100)}%.`,
+      ),
+  };
 }
 
 /**
@@ -197,7 +250,8 @@ export function setProductionRate(
 /** Delivers one week of a sustained order: charge per unit, skip and flag the week the treasury falls short. */
 function deliverAtRate(world: World, nation: Nation, order: ProductionOrder): void {
   const def = UNITS[order.unitId];
-  order.partial += order.rate ?? 0;
+  const unitCost = paceUnitCost(nation, order.unitId);
+  order.partial += Math.min(order.rate ?? 0, productionRateCap(world, nation, order.unitId));
   let due = Math.floor(order.partial + 1e-9);
   order.partial -= due;
   if (def.source === 'population') {
@@ -205,8 +259,8 @@ function deliverAtRate(world: World, nation: Nation, order: ProductionOrder): vo
     due = Math.max(0, Math.min(due, Math.floor(room)));
   }
   let delivered = 0;
-  while (delivered < due && nation.treasury >= def.cost) {
-    nation.treasury -= def.cost;
+  while (delivered < due && nation.treasury >= unitCost) {
+    nation.treasury -= unitCost;
     delivered += 1;
   }
   if (delivered > 0) {

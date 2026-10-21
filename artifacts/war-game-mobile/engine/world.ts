@@ -195,7 +195,7 @@ export function startingNavy(countryId: string): Inventory {
 
 /** Whether the nation holds any coastline, and so can buy, build and base warships. */
 export function nationHasCoast(world: World, nationId: string): boolean {
-  return Object.values(world.territories).some((territory) => territory.ownerId === nationId && hasCoast(territory.id));
+  return totals(world).coastal.has(nationId);
 }
 
 /** Records the nation's GDP for the week; the panel reads the trend from it. */
@@ -321,7 +321,7 @@ export function territoriesOf(world: World, nationId: string): Territory[] {
   );
 }
 
-type Aggregates = { gdp: Map<string, number>; population: Map<string, number> };
+type Aggregates = { gdp: Map<string, number>; population: Map<string, number>; coastal: Set<string> };
 const aggregates = new WeakMap<World, Aggregates>();
 
 /** Call after territory GDP, population or ownership changes. */
@@ -332,8 +332,9 @@ export function invalidateAggregates(world: World): void {
 function totals(world: World): Aggregates {
   let cached = aggregates.get(world);
   if (!cached) {
-    cached = { gdp: new Map(), population: new Map() };
+    cached = { gdp: new Map(), population: new Map(), coastal: new Set() };
     for (const territory of Object.values(world.territories)) {
+      if (hasCoast(territory.id)) cached.coastal.add(territory.ownerId);
       const output = territoryYield(territory, world.tick);
       // Partners holding a settled zone take that share of the land's output and people.
       let ownerShare = 1;

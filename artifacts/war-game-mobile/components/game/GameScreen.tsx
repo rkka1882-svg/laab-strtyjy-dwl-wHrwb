@@ -80,12 +80,14 @@ const SPEED_LABELS: Record<Speed, string> = labels({
   paused: ['إيقاف', 'Pause'],
   normal: ['عادي', 'Normal'],
   fast: ['سريع', 'Fast'],
+  turbo: ['سريع جداً', 'Very fast'],
   realtime: ['15 د', '15 min'],
 });
 const SPEEDS: { key: Speed; icon: IconName }[] = [
   { key: 'paused', icon: 'pause' },
   { key: 'normal', icon: 'play' },
   { key: 'fast', icon: 'play-forward' },
+  { key: 'turbo', icon: 'play-skip-forward' },
   { key: 'realtime', icon: 'hourglass-outline' },
 ];
 // Same navy as the menu window and the country card, nearly opaque so text never sits on the map.

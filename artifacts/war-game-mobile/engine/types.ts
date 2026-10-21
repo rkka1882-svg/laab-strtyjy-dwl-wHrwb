@@ -223,6 +223,8 @@ export type Nation = {
   bondDebt?: number;
   /** Tick of the last war-bond issue. */
   lastBonds?: number;
+  /** Lines run at overtime: output multiplier per unit (2 or 4), each unit costing a premium. */
+  pace?: Partial<Record<UnitId, number>>;
 };
 
 export type War = { a: string; b: string; startTick: number; initiatorId?: string };
@@ -357,6 +359,8 @@ export type ArmsOffer = {
   createdTick: number;
   resolvedTick?: number;
   reason?: string;
+  /** Accepted units still to ship: a big order arrives in weekly shipments. */
+  remaining?: number;
 };
 
 /** Help one side of a war: weekly money, a weapons shipment, or volunteer troops fighting alongside it. */

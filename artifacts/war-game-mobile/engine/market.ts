@@ -82,9 +82,6 @@ export function exportDecision(
   if (unitPrice < def.cost * MIN_PRICE_RATIO) {
     return { accept: false, reason: bi(() => tr('السعر المعروض أقل من سعر التصدير.', 'The offered price is below the export price.')) };
   }
-  if (quantity > annualCapacity(world, seller, unitId)) {
-    return { accept: false, reason: bi(() => tr('الكمية تتجاوز طاقة الإنتاج السنوية للبائع.', 'The quantity exceeds the seller\'s annual production.')) };
-  }
   const premium = unitPrice >= def.cost * PREMIUM_PRICE_RATIO ? 15 : 0;
   const relation = getRelation(world, sellerId, buyerId) + premium;
   if (def.export === 'allies' && !areAllied(world, sellerId, buyerId) && relation < 50) {
@@ -124,8 +121,10 @@ export function submitOffer(
   };
   world.offers.unshift(offer);
   // Trim old history, never a pending deal: its escrow would vanish with it.
-  const pending = world.offers.filter((row) => row.status === 'pending');
-  world.offers = [...pending, ...world.offers.filter((row) => row.status !== 'pending').slice(0, Math.max(0, 60 - pending.length))]
+  // Shipments still on their way stay too.
+  const open = (row: ArmsOffer) => row.status === 'pending' || (row.remaining ?? 0) > 0;
+  const pending = world.offers.filter(open);
+  world.offers = [...pending, ...world.offers.filter((row) => !open(row)).slice(0, Math.max(0, 60 - pending.length))]
     .sort((a, b) => b.createdTick - a.createdTick);
   // Orders to the player wait quietly in the market inbox instead of filling the chronicle.
   if (!involvesPlayer(world, offer) || isHuman(world, sellerId)) return offer;
@@ -177,10 +176,19 @@ function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string,
   const label = () => `${offer.quantity} × ${UNITS[offer.unitId].name}`;
   const visible = involvesPlayer(world, offer) && !quiet;
   if (accept) {
-    addUnits(buyer.inventory, offer.unitId, offer.quantity);
+    // A year of the seller's exports ships at once; a bigger order follows in weekly shipments.
+    const first = Math.min(offer.quantity, Math.max(1, annualCapacity(world, seller, offer.unitId)));
+    addUnits(buyer.inventory, offer.unitId, first);
+    if (offer.quantity > first) offer.remaining = offer.quantity - first;
     seller.treasury += offer.total;
     adjustRelation(world, offer.buyerId, offer.sellerId, 5);
-    if (visible) logEvent(world, 'market', () => tr(`${nationName(world, seller.id)} سلّمت ${label()} إلى ${nationName(world, buyer.id)}.`, `${nationName(world, seller.id)} delivered ${label()} to ${nationName(world, buyer.id)}.`), [buyer.id, seller.id]);
+    const shipped = () => `${first} × ${UNITS[offer.unitId].name}`;
+    if (visible) logEvent(world, 'market', () => offer.remaining
+      ? tr(
+        `${nationName(world, seller.id)} سلّمت ${shipped()} إلى ${nationName(world, buyer.id)}، والباقي (${offer.remaining}) يصل بشحنات أسبوعية خلال ~${shipmentWeeks(world, offer)} أسبوع.`,
+        `${nationName(world, seller.id)} delivered ${shipped()} to ${nationName(world, buyer.id)}; the other ${offer.remaining} follow in weekly shipments over ~${shipmentWeeks(world, offer)} weeks.`,
+      )
+      : tr(`${nationName(world, seller.id)} سلّمت ${label()} إلى ${nationName(world, buyer.id)}.`, `${nationName(world, seller.id)} delivered ${label()} to ${nationName(world, buyer.id)}.`), [buyer.id, seller.id]);
   } else {
     if (buyer.alive) buyer.treasury += offer.total;
     if (visible) logEvent(
@@ -221,12 +229,8 @@ export function respondToOffer(world: World, offerId: string, accept: boolean): 
   const offer = next.offers.find((o) => o.id === offerId);
   if (!offer || offer.status !== 'pending') return { world, ok: false, message: tr('العرض لم يعد قائماً.', 'The offer no longer stands.') };
   if (accept) {
-    const seller = next.nations[offer.sellerId];
     if (isAtWar(next, offer.sellerId, offer.buyerId)) {
       return { world, ok: false, message: tr('لا تبيع السلاح لدولة في حرب معك.', 'You cannot sell weapons to a nation at war with you.') };
-    }
-    if (offer.quantity > annualCapacity(next, seller, offer.unitId)) {
-      return { world, ok: false, message: tr('الكمية تتجاوز طاقة إنتاجك السنوية.', 'The quantity exceeds your annual production.') };
     }
   }
   settle(next, offer, accept, accept ? '' : bi(() => tr('رفض البائع العرض.', 'The seller declined.')));
@@ -237,8 +241,44 @@ export function respondToOffer(world: World, offerId: string, accept: boolean): 
   };
 }
 
+/** Units of an accepted order the seller ships each following week: a quarter of a year's exports. */
+export function weeklyShipment(world: World, offer: Pick<ArmsOffer, 'sellerId' | 'unitId'>): number {
+  const seller = world.nations[offer.sellerId];
+  return Math.max(1, Math.ceil((seller ? annualCapacity(world, seller, offer.unitId) : 0) / 4));
+}
+
+export function shipmentWeeks(world: World, offer: ArmsOffer): number {
+  return Math.ceil((offer.remaining ?? 0) / weeklyShipment(world, offer));
+}
+
+/** Weekly shipments of big orders; a war or a fallen seller stops them and refunds the rest. */
+function shipRemaining(world: World, offer: ArmsOffer): void {
+  const buyer = world.nations[offer.buyerId];
+  const seller = world.nations[offer.sellerId];
+  const left = offer.remaining ?? 0;
+  if (!buyer?.alive) { offer.remaining = undefined; return; }
+  if (!seller?.alive || isAtWar(world, offer.sellerId, offer.buyerId)) {
+    const refund = (offer.total * left) / offer.quantity;
+    buyer.treasury += refund;
+    if (seller?.alive) seller.treasury -= refund;
+    offer.remaining = undefined;
+    if (involvesPlayer(world, offer)) logEvent(world, 'market', () => tr(
+      `توقفت شحنات ${UNITS[offer.unitId].name} من ${nationName(world, offer.sellerId)}؛ أُعيد ثمن ${left} وحدة لم تصل.`,
+      `${UNITS[offer.unitId].name} shipments from ${nationName(world, offer.sellerId)} stopped; ${left} undelivered units refunded.`,
+    ), [offer.buyerId, offer.sellerId]);
+    return;
+  }
+  const shipped = Math.min(left, weeklyShipment(world, offer));
+  addUnits(buyer.inventory, offer.unitId, shipped);
+  offer.remaining = left - shipped || undefined;
+}
+
 export function resolveOffers(world: World): void {
   for (const offer of world.offers) {
+    if (offer.status === 'accepted' && offer.remaining) {
+      if (offer.resolvedTick !== world.tick) shipRemaining(world, offer);
+      continue;
+    }
     if (offer.status !== 'pending' || offer.createdTick >= world.tick) continue;
     if (isHuman(world, offer.sellerId)) {
       if (world.tick - offer.createdTick >= PLAYER_RESPONSE_WEEKS) {
