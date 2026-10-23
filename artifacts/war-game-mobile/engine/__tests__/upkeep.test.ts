@@ -8,6 +8,7 @@ import {
   deliverProduction,
   economyTick,
   nationGdp,
+  PRODUCTION_TEMPO,
   productionRateCap,
   setProductionRate,
   upkeepEscalation,
@@ -109,9 +110,9 @@ test('a production line set to a sustained rate delivers N units per week, charg
   const world = fresh('792');
   const nation = world.nations['792'];
   const cap = productionRateCap(world, nation, 'tb2');
-  assert.ok(Math.abs(cap - 200 / WEEKS_PER_YEAR) < 1e-9, 'TB2 line runs at 200 a year');
+  assert.ok(Math.abs(cap - (200 * PRODUCTION_TEMPO) / WEEKS_PER_YEAR) < 1e-9, 'TB2 line runs at 200 a year, delivered at wartime tempo');
 
-  const tooFast = setProductionRate(world, '792', 'tb2', 4);
+  const tooFast = setProductionRate(world, '792', 'tb2', 7);
   assert.equal(tooFast.ok, false, 'a rate above the line cap is rejected');
 
   const set = setProductionRate(world, '792', 'tb2', 2);

@@ -83,3 +83,15 @@ export function unitKind(unitId: UnitId): string {
   const role = navalRole(unitId);
   return role ? NAVAL_ROLE_LABELS[role] : CATEGORY_LABELS[UNITS[unitId].category];
 }
+
+/** What a ship carries, from real figures: aircraft on deck, soldiers and tanks to land, and crew. */
+export function shipCapacity(unitId: UnitId): string {
+  const unit = UNITS[unitId];
+  const parts = [
+    unit.wing ? tr(`${unit.wing} طائرة مقاتلة`, `${unit.wing} combat aircraft`) : '',
+    unit.lift ? tr(`${count(unit.lift)} جندي للإنزال`, `${count(unit.lift)} troops to land`) : '',
+    unit.vehicles ? tr(`${unit.vehicles} دبابة/مدفع`, `${unit.vehicles} tanks/guns`) : '',
+    unit.crew ? tr(`طاقم ${count(unit.crew)}`, `crew ${count(unit.crew)}`) : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
+}

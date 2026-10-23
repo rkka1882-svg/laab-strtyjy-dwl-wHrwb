@@ -13,6 +13,7 @@ import { project } from '@/engine/projection';
 import { COUNTRIES } from '@/constants/game';
 import { BOXES, CENTERS, MAP_H, MAP_W, countryAt, warmGeometry } from './geometry';
 import { cameraLimits, clampCamera, zoomCamera } from './mapCamera';
+import { holdMap, releaseMap } from '@/hooks/mapActivity';
 import { borderShape, coastShape, groupShape } from './mapShapes';
 
 type Props = {
@@ -236,6 +237,10 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
     const pan = Gesture.Pan().minDistance(2).maxPointers(1)
       .onBegin(() => {
         pinched.value = pinching.value;
+        runOnJS(holdMap)();
+      })
+      .onFinalize(() => {
+        runOnJS(releaseMap)();
       })
       .onTouchesDown((e) => {
         // The second finger can end the pan before the pinch activates.
@@ -258,6 +263,9 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
         y.value = withDecay({ velocity: e.velocityY, deceleration: 0.995, clamp: [limits.minY, limits.maxY] });
       });
     const pinch = Gesture.Pinch()
+      .onBegin(() => {
+        runOnJS(holdMap)();
+      })
       .onStart((e) => {
         cancelAnimation(x); cancelAnimation(y); cancelAnimation(zoom);
         pinching.value = true;
@@ -275,6 +283,7 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
       })
       .onFinalize(() => {
         pinching.value = false;
+        runOnJS(releaseMap)();
         runOnJS(setAnnotationZoom)(zoom.value);
       });
     const tap = Gesture.Tap().maxDistance(6)

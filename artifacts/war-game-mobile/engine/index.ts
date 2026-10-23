@@ -18,6 +18,8 @@ export * from './mobilization';
 export * from './investments';
 export * from './wareconomy';
 export * from './support';
+export * from './backlash';
+export * from './corps';
 export { activeSupports, loanedTroops } from './supportForces';
 export * from './repairs';
 export * from './holds';
@@ -26,6 +28,6 @@ export { RESOURCE_LABELS, RESOURCE_SITES, miningBase, sitesIn, type ResourceKind
 export { project } from './projection';
 export { CAPITALS, PORTS, type City } from './data/cities';
 export { COUNTRY_PRICES, FREE_POOL, PRICE_ORDER, assignCountry, countryPrice, isPlayable } from './data/prices';
-export { UNITS, UNIT_IDS, CATEGORY_LABELS, CATEGORY_ORDER, NAVAL_ROLE_LABELS, isAirUnit, isNavalUnit, isOccupyingUnit, canDeployOverseas, navalRole, survivability, survivabilityLabel, type NavalRole } from './data/units';
+export { UNITS, UNIT_IDS, CATEGORY_LABELS, CATEGORY_ORDER, NAVAL_ROLE_LABELS, isAirUnit, isNavalUnit, isOccupyingUnit, canDeployOverseas, carrierCover, landingLoad, landingSlot, seaLift, FAR_FIGHTER_REACH, navalRole, survivability, survivabilityLabel, type NavalRole, type SeaLift } from './data/units';
 export { TECHS, doctrineCost, type TechDef } from './data/techs';
 export { terrainFor } from './terrain';

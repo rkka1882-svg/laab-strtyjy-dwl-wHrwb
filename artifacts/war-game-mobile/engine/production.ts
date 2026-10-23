@@ -27,6 +27,17 @@ export function paceOf(nation: Nation, unitId: UnitId): number {
   return nation.pace?.[unitId] ?? 1;
 }
 
+/**
+ * Factories work round the clock: every line delivers this many times its nominal annual
+ * capacity over a year, so ordered weapons reach the army sooner.
+ */
+export const PRODUCTION_TEMPO = 1.5;
+
+/** Units a line delivers in one week at its current pace. */
+export function weeklyOutput(world: World, nation: Nation, unitId: UnitId): number {
+  return (annualCapacity(world, nation, unitId) * PRODUCTION_TEMPO * paceOf(nation, unitId)) / WEEKS_PER_YEAR;
+}
+
 /** Peacetime armies cannot exceed this share of the population under arms. */
 const MAX_PERSONNEL_SHARE = 0.005;
 
@@ -117,9 +128,7 @@ export function queueProduction(
   const nation = next.nations[nationId];
   const error = placeOrder(next, nation, unitId, quantity);
   if (error) return { world, ok: false, message: error };
-  const weeks = Math.ceil(
-    (quantity / Math.max(1, annualCapacity(next, nation, unitId) * paceOf(nation, unitId))) * WEEKS_PER_YEAR,
-  );
+  const weeks = Math.ceil(quantity / Math.max(1 / WEEKS_PER_YEAR, weeklyOutput(next, nation, unitId)));
   const message = () => tr(
     `أُدرج ${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} في خطوط الإنتاج (~${weeks} أسبوع).`,
     `${quantity.toLocaleString('en-US')} × ${UNITS[unitId].name} added to production (~${weeks} weeks).`,
@@ -135,7 +144,7 @@ export function deliverProduction(world: World, nation: Nation): void {
       deliverAtRate(world, nation, order);
       continue;
     }
-    const base = annualCapacity(world, nation, order.unitId) / WEEKS_PER_YEAR;
+    const base = (annualCapacity(world, nation, order.unitId) * PRODUCTION_TEMPO) / WEEKS_PER_YEAR;
     const pace = paceOf(nation, order.unitId);
     budget[order.unitId] ??= base * pace;
     const room = order.remaining - order.partial;
@@ -162,7 +171,7 @@ export function deliverProduction(world: World, nation: Nation): void {
 
 /** Weekly units/week a sustained rate may target: the line running flat out at nominal capacity. */
 export function productionRateCap(world: World, nation: Nation, unitId: UnitId): number {
-  return (annualCapacity(world, nation, unitId) / WEEKS_PER_YEAR) * paceOf(nation, unitId);
+  return weeklyOutput(world, nation, unitId);
 }
 
 /** Price of one unit off this nation's line at its current pace. */

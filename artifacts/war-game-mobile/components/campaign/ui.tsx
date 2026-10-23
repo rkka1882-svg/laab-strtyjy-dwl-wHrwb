@@ -1,7 +1,7 @@
 import { isArabic, tr } from '@/engine/i18n';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   Modal,
@@ -397,41 +397,48 @@ export function Slider({ value, onChange, color, step = 0.05 }: {
   value: number; onChange: (value: number) => void; color?: string; step?: number;
 }) {
   const colors = useColors();
-  const [width, setWidth] = useState(0);
+  const width = useRef(0);
   const last = useRef(value);
   const hit = useRef<View>(null);
+  // The handlers read the latest props through refs, so the gesture is built once and the
+  // native recognisers are not torn down and re-attached on every render of a long list.
+  const latest = useRef({ onChange, step });
+  latest.current = { onChange, step };
   last.current = value;
-  // The menu window is drawn shrunk; on the web the touch point comes in screen pixels, so read
-  // the bar's on-screen box there. Native touch points are already in the bar's own space.
-  const fraction = (e: { x: number; absoluteX: number }) => {
-    const node = hit.current as unknown as { getBoundingClientRect?: () => DOMRect } | null;
-    if (Platform.OS === 'web' && node?.getBoundingClientRect) {
-      const box = node.getBoundingClientRect();
-      return box.width ? (e.absoluteX - box.left) / box.width : 0;
-    }
-    return width ? e.x / width : 0;
-  };
-  const pick = (e: { x: number; absoluteX: number }) => {
-    if (!width) return;
-    const raw = Math.max(0, Math.min(1, fraction(e)));
-    const snapped = Math.min(1, Math.round(raw / step) * step);
-    if (Math.abs(snapped - last.current) < 1e-9) return;
-    // A light tick every tenth of the bar, not on every unit.
-    if (Math.floor(snapped * 10) !== Math.floor(last.current * 10)) void Haptics.selectionAsync();
-    last.current = snapped;
-    onChange(snapped);
-  };
-  const gesture = Gesture.Exclusive(
-    Gesture.Pan().activeOffsetX([-6, 6]).failOffsetY([-12, 12]).runOnJS(true)
-      .onStart(pick).onUpdate(pick),
-    Gesture.Tap().runOnJS(true).onEnd(pick),
-  );
+  const gesture = useMemo(() => {
+    // The menu window is drawn shrunk; on the web the touch point comes in screen pixels, so read
+    // the bar's on-screen box there. Native touch points are already in the bar's own space.
+    const fraction = (e: { x: number; absoluteX: number }) => {
+      const node = hit.current as unknown as { getBoundingClientRect?: () => DOMRect } | null;
+      if (Platform.OS === 'web' && node?.getBoundingClientRect) {
+        const box = node.getBoundingClientRect();
+        return box.width ? (e.absoluteX - box.left) / box.width : 0;
+      }
+      return width.current ? e.x / width.current : 0;
+    };
+    const pick = (e: { x: number; absoluteX: number }) => {
+      if (!width.current) return;
+      const { step: unit, onChange: report } = latest.current;
+      const raw = Math.max(0, Math.min(1, fraction(e)));
+      const snapped = Math.min(1, Math.round(raw / unit) * unit);
+      if (Math.abs(snapped - last.current) < 1e-9) return;
+      // A light tick every tenth of the bar, not on every unit.
+      if (Math.floor(snapped * 10) !== Math.floor(last.current * 10)) void Haptics.selectionAsync();
+      last.current = snapped;
+      report(snapped);
+    };
+    return Gesture.Exclusive(
+      Gesture.Pan().activeOffsetX([-6, 6]).failOffsetY([-12, 12]).runOnJS(true)
+        .onStart(pick).onUpdate(pick),
+      Gesture.Tap().runOnJS(true).onEnd(pick),
+    );
+  }, []);
   const tint = color ?? colors.primary;
   return (
     <GestureDetector gesture={gesture}>
       {/* Always left-to-right, also in Arabic: otherwise the fill grows from the right while the
           thumb follows the finger from the left, and the bar seems to run against the dot. */}
-      <View ref={hit} style={styles.sliderHit} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessibilityRole="adjustable"
+      <View ref={hit} style={styles.sliderHit} onLayout={(e) => { width.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable"
         accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}>
         <View style={[styles.sliderTrack, { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
           <View style={[styles.sliderFill, { width: `${value * 100}%`, backgroundColor: tint }]} />

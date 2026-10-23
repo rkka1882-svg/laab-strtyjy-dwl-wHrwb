@@ -8,7 +8,18 @@ import {
   MAX_CONCURRENT_OPERATIONS,
   availableTargets,
   canDeployOverseas,
+  carrierCover,
   combatMultiplier,
+  backlashPreview,
+  BREAK_ALLIANCE_AT,
+  ARM_VICTIM_AT,
+  corpsEdge,
+  corpsView,
+  landingLoad,
+  landingSlot,
+  seaLift,
+  xpRank,
+  areAllied,
   hasCoast,
   inventoryPower,
   isNavalUnit,
@@ -48,7 +59,7 @@ import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, Slider, ProgressBar, Sheet, 
 const MODE_LABEL = labels({
   direct: ['عبر حدودك', 'Across your border'],
   allied: ['من أرض حليف −10٪', 'From allied land −10%'],
-  overseas: ['إنزال جوي فقط', 'Airdrop only'],
+  overseas: ['إنزال جوي وبحري', 'Air & sea landing'],
 });
 
 const TARGET_ICONS: Record<StrikeTarget, GlyphName> = {
@@ -167,6 +178,21 @@ function UnitSliderRow({ unitId, free, value, committed = 0, onChange }: {
   );
 }
 
+/** Shrinks the soldiers and vehicles in a sea landing to what the chosen ships can carry. */
+function fitAboard(force: Inventory): Inventory {
+  const lift = seaLift(force);
+  const load = landingLoad(force);
+  const scale = { troops: load.troops > lift.troops ? lift.troops / load.troops : 1, vehicles: load.vehicles > lift.vehicles ? lift.vehicles / load.vehicles : 1 };
+  if (scale.troops === 1 && scale.vehicles === 1) return force;
+  const out: Inventory = {};
+  for (const [unitId, n] of Object.entries(force) as [UnitId, number][]) {
+    const slot = landingSlot(unitId);
+    const amount = slot ? Math.floor(n * scale[slot]) : n;
+    if (amount > 0) out[unitId] = amount;
+  }
+  return out;
+}
+
 export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClose, onLaunch, onReinforce }: Props) {
   const colors = useColors();
   const playerId = world.playerId!;
@@ -217,23 +243,34 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         ),
     [nation.inventory, committed],
   );
-  // Ships reach only a coast; anything else needs a land border unless it can cross the sea.
-  const usable = (unitId: UnitId) =>
-    (mode !== 'overseas' || canDeployOverseas(unitId)) && !(isNavalUnit(unitId) && territoryId && !hasCoast(territoryId));
+  // Ships reach only a coast. Across the sea, soldiers and tanks go only aboard ships with room
+  // for them; aircraft, ships and commandos reach on their own.
+  const coast = !!territoryId && hasCoast(territoryId);
+  const fleetLift = useMemo(
+    () => seaLift(Object.fromEntries(available.map(([unitId, , free]) => [unitId, free])) as Inventory),
+    [available],
+  );
+  const usable = (unitId: UnitId) => {
+    if (isNavalUnit(unitId)) return coast;
+    if (mode !== 'overseas' || canDeployOverseas(unitId)) return true;
+    const slot = landingSlot(unitId);
+    return coast && !!slot && fleetLift[slot] > 0;
+  };
   const clampedForce = useMemo(() => {
-    const next: Inventory = {};
+    let next: Inventory = {};
     if (!force) {
       // Reinforcing sends every free unit that can reach (the new army); attacking sends half.
       for (const [unitId, , free] of available) {
         const amount = usable(unitId) ? Math.floor(free * (reinforcing ? 1 : 0.5)) : 0;
         if (amount > 0) next[unitId] = amount;
       }
-      return next;
+    } else {
+      for (const [unitId, n] of Object.entries(force) as [UnitId, number][]) {
+        const free = available.find(([id]) => id === unitId)?.[2] ?? 0;
+        if (n > 0) next[unitId] = Math.min(n, free);
+      }
     }
-    for (const [unitId, n] of Object.entries(force) as [UnitId, number][]) {
-      const free = available.find(([id]) => id === unitId)?.[2] ?? 0;
-      if (n > 0) next[unitId] = Math.min(n, free);
-    }
+    if (mode === 'overseas') next = fitAboard(next);
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [force, available, mode, territoryId, reinforcing]);
@@ -269,6 +306,12 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const defenderNation = defenderId ? world.nations[defenderId] : null;
   const attackerStrength = inventoryPower(previewForce) * (combatMultiplier(nation) || 1);
   const defenderStrength = preview && defenderNation ? inventoryPower(preview.defenderForce) * (combatMultiplier(defenderNation) || 1) : 0;
+
+  const lift = seaLift(clampedForce);
+  const load = landingLoad(clampedForce);
+  const fighters = Object.entries(clampedForce).reduce((n, [unitId, c]) => n + (UNITS[unitId as UnitId].category === 'fighter' ? c ?? 0 : 0), 0);
+  const backlash = defenderId && !reinforcing ? backlashPreview(world, playerId, defenderId) : [];
+  const corps = corpsView(nation);
 
   function preset(share: number, filter: (unitId: UnitId) => boolean = () => true) {
     const next: Inventory = {};
@@ -393,7 +436,57 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         <Pill label={`${terrain.label} +${terrain.defense}%${terrain.river ? tr(' · نهر', ' · river') : ''}`} color={colors.warning} />
         <Pill label={MODE_LABEL[preview.mode]} color={colors.mutedForeground} />
         <Pill label={tr(`جبهات ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`, `Fronts ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`)} color={colors.mutedForeground} />
+        <Pill label={tr(`برّي: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`, `Land: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`)}
+          color={corpsEdge(corps.land) >= 1 ? colors.success : colors.destructive} />
+        <Pill label={tr(`جوي: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`, `Air: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`)}
+          color={corpsEdge(corps.air) >= 1 ? colors.success : colors.destructive} />
       </View>
+
+      {backlash.length ? (
+        <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.warning }]}>
+          <View style={ui.row}>
+            <Glyph name="account-alert" size={15} color={colors.warning} />
+            <Text style={[ui.strong, ui.flex, { color: colors.warning }]} numberOfLines={1}>{tr('غضب الحلفاء', 'Allies will be angered')}</Text>
+          </View>
+          {backlash.slice(0, 3).map((row) => (
+            <Text key={row.nationId} style={[ui.small, { color: colors.foreground }]}>
+              {tr(
+                `${nationName(world, row.nationId)} ${row.bond === 'ally' ? 'حليفة' : 'صديقة'} ${nationName(world, defenderId)}${areAllied(world, playerId, row.nationId) ? ' وحليفتك' : ''}: العلاقة معك ${Math.round(row.relation)} ← ${Math.round(row.after)}، وتهبط كل أسبوع قتال.${row.breaks ? ' ستنسحب من تحالفكما فوراً.' : ''}`,
+                `${nationName(world, row.nationId)} is ${row.bond === 'ally' ? 'an ally' : 'a friend'} of ${nationName(world, defenderId)}${areAllied(world, playerId, row.nationId) ? ' and your ally' : ''}: relations ${Math.round(row.relation)} → ${Math.round(row.after)}, falling every week of fighting.${row.breaks ? ' It leaves your alliance at once.' : ''}`,
+              )}
+            </Text>
+          ))}
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {tr(`تحت ${BREAK_ALLIANCE_AT} تنسحب من التحالف، وتحت ${ARM_VICTIM_AT} تدعم خصمك بالمال والسلاح، وإن انهارت العلاقة تماماً قد تدخل الحرب ضدك.`,
+              `Below ${BREAK_ALLIANCE_AT} it leaves your alliance, below ${ARM_VICTIM_AT} it arms your enemy, and if relations collapse it may join the war against you.`)}
+          </Text>
+        </View>
+      ) : null}
+
+      {mode === 'overseas' && coast ? (
+        <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+          <View style={ui.row}>
+            <Glyph name="ferry" size={15} color={colors.primary} />
+            <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>{tr('إنزال بحري', 'Sea landing')}</Text>
+          </View>
+          <Text style={[ui.small, { color: load.troops >= lift.troops && lift.troops > 0 ? colors.warning : colors.foreground }]}>
+            {tr(`جنود على السفن ${count(load.troops)} / ${count(lift.troops)} · دبابات ومدافع ${count(load.vehicles)} / ${count(lift.vehicles)}`,
+              `Troops aboard ${count(load.troops)} / ${count(lift.troops)} · tanks & guns ${count(load.vehicles)} / ${count(lift.vehicles)}`)}
+          </Text>
+          {fighters ? (
+            <Text style={[ui.small, { color: carrierCover(clampedForce) >= 1 ? colors.success : colors.warning }]}>
+              {tr(`مقاتلات على الحاملات ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}؛ الباقي يطير من قواعد بعيدة بقوة أقل.`,
+                `Fighters on carriers ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}; the rest fly from distant bases, weaker.`)}
+            </Text>
+          ) : null}
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {fleetLift.troops > 0
+              ? tr('أضف سفن إنزال (ميسترال، خوان كارلوس، واسب) لتحمل جنوداً ودبابات أكثر. قوة الإنزال تتبع سيطرتك على البحر.',
+                'Add landing ships (Mistral, Juan Carlos, Wasp) to carry more troops and tanks. The landing is as strong as your hold on the sea.')
+              : tr('لا سفن لديك تحمل جنوداً: الطيران والسفن والكوماندوز فقط.', 'None of your ships can carry troops: aircraft, ships and commandos only.')}
+          </Text>
+        </View>
+      ) : null}
 
       {reinforcing && existingOp ? (
         <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.primary }]}>

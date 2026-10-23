@@ -1,5 +1,6 @@
 import { tr } from './i18n';
 import { mobilize } from './mobilization';
+import { drillBranch, rallyTroops, setDoctrine } from './corps';
 import { invest, type InvestmentKind } from './investments';
 import { issueWarBonds } from './wareconomy';
 import { joinWar, recallSupport, requestSupport, respondToSupport, sendSupport, type SupportDraft } from './support';
@@ -21,7 +22,7 @@ import {
   signIntelPact,
   surrender,
 } from './diplomacy';
-import type { ActionResult, AttackPlan, Inventory, SupportResponse, UnitId, World } from './types';
+import type { ActionResult, AttackPlan, Branch, Doctrine, Inventory, SupportResponse, UnitId, World } from './types';
 
 /**
  * Every order a commander can give, as `(world, me, ...args)`. The single-player game runs them
@@ -40,6 +41,9 @@ export const COMMANDS = {
   setMilitarySpending: (w: World, me: string, share: number) => setMilitarySpending(w, me, share),
   invest: (w: World, me: string, territoryId: string, kind: InvestmentKind) => invest(w, me, territoryId, kind),
   mobilize: (w: World, me: string) => mobilize(w, me),
+  drillBranch: (w: World, me: string, branch: Branch) => drillBranch(w, me, branch),
+  rallyTroops: (w: World, me: string) => rallyTroops(w, me),
+  setDoctrine: (w: World, me: string, doctrine: Doctrine) => setDoctrine(w, me, doctrine),
   proposePeace: (w: World, me: string, toId: string) => proposePeace(w, me, toId),
   proposeTruce: (w: World, me: string, toId: string) => proposeTruce(w, me, toId),
   proposeAlliance: (w: World, me: string, toId: string) => proposeAlliance(w, me, toId),

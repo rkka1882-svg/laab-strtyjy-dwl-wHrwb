@@ -1,5 +1,5 @@
 import { labels, tr } from '../i18n';
-import type { UnitCategory, UnitDef, UnitId } from '../types';
+import type { Inventory, UnitCategory, UnitDef, UnitId } from '../types';
 
 type Spec = Omit<UnitDef, 'id' | 'stealth' | 'air' | 'antiAir' | 'naval' | 'export'> &
   Partial<Pick<UnitDef, 'stealth' | 'air' | 'antiAir' | 'naval' | 'export'>>;
@@ -14,6 +14,8 @@ const DE = '276';
 const IT = '380';
 const ES = '724';
 const KR = '410';
+const JP = '392';
+const IN = '356';
 
 const specs: Record<UnitId, Spec> = {
   infantry: {
@@ -435,6 +437,8 @@ const specs: Record<UnitId, Spec> = {
     antiAir: 4,
     naval: 18,
     makers: {},
+    crew: 30,
+    lift: 10,
     source: 'industry',
   },
   milgem: {
@@ -448,6 +452,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 105,
     stealth: 0.15,
     makers: { [TR]: 4 },
+    crew: 93,
+    lift: 10,
   },
   daegu: {
     name: 'فرقاطة دايغو',
@@ -460,6 +466,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 130,
     stealth: 0.1,
     makers: { [KR]: 3 },
+    crew: 140,
+    lift: 20,
   },
   type054a: {
     name: 'فرقاطة Type 054A',
@@ -472,6 +480,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 145,
     stealth: 0.1,
     makers: { [CN]: 6 },
+    crew: 165,
+    lift: 20,
   },
   meko: {
     name: 'فرقاطة ميكو A-200',
@@ -484,6 +494,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 160,
     stealth: 0.2,
     makers: { [DE]: 3 },
+    crew: 120,
+    lift: 20,
   },
   gorshkov: {
     name: 'فرقاطة الأدميرال غورشكوف',
@@ -496,6 +508,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 180,
     stealth: 0.1,
     makers: { [RU]: 2 },
+    crew: 210,
+    lift: 20,
   },
   fremm: {
     name: 'فرقاطة فريم FREMM',
@@ -508,6 +522,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 210,
     stealth: 0.2,
     makers: { [FR]: 2, [IT]: 2 },
+    crew: 145,
+    lift: 30,
   },
   type45: {
     name: 'مدمرة Type 45',
@@ -520,6 +536,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 230,
     stealth: 0.2,
     makers: { [UK]: 1 },
+    crew: 191,
+    lift: 60,
     export: 'allies',
   },
   arleighBurke: {
@@ -533,6 +551,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 300,
     stealth: 0.15,
     makers: { [US]: 3 },
+    crew: 323,
+    lift: 20,
     export: 'allies',
   },
   type055: {
@@ -546,6 +566,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 310,
     stealth: 0.25,
     makers: { [CN]: 4 },
+    crew: 310,
+    lift: 20,
     export: 'never',
   },
   kilo: {
@@ -558,6 +580,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 165,
     stealth: 0.6,
     makers: { [RU]: 2 },
+    crew: 52,
+    lift: 6,
   },
   type039: {
     name: 'غواصة Type 039',
@@ -569,6 +593,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 170,
     stealth: 0.6,
     makers: { [CN]: 3 },
+    crew: 58,
+    lift: 6,
   },
   type214: {
     name: 'غواصة Type 214',
@@ -580,6 +606,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 195,
     stealth: 0.7,
     makers: { [DE]: 2, [KR]: 1 },
+    crew: 27,
+    lift: 6,
   },
   scorpene: {
     name: 'غواصة سكوربين',
@@ -591,6 +619,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 200,
     stealth: 0.7,
     makers: { [FR]: 2 },
+    crew: 31,
+    lift: 6,
   },
   yasen: {
     name: 'غواصة ياسن النووية',
@@ -602,6 +632,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 340,
     stealth: 0.8,
     makers: { [RU]: 1 },
+    crew: 64,
+    lift: 8,
     export: 'never',
   },
   virginia: {
@@ -614,6 +646,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 380,
     stealth: 0.85,
     makers: { [US]: 2 },
+    crew: 135,
+    lift: 40,
     export: 'never',
   },
   mistral: {
@@ -627,6 +661,10 @@ const specs: Record<UnitId, Spec> = {
     antiAir: 30,
     naval: 100,
     makers: { [FR]: 1 },
+    crew: 177,
+    lift: 450,
+    vehicles: 13,
+    wing: 0,
   },
   juanCarlos: {
     name: 'حاملة خوان كارلوس الأول',
@@ -639,6 +677,106 @@ const specs: Record<UnitId, Spec> = {
     antiAir: 40,
     naval: 150,
     makers: { [ES]: 1 },
+    crew: 247,
+    lift: 913,
+    vehicles: 46,
+    wing: 12,
+  },
+  wasp: {
+    name: 'سفينة إنزال واسب / أمريكا',
+    nameEn: 'Wasp / America assault ship',
+    category: 'carrier',
+    cost: 3400,
+    ground: 220,
+    defense: 80,
+    air: 60,
+    antiAir: 50,
+    naval: 180,
+    makers: { [US]: 1 },
+    crew: 1100,
+    lift: 1687,
+    vehicles: 13,
+    wing: 20,
+    export: 'never',
+  },
+  izumo: {
+    name: 'حاملة مروحيات إيزومو',
+    nameEn: 'Izumo helicopter carrier',
+    category: 'carrier',
+    cost: 1100,
+    ground: 60,
+    defense: 60,
+    air: 40,
+    antiAir: 40,
+    naval: 170,
+    makers: { [JP]: 1 },
+    crew: 470,
+    lift: 400,
+    wing: 0,
+    export: 'never',
+  },
+  cavour: {
+    name: 'حاملة كافور',
+    nameEn: 'Cavour carrier',
+    category: 'carrier',
+    cost: 1500,
+    ground: 140,
+    defense: 70,
+    air: 90,
+    antiAir: 60,
+    naval: 190,
+    makers: { [IT]: 1 },
+    crew: 486,
+    lift: 325,
+    vehicles: 24,
+    wing: 10,
+    export: 'allies',
+  },
+  vikramaditya: {
+    name: 'حاملة فيكراماديتيا',
+    nameEn: 'Vikramaditya carrier',
+    category: 'carrier',
+    cost: 2350,
+    ground: 200,
+    defense: 70,
+    air: 160,
+    antiAir: 60,
+    naval: 220,
+    makers: { [IN]: 1 },
+    crew: 1600,
+    wing: 26,
+    export: 'never',
+  },
+  charlesDeGaulle: {
+    name: 'حاملة شارل ديغول النووية',
+    nameEn: 'Charles de Gaulle carrier',
+    category: 'carrier',
+    cost: 4000,
+    ground: 300,
+    defense: 90,
+    air: 200,
+    antiAir: 70,
+    naval: 280,
+    makers: {},
+    crew: 1950,
+    lift: 800,
+    wing: 30,
+    export: 'never',
+  },
+  kuznetsov: {
+    name: 'حاملة كوزنيتسوف / لياونينغ',
+    nameEn: 'Kuznetsov / Liaoning carrier',
+    category: 'carrier',
+    cost: 3000,
+    ground: 260,
+    defense: 85,
+    air: 180,
+    antiAir: 90,
+    naval: 260,
+    makers: {},
+    crew: 1960,
+    wing: 26,
+    export: 'never',
   },
   queenElizabeth: {
     name: 'حاملة الملكة إليزابيث',
@@ -652,6 +790,9 @@ const specs: Record<UnitId, Spec> = {
     naval: 280,
     stealth: 0.05,
     makers: {},
+    crew: 1600,
+    lift: 250,
+    wing: 36,
     export: 'never',
   },
   fujian: {
@@ -665,6 +806,24 @@ const specs: Record<UnitId, Spec> = {
     antiAir: 100,
     naval: 350,
     makers: { [CN]: 1 },
+    crew: 2000,
+    wing: 50,
+    export: 'never',
+  },
+  nimitz: {
+    name: 'حاملة الطائرات نيميتز',
+    nameEn: 'Nimitz carrier',
+    category: 'carrier',
+    cost: 8500,
+    ground: 520,
+    defense: 110,
+    air: 340,
+    antiAir: 110,
+    naval: 400,
+    stealth: 0.05,
+    makers: {},
+    crew: 5000,
+    wing: 56,
     export: 'never',
   },
   ford: {
@@ -679,6 +838,8 @@ const specs: Record<UnitId, Spec> = {
     naval: 450,
     stealth: 0.05,
     makers: { [US]: 1 },
+    crew: 4539,
+    wing: 65,
     export: 'never',
   },
 };
@@ -788,9 +949,57 @@ export const NAVAL_ROLE_LABELS: Record<NavalRole, string> = labels({
   carrier: ['حاملة · أعالي البحار', 'Carrier · far out'],
 });
 
-/** Units that can reach a territory with no land border to the attacker. */
+/** Units that can reach a territory with no land border to the attacker on their own. */
 export function canDeployOverseas(id: UnitId): boolean {
   return isAirUnit(id) || isNavalUnit(id) || UNITS[id].category === 'special';
+}
+
+/**
+ * What a seaborne landing puts on the beach: soldiers and mortar teams take a troop berth, tanks
+ * and guns a well-deck slot. Commandos parachute or swim in and need neither.
+ */
+export function landingSlot(id: UnitId): 'troops' | 'vehicles' | null {
+  const category = UNITS[id].category;
+  if (category === 'infantry' || category === 'heavyInfantry' || category === 'mortar') return 'troops';
+  if (category === 'armor' || category === 'artillery') return 'vehicles';
+  return null;
+}
+
+export type SeaLift = { troops: number; vehicles: number; wing: number };
+
+/** What the ships in a force can carry: soldiers, vehicles and carrier aircraft. */
+export function seaLift(force: Inventory): SeaLift {
+  const lift: SeaLift = { troops: 0, vehicles: 0, wing: 0 };
+  for (const [id, count] of Object.entries(force) as [UnitId, number][]) {
+    if (!count || count <= 0 || !isNavalUnit(id)) continue;
+    const unit = UNITS[id];
+    lift.troops += (unit.lift ?? 0) * count;
+    lift.vehicles += (unit.vehicles ?? 0) * count;
+    lift.wing += (unit.wing ?? 0) * count;
+  }
+  return lift;
+}
+
+/** Soldiers and vehicles in a force that would have to come ashore from ships. */
+export function landingLoad(force: Inventory): { troops: number; vehicles: number } {
+  const load = { troops: 0, vehicles: 0 };
+  for (const [id, count] of Object.entries(force) as [UnitId, number][]) {
+    const slot = count > 0 ? landingSlot(id) : null;
+    if (slot) load[slot] += count;
+  }
+  return load;
+}
+
+/** Fighters land-based this far from home fly fewer, shorter sorties than those on a carrier deck. */
+export const FAR_FIGHTER_REACH = 0.55;
+
+/** Share of a force's fighters the carriers sailing with it can take aboard (1 with no fighters). */
+export function carrierCover(force: Inventory): number {
+  let fighters = 0;
+  for (const [id, count] of Object.entries(force) as [UnitId, number][]) {
+    if (count > 0 && UNITS[id].category === 'fighter') fighters += count;
+  }
+  return fighters ? Math.min(1, seaLift(force).wing / fighters) : 1;
 }
 
 /** How much fire it takes to destroy one unit: armour, airframe or hull size. */

@@ -2,7 +2,7 @@ import { bi, labels, say, tr } from './i18n';
 import { CHOKEPOINTS, hasCoast } from './data/assets';
 import { CAPITALS } from './data/cities';
 import { miningBase } from './data/resources';
-import { UNITS, canDeployOverseas, isAirUnit, isNavalUnit, isOccupyingUnit, navalRole, type NavalRole } from './data/units';
+import { FAR_FIGHTER_REACH, UNITS, canDeployOverseas, carrierCover, isAirUnit, isNavalUnit, isOccupyingUnit, landingLoad, landingSlot, navalRole, seaLift, type NavalRole } from './data/units';
 import { FAR_SEA_KM, distanceKm } from './geography';
 import { tickDate } from './calendar';
 import { neighborsOf, terrainOf } from './geography';
@@ -17,6 +17,7 @@ import { oilOutput } from './investments';
 import { estimateAttrition } from './attrition';
 import { REBUILDABLE_SHARE, warDeclarationShock } from './wareconomy';
 import { expeditionaryContributors, loanedTroops } from './supportForces';
+import { corpsAfterBattle, doctrineProgress, unitEdge } from './corps';
 import {
   addUnits,
   adjustRelation,
@@ -490,9 +491,11 @@ const SUPPLY_RATES: Record<UnitCategory, { fuel: number; ammunition: number }> =
   bomber: { fuel: 0.016, ammunition: 0.006 },
   drone: { fuel: 0.006, ammunition: 0.003 },
   airDefense: { fuel: 0.003, ammunition: 0.004 },
-  warship: { fuel: 0.008, ammunition: 0.005 },
-  submarine: { fuel: 0.004, ammunition: 0.003 },
-  carrier: { fuel: 0.01, ammunition: 0.008 },
+  // Ships sail with their own bunkers and magazines (carriers often on reactors), so the front
+  // supplies only a sliver of what their hull price would suggest.
+  warship: { fuel: 0.003, ammunition: 0.003 },
+  submarine: { fuel: 0.001, ammunition: 0.001 },
+  carrier: { fuel: 0.0015, ammunition: 0.0015 },
 };
 
 function routeToFront(world: World, nationId: string, startId: string | null, mode: AttackMode): {
@@ -718,6 +721,8 @@ export function battleConditions(
     out.progress *= Math.max(0.35, 1 - 0.25 * pressure);
     out.list.push('pressure');
   }
+  // العقيدة القتالية: الصدمة المدرعة تسرّع الزحف، والدفاع في العمق يبطئه على أرض المدافع.
+  if (ground) out.progress *= doctrineProgress(world.nations[attackerId], defender, territory.originalOwnerId === defender.id);
   // انهيار المعنويات: خط على وشك السقوط يستسلم جنوده بالجملة.
   if (heldShare(territory, attackerId) > 0 && territory.control < 25) {
     out.defenderLosses *= 1.5;
@@ -729,17 +734,19 @@ export function battleConditions(
 /** A side's naval strength by role, before range, hunting and air cover are applied. */
 type FleetMix = Record<NavalRole, number> & { shipAntiAir: number };
 
-function fleetMix(world: World, contributors: Contributor[]): FleetMix {
+function fleetMix(world: World, contributors: Contributor[], side: 'attack' | 'defend'): FleetMix {
   const mix: FleetMix = { coastal: 0, escort: 0, destroyer: 0, submarine: 0, carrier: 0, shipAntiAir: 0 };
-  for (const { nationId, force } of contributors) {
+  for (const [index, { nationId, force }] of contributors.entries()) {
     const mult = combatMultiplier(world.nations[nationId]);
+    const edge = unitEdge(world.nations[nationId], side, side === 'defend' && index === 0);
     for (const [unitId, count] of entries(force)) {
       const role = navalRole(unitId);
       if (!role) continue;
-      mix[role] += UNITS[unitId].naval * count * mult;
+      const strength = count * mult * edge(unitId);
+      mix[role] += UNITS[unitId].naval * strength;
       // Destroyers carry the fleet's air-defence umbrella; frigates add a lighter screen.
-      if (role === 'destroyer') mix.shipAntiAir += UNITS[unitId].antiAir * count * mult;
-      if (role === 'escort') mix.shipAntiAir += UNITS[unitId].antiAir * count * mult * 0.5;
+      if (role === 'destroyer') mix.shipAntiAir += UNITS[unitId].antiAir * strength;
+      if (role === 'escort') mix.shipAntiAir += UNITS[unitId].antiAir * strength * 0.5;
     }
   }
   return mix;
@@ -803,30 +810,44 @@ function evaluate(
   /** The target coast lies far from the attacker's home waters. */
   farFromHome = mode === 'overseas',
 ): Evaluation {
+  // Far across the sea, fighters on a carrier deck fight at full strength; the rest fly long,
+  // tanker-bound sorties from home.
+  const reach = (force: Inventory) => {
+    if (mode !== 'overseas') return () => 1;
+    const cover = carrierCover(force);
+    return (unitId: UnitId) => (UNITS[unitId].category === 'fighter' ? cover + (1 - cover) * FAR_FIGHTER_REACH : 1);
+  };
   let airA = 0;
   let strikeA = 0;
+  // Experience, morale and doctrine scale every unit (see engine/corps.ts).
+  const attackEdge = (nationId: string) => unitEdge(world.nations[nationId], 'attack');
+  const defendEdge = (nationId: string, index: number) => unitEdge(world.nations[nationId], 'defend', index === 0);
   for (const { nationId, force } of attackers) {
     const mult = combatMultiplier(world.nations[nationId]);
+    const range = reach(force);
+    const edge = attackEdge(nationId);
     for (const [unitId, count] of entries(force)) {
       const def = UNITS[unitId];
-      airA += def.air * count * mult * strategy.airBoost * (conditions?.logistics.attacker.fuel ?? 1);
-      if (isAirUnit(unitId)) strikeA += def.ground * count * mult * (conditions?.logistics.attacker.fuel ?? 1);
+      const strength = count * mult * (conditions?.logistics.attacker.fuel ?? 1) * range(unitId) * edge(unitId);
+      airA += def.air * strength * strategy.airBoost;
+      if (isAirUnit(unitId)) strikeA += def.ground * strength;
     }
   }
   let airD = 0;
   let aaD = 0;
-  for (const { nationId, force } of defending) {
+  for (const [index, { nationId, force }] of defending.entries()) {
     const mult = combatMultiplier(world.nations[nationId]);
+    const edge = defendEdge(nationId, index);
     for (const [unitId, count] of entries(force)) {
-      airD += UNITS[unitId].air * count * mult * (conditions?.logistics.defender.fuel ?? 1);
-      aaD += UNITS[unitId].antiAir * count * mult * (conditions?.logistics.defender.ammunition ?? 1);
+      airD += UNITS[unitId].air * count * mult * (conditions?.logistics.defender.fuel ?? 1) * edge(unitId);
+      aaD += UNITS[unitId].antiAir * count * mult * (conditions?.logistics.defender.ammunition ?? 1) * edge(unitId);
     }
   }
   const airSuperiority = (airA + 1) / (airA + airD + 0.5 * aaD + 1);
   const aaFactor = aaD / (aaD + strikeA * 0.5 + 1);
   // معركة البحر: الأساطيل تتصارع على السيطرة قبل أن تقصف السفن الساحل، ولكل سفينة دورها.
-  const fleetA = fleetMix(world, attackers);
-  const fleetD = fleetMix(world, defending);
+  const fleetA = fleetMix(world, attackers, 'attack');
+  const fleetD = fleetMix(world, defending, 'defend');
   const navalA = fleetPower(fleetA, fleetD, {
     home: false,
     far: farFromHome,
@@ -841,27 +862,33 @@ function evaluate(
   });
   const seaControl = navalA + navalD > 0 ? (navalA + 1) / (navalA + navalD + 1) : 0.5;
 
+  // A seaborne landing comes ashore only as well as the fleet holds the sea around the beaches.
+  const beachhead = 0.5 + 0.5 * seaControl;
   let attackPower = 0;
   for (const { nationId, force } of attackers) {
-    const mult = combatMultiplier(world.nations[nationId]);
+    const range = reach(force);
+    const edge = attackEdge(nationId);
     for (const [unitId, count] of entries(force)) {
+      const mult = combatMultiplier(world.nations[nationId]) * edge(unitId);
       const def = UNITS[unitId];
       const terrainMod = attackModifier(terrain, def.category) * (strategy.attack[def.category] ?? 1);
       if (isAirUnit(unitId)) {
         const exposure = def.category === 'drone' ? 1.2 : 1 - def.stealth;
         const penetration = airSuperiority * Math.max(0, 1 - aaFactor * exposure);
-        attackPower += def.ground * count * terrainMod * penetration * mult;
+        attackPower += def.ground * count * terrainMod * penetration * mult * range(unitId);
       } else if (isNavalUnit(unitId)) {
         attackPower += def.ground * count * (strategy.attack[def.category] ?? 1) * seaControl * mult;
       } else {
-        attackPower += def.ground * count * terrainMod * MODE_LAND_MOD[mode] * mult;
+        const landing = mode === 'overseas' && landingSlot(unitId) ? beachhead : 1;
+        attackPower += def.ground * count * terrainMod * MODE_LAND_MOD[mode] * mult * landing;
       }
     }
   }
   let defensePower = 0;
-  for (const { nationId, force } of defending) {
-    const mult = combatMultiplier(world.nations[nationId]);
+  for (const [index, { nationId, force }] of defending.entries()) {
+    const edge = defendEdge(nationId, index);
     for (const [unitId, count] of entries(force)) {
+      const mult = combatMultiplier(world.nations[nationId]) * edge(unitId);
       const def = UNITS[unitId];
       if (isAirUnit(unitId)) {
         defensePower += def.ground * count * (1 - airSuperiority) * 0.6 * mult;
@@ -934,9 +961,27 @@ export function validateForce(
     }
   }
   if (mode === 'overseas') {
-    const blocked = units.find(([unitId]) => !canDeployOverseas(unitId));
+    // Soldiers and tanks cross the sea only aboard the ships sent with them, and only to a coast.
+    const coast = hasCoast(territoryId);
+    const blocked = units.find(([unitId]) => !canDeployOverseas(unitId) && !(coast && landingSlot(unitId)));
     if (blocked) {
-      return tr(`${UNITS[blocked[0]].name} لا تصل: الإقليم ليس على حدودك ولا حدود حليف. استخدم الطيران والسفن والكوماندوز فقط.`, `${UNITS[blocked[0]].name} cannot reach: the territory borders neither you nor an ally. Use aircraft, ships and commandos only.`);
+      return coast
+        ? tr(`${UNITS[blocked[0]].name} لا تصل بحراً ولا جواً إلى إقليم بلا حدود معك أو مع حليف.`, `${UNITS[blocked[0]].name} cannot cross the sea or be flown to a territory with no border to you or an ally.`)
+        : tr(`${UNITS[blocked[0]].name} لا تصل: الإقليم بلا ساحل للإنزال البحري ولا حدود معك أو مع حليف. استخدم الطيران والكوماندوز.`, `${UNITS[blocked[0]].name} cannot reach: no coast for a sea landing and no border to you or an ally. Use aircraft and commandos.`);
+    }
+    const lift = seaLift(force);
+    const load = landingLoad(force);
+    if (load.troops > lift.troops) {
+      return tr(
+        `سفنك المرسلة تحمل ${lift.troops.toLocaleString('en-US')} جندي فقط، واخترت ${load.troops.toLocaleString('en-US')}. أضف سفن إنزال أو قلّل المشاة.`,
+        `Your ships carry only ${lift.troops.toLocaleString('en-US')} soldiers; you chose ${load.troops.toLocaleString('en-US')}. Add landing ships or send fewer troops.`,
+      );
+    }
+    if (load.vehicles > lift.vehicles) {
+      return tr(
+        `سفنك المرسلة تحمل ${lift.vehicles} دبابة ومدفع فقط، واخترت ${load.vehicles}. سفن الإنزال الكبيرة وحدها تحمل المدرعات.`,
+        `Your ships carry only ${lift.vehicles} tanks and guns; you chose ${load.vehicles}. Only big landing ships carry armour.`,
+      );
     }
   }
   return null;
@@ -1004,19 +1049,24 @@ function forecastEngagement(
   strategy: StrategyDef, terrain: Terrain, strategyKey: Strategy, ongoing: boolean,
   hasOccupier: boolean, control: number, holdsGround: boolean,
 ): BattleForecast {
+  // The side with the upper hand fights on its own terms: it breaks units, the other loses them.
+  // Terrain already blunts the attacker's fire, so it only partly shields the defender here.
+  const edge = clamp(evaluation.ratio, 0.4, 3) ** 0.35;
   const losses = estimateAttrition(
     attackers.map(({ nationId, force }) => ({
       force, effectiveness: combatMultiplier(world.nations[nationId]) * conditions.attack,
+      unitEdge: unitEdge(world.nations[nationId], 'attack'),
       groundModifier: (id: UnitId) => attackModifier(terrain, UNITS[id].category) * (strategy.attack[UNITS[id].category] ?? 1),
     })),
-    defending.map(({ nationId, force }) => ({
+    defending.map(({ nationId, force }, index) => ({
       force, effectiveness: combatMultiplier(world.nations[nationId]) * conditions.defense,
+      unitEdge: unitEdge(world.nations[nationId], 'defend', index === 0),
       groundModifier: () => 1,
     })),
     {
       ongoing, airSuperiority: evaluation.airSuperiority, aaFactor: evaluation.aaFactor, seaControl: evaluation.seaControl,
-      attackerExposure: strategy.attackerLossMult * (strategyKey === 'blitz' && evaluation.airSuperiority < 0.5 ? 1.35 : 1),
-      defenderExposure: strategy.defenderLossMult * conditions.defenderLosses / (1 + terrain.defense / 100 * 0.6),
+      attackerExposure: strategy.attackerLossMult * (strategyKey === 'blitz' && evaluation.airSuperiority < 0.5 ? 1.35 : 1) / edge,
+      defenderExposure: strategy.defenderLossMult * conditions.defenderLosses * edge / (1 + terrain.defense / 100 * 0.25),
       suppression: strategy.airSuppression,
     },
   );
@@ -1344,6 +1394,20 @@ export function performAttack(
   applyLosses(world, attackers.slice(1), attackerShare);
   const defenderForce = merge(defending);
   const defenderLosses = applyLosses(world, defending, (id) => (forecast.defenderLosses[id] ?? 0) / Math.max(1, defenderForce[id] ?? 0));
+  // Experience and morale move with the fight; the owner's own garrison speaks for the defence.
+  const garrison = defending[0]?.force ?? {};
+  corpsAfterBattle(world, {
+    attackerId,
+    defenderId,
+    attackerForce: force,
+    defenderForce: garrison,
+    attackerLosses,
+    defenderLosses: Object.fromEntries(entries(defenderLosses).map(([id, n]) => [id, Math.min(n, garrison[id] ?? 0)])) as Inventory,
+    progress,
+    ratio,
+    captured,
+    ground: hasOccupier,
+  });
 
   const target = plan.target ?? 'front';
   const harm = applyWarDamage(world, {

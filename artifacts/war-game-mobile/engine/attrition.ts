@@ -5,6 +5,8 @@ export type FireContributor = {
   force: Inventory;
   effectiveness: number;
   groundModifier: (id: UnitId) => number;
+  /** Per-unit experience, morale and doctrine multiplier. */
+  unitEdge?: (id: UnitId) => number;
 };
 
 export type AttritionOptions = {
@@ -48,7 +50,7 @@ function expectedLosses(
   for (const [id, n] of targetRows) mass[domain(id)] += n * durability(id);
   const result: Inventory = {};
   // Budgets are bounded by the weapons firing, never by a minimum % of the target army.
-  const groundIntensity = options.ongoing ? 0.06 : 0.22;
+  const groundIntensity = options.ongoing ? 0.07 : 0.22;
   const airIntensity = options.ongoing ? 0.01 : 0.035;
   const navalIntensity = options.ongoing ? 0.012 : 0.04;
   let airFire = 0;
@@ -59,9 +61,10 @@ function expectedLosses(
   for (const source of shooters) {
     for (const [id, n] of rows(source.force)) {
       const unit = UNITS[id];
-      airFire += (unit.air + unit.antiAir) * n * source.effectiveness * airIntensity;
+      const effectiveness = source.effectiveness * (source.unitEdge?.(id) ?? 1);
+      airFire += (unit.air + unit.antiAir) * n * effectiveness * airIntensity;
       // Fleets duel each other; strike aircraft add anti-ship missiles.
-      navalFire += (unit.naval + (isAirUnit(id) ? unit.ground * 0.15 : 0)) * n * source.effectiveness * navalIntensity;
+      navalFire += (unit.naval + (isAirUnit(id) ? unit.ground * 0.15 : 0)) * n * effectiveness * navalIntensity;
       let strike = source.groundModifier(id);
       if (isAirUnit(id)) {
         strike *= attacking
@@ -72,7 +75,7 @@ function expectedLosses(
         strike *= attacking ? sea : 0.4 + 0.6 * (1 - sea);
       }
       const weapon = attacking || isAirUnit(id) ? unit.ground : unit.defense;
-      const budget = weapon * n * source.effectiveness * strike * groundIntensity;
+      const budget = weapon * n * effectiveness * strike * groundIntensity;
       groundFire += budget * matchup(id, 'infantry');
       antiArmourFire += budget * matchup(id, 'm1a2');
     }

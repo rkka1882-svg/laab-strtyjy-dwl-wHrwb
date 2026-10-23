@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { ProductionOrder } from '@/engine';
+import { memo, useEffect, useState } from 'react';
+import type { ProductionOrder, UnitCategory } from '@/engine';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   CATEGORY_ORDER,
@@ -25,6 +25,7 @@ import {
   militaryPower,
   powerStandings,
   productionRateCap,
+  weeklyOutput,
   projectCost,
   researchBlocker,
   unitPower,
@@ -36,19 +37,34 @@ import {
 import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
-import { count, money, percent, power, stars, unitKind } from './format';
-import { Button, Card, Line, ProgressBar, SectionTitle, Sheet, Slider, Stat, ui } from './ui';
+import { count, money, percent, power, shipCapacity, stars, unitKind } from './format';
+import { FleetCard } from './FleetCard';
+import { StaffCard } from './StaffCard';
+import { Button, Card, Chip, Line, ProgressBar, SectionTitle, Sheet, Slider, Stat, ui } from './ui';
+
+/** Production is split by branch so only one short list of weapon cards is drawn at a time. */
+type Group = 'land' | 'air' | 'airDefense' | 'sea';
+const GROUPS: { key: Group; label: () => string; categories: UnitCategory[] }[] = [
+  { key: 'land', label: () => tr('برية', 'Land'), categories: ['special', 'infantry', 'heavyInfantry', 'mortar', 'artillery', 'armor'] },
+  { key: 'air', label: () => tr('جوية', 'Air'), categories: ['drone', 'fighter', 'bomber'] },
+  { key: 'airDefense', label: () => tr('دفاع جوي', 'Air defence'), categories: ['airDefense'] },
+  { key: 'sea', label: () => tr('بحرية', 'Naval'), categories: ['warship', 'submarine', 'carrier'] },
+];
+const groupOf = (unitId: UnitId): Group => GROUPS.find((g) => g.categories.includes(UNITS[unitId].category))!.key;
 
 export function ForcesTab({ campaign, world }: { campaign: Campaign; world: World }) {
   const colors = useColors();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
   const [partnerFor, setPartnerFor] = useState<string | null>(null);
+  const [group, setGroup] = useState<Group>('land');
+  const [showResearch, setShowResearch] = useState(false);
   const rank = powerStandings(world).findIndex((row) => row.id === playerId) + 1;
-  const producible = UNIT_IDS.filter((unitId) => annualCapacity(world, nation, unitId) > 0);
   const coastal = nationHasCoast(world, playerId);
+  const groups = GROUPS.filter((g) => coastal || g.key !== 'sea');
+  const producible = UNIT_IDS.filter((unitId) => groupOf(unitId) === group && annualCapacity(world, nation, unitId) > 0);
   const locked = UNIT_IDS.filter(
-    (unitId) => !UNITS[unitId].source && annualCapacity(world, nation, unitId) <= 0 && (coastal || !isNavalUnit(unitId)),
+    (unitId) => groupOf(unitId) === group && !UNITS[unitId].source && annualCapacity(world, nation, unitId) <= 0 && (coastal || !isNavalUnit(unitId)),
   );
   const inventory = (Object.entries(nation.inventory) as [UnitId, number][]).sort(
     ([a], [b]) => CATEGORY_ORDER.indexOf(UNITS[a].category) - CATEGORY_ORDER.indexOf(UNITS[b].category),
@@ -90,28 +106,19 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         <Stat icon="flash-outline" label={tr('في الجبهات', 'At the fronts')} value={count(atFronts)} tone={atFronts > 0 ? colors.primary : undefined} />
       </View>
 
-      {/* كيف يزيد الجيش: ثلاث خطوات مرقمة بدل فقرة طويلة. */}
-      <Card>
-        <Text style={[ui.strong, { color: colors.foreground }]}>{tr('نعم، التصنيع يزيد جيشك', 'Yes, production grows your army')}</Text>
-        {[
-          tr('اختر السلاح من «صنّع أسلحة» وحدد الكمية.', 'Pick a weapon under "Build weapons" and choose how many.'),
-          tr('اضغط «صنّع»: يُدفع الثمن وتبدأ المصانع العمل.', 'Press "Build": you pay and the factories start.'),
-          tr('كل أسبوع تصل دفعة وتُضاف إلى «وحدات جاهزة» وترتفع قوتك.', 'Each week a batch arrives, joins "Ready units" and your power rises.'),
-          tr('للقتال بها: افتح الدولة المعادية واضغط «هجوم» أو «أرسل قوات».', 'To fight with them: open the enemy country and press "Attack" or "Send troops".'),
-        ].map((step, i) => (
-          <View key={i} style={[ui.row, { gap: 8, alignItems: 'flex-start' }]}>
-            <View style={[forceStyles.step, { backgroundColor: colors.primary }]}>
-              <Text style={[forceStyles.stepText, { color: colors.primaryForeground }]}>{i + 1}</Text>
-            </View>
-            <Text style={[ui.small, ui.flex, { color: colors.foreground }]}>{step}</Text>
-          </View>
-        ))}
-      </Card>
+      <StaffCard campaign={campaign} world={world} />
+      <FleetCard world={world} />
 
-      <SectionTitle title={tr('صنّع أسلحة', 'Build weapons')} subtitle={tr('ما تستطيع مصانعك إنتاجه أو تجنيده الآن', 'What your factories can build or recruit now')} />
+      <SectionTitle title={tr('صنّع أسلحة', 'Build weapons')} subtitle={tr('ادفع فتبدأ المصانع؛ كل أسبوع تصل دفعة إلى جيشك', 'Pay and the factories start; a batch joins your army every week')} />
+      <View style={ui.wrap}>
+        {groups.map((g) => <Chip key={g.key} label={g.label()} active={group === g.key} onPress={() => setGroup(g.key)} />)}
+      </View>
       {producible.map((unitId) => (
-        <ProductionRow key={unitId} campaign={campaign} world={world} unitId={unitId} />
+        <ProductionRow key={unitId} campaign={campaign} world={world} unitId={unitId} sig={rowSignature(world, unitId)} />
       ))}
+      {!producible.length ? (
+        <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('لا خطوط إنتاج في هذا الفرع بعد؛ افتح خطاً أدناه أو اشترِ من السوق.', 'No lines in this branch yet; open one below or buy on the market.')}</Text>
+      ) : null}
       {sustainedSpend > 0 ? (
         <Line
           label={tr('مجموع ما يستهلكه الإنتاج المستمر', 'Total sustained production spend')}
@@ -141,6 +148,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
 
       <SectionTitle title={tr('أسلحة بلا خط إنتاج', 'Weapons without a line')} subtitle={tr('افتح خط إنتاج محلياً مقابل رسوم تأسيس، أو اشترها من السوق', 'Open a local line for a set-up fee, or buy on the market')} />
       <Card>
+        {!locked.length ? <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('كل أسلحة هذا الفرع لها خطوط إنتاج لديك.', 'You have lines for every weapon in this branch.')}</Text> : null}
         {locked.map((unitId) => (
           <View key={unitId} style={[ui.row, { minHeight: 40, gap: 8 }]}>
             <UnitIcon unitId={unitId} size={22} color={colors.mutedForeground} />
@@ -148,6 +156,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
               <Text style={[ui.strong, { color: colors.foreground, fontSize: 11 }]}>{UNITS[unitId].name}</Text>
               <Text style={[ui.small, { color: colors.mutedForeground }]}>
                 {tr(`${unitKind(unitId)} · ${money(UNITS[unitId].cost)} للوحدة · ${newLineCapacity(unitId)} سنوياً بعد الفتح`, `${unitKind(unitId)} · ${money(UNITS[unitId].cost)} each · ${newLineCapacity(unitId)} a year once open`)}
+                {shipCapacity(unitId) ? `\n${shipCapacity(unitId)}` : ''}
               </Text>
             </View>
             <Button
@@ -162,7 +171,9 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
         ))}
       </Card>
 
-      <SectionTitle title={tr('البحث والتطوير', 'Research & development')} subtitle={tr('برامج تفتح خطوط إنتاج جديدة أو ترفع الفعالية', 'Programmes that open new lines or raise effectiveness')} />
+      <SectionTitle title={tr('البحث والتطوير', 'Research & development')} subtitle={tr('برامج تفتح خطوط إنتاج جديدة أو ترفع الفعالية', 'Programmes that open new lines or raise effectiveness')}
+        right={<Chip label={showResearch ? tr('إخفاء', 'Hide') : tr(`عرض البرامج (${nation.research.length})`, `Show (${nation.research.length})`)} active={showResearch} onPress={() => setShowResearch(!showResearch)} />} />
+      {showResearch ? <>
       {nation.research.map((project) => (
         <Card key={project.techId}>
           <Text style={[ui.strong, { color: colors.foreground }]}>{TECHS[project.techId].name}</Text>
@@ -209,6 +220,7 @@ export function ForcesTab({ campaign, world }: { campaign: Campaign; world: Worl
           </View>
         ))}
       </Card>
+      </> : null}
 
       <Sheet visible={!!partnerFor} title={tr('اختر شريك التطوير', 'Choose a partner')} onClose={() => setPartnerFor(null)}>
         {partners.length ? (
@@ -238,7 +250,24 @@ const QUICK = [0.25, 0.5, 1];
  * batch (pay now, units arrive week by week) and a sustained line (a fixed number every week,
  * paid as delivered). One big button places the order and says exactly what it buys.
  */
-function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world: World; unitId: UnitId }) {
+/**
+ * Everything a weapon card shows, as one string: the card redraws only when one of these changes,
+ * not every week the world ticks or another card places an order.
+ */
+function rowSignature(world: World, unitId: UnitId): string {
+  const nation = world.nations[world.playerId!];
+  const batch = nation.orders.find((order) => order.unitId === unitId && !order.rate);
+  const line = nation.orders.find((order) => order.unitId === unitId && order.rate);
+  return [
+    nation.inventory[unitId] ?? 0, orderLimit(world, nation, unitId), weeklyOutput(world, nation, unitId).toFixed(3),
+    paceOf(nation, unitId), nation.treasury >= UNITS[unitId].cost, batch?.remaining, batch?.ordered,
+    line?.rate, line?.delivered, line?.paused, productionRateCap(world, nation, unitId).toFixed(3),
+  ].join('|');
+}
+
+const ProductionRow = memo(ProductionCard, (a, b) => a.sig === b.sig && a.unitId === b.unitId && a.campaign.act === b.campaign.act);
+
+function ProductionCard({ campaign, world, unitId }: { campaign: Campaign; world: World; unitId: UnitId; sig: string }) {
   const colors = useColors();
   const [share, setShare] = useState(0.25);
   const [rateShare, setRateShare] = useState(0.25);
@@ -256,8 +285,8 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
   const capacity = annualCapacity(world, nation, unitId) * pace;
   const max = orderLimit(world, nation, unitId);
   const amount = Math.round(share * max);
-  const weeks = Math.ceil((amount / Math.max(1, capacity)) * WEEKS_PER_YEAR);
-  const perWeek = capacity / WEEKS_PER_YEAR;
+  const perWeek = weeklyOutput(world, nation, unitId);
+  const weeks = Math.ceil(amount / Math.max(1 / WEEKS_PER_YEAR, perWeek));
   const premium = PACE_PREMIUM[pace] ?? 0;
   const rateCap = productionRateCap(world, nation, unitId);
   const rateOrder = nation.orders.find((order) => order.unitId === unitId && order.rate);
@@ -283,6 +312,9 @@ function ProductionRow({ campaign, world, unitId }: { campaign: Campaign; world:
           <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={1}>
             {unitKind(unitId)} · {tr(`${money(def.cost)} للوحدة`, `${money(def.cost)} each`)}
           </Text>
+          {shipCapacity(unitId) ? (
+            <Text style={[ui.small, { color: colors.primary }]} numberOfLines={2}>{shipCapacity(unitId)}</Text>
+          ) : null}
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={[forceStyles.big, { color: colors.foreground }]}>{count(owned)}</Text>
@@ -473,7 +505,7 @@ function OrderStatus({ world, order, showName }: { world: World; order: Producti
   }
   const total = Math.max(order.ordered ?? order.remaining, order.remaining);
   const delivered = total - order.remaining;
-  const perWeek = (annualCapacity(world, nation, order.unitId) * paceOf(nation, order.unitId)) / WEEKS_PER_YEAR;
+  const perWeek = weeklyOutput(world, nation, order.unitId);
   const weeks = Math.ceil(order.remaining / Math.max(1e-6, perWeek));
   return (
     <View style={{ gap: 4, paddingVertical: 2 }}>

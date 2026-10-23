@@ -8,8 +8,11 @@ import { assetsTick } from './investments';
 import { resolveOffers } from './market';
 import { VICTORY_SHARE, powerStandings } from './power';
 import { deliverProduction } from './production';
+import { trainConscripts } from './mobilization';
 import { resolveAiRepairClaims } from './repairs';
 import { supportTick } from './support';
+import { backlashTick } from './backlash';
+import { corpsTick } from './corps';
 import { advanceResearch } from './research';
 import { cloneWorld, logEvent, nationName } from './world';
 import type { ClockMode, World } from './types';
@@ -23,6 +26,7 @@ export function stepWeek(world: World): void {
   for (const nation of Object.values(world.nations)) {
     if (!nation.alive) continue;
     deliverProduction(world, nation);
+    trainConscripts(nation);
     advanceResearch(world, nation);
   }
   resolveOffers(world);
@@ -30,6 +34,8 @@ export function stepWeek(world: World): void {
   trucesTick(world);
   advanceOperations(world);
   supportTick(world);
+  backlashTick(world);
+  corpsTick(world);
   aiTick(world);
   resolveAiRepairClaims(world);
   if (tickYear(world.tick) !== tickYear(world.tick - 1)) {

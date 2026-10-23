@@ -206,13 +206,13 @@ function settle(world: World, offer: ArmsOffer, accept: boolean, reason: string,
 /** The human player answers an incoming request to buy from them. */
 /** Sells every waiting order the player can fill, for a quick cash boost; returns how much came in. */
 export function sellAllOrders(world: World, sellerId: string): ActionResult {
-  let next = world;
+  // One copy of the world for the whole batch: copying it per order stalls a phone.
+  const next = cloneWorld(world);
   let sold = 0;
   let income = 0;
-  for (const offer of pendingOrdersFor(world, sellerId)) {
-    const result = respondToOffer(next, offer.id, true);
-    if (!result.ok) continue;
-    next = result.world;
+  for (const offer of pendingOrdersFor(next, sellerId)) {
+    if (isAtWar(next, offer.sellerId, offer.buyerId)) continue;
+    settle(next, offer, true, '');
     sold += 1;
     income += offer.total;
   }

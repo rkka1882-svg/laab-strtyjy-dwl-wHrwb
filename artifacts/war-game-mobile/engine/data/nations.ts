@@ -307,24 +307,25 @@ export const ARSENALS: Record<string, Inventory> = {
 
 /**
  * 2020 fleets, mapped to the nearest class in the roster (e.g. Australia's Anzac frigates are MEKO 200s,
- * its Canberra ships are Juan Carlos sisters). Coastal nations missing here get a fleet sized by budget.
+ * its Canberra ships are Juan Carlos sisters, Korea's Dokdo ships and Brazil's Atlântico count as Mistrals,
+ * Japan's Hyuga pair as Izumos and Italy's Garibaldi as a Cavour). Coastal nations missing here get a fleet sized by budget.
  */
 export const NAVIES: Record<string, Inventory> = {
-  '840': { arleighBurke: 68, virginia: 50, ford: 11 },
-  '156': { type055: 4, type054a: 30, type039: 46, fujian: 2, patrolBoat: 80 },
-  '643': { gorshkov: 3, kilo: 22, yasen: 10, patrolBoat: 60 },
+  '840': { arleighBurke: 68, virginia: 50, nimitz: 10, ford: 1, wasp: 9 },
+  '156': { type055: 4, type054a: 30, type039: 46, kuznetsov: 2, patrolBoat: 80 },
+  '643': { gorshkov: 3, kilo: 22, yasen: 10, kuznetsov: 1, patrolBoat: 60 },
   '826': { type45: 6, queenElizabeth: 2, patrolBoat: 10 },
-  '250': { fremm: 8, scorpene: 9, mistral: 3, patrolBoat: 10 },
-  '392': { arleighBurke: 8, type214: 20, patrolBoat: 6 },
-  '410': { arleighBurke: 3, daegu: 10, type214: 9, patrolBoat: 30 },
-  '356': { gorshkov: 6, kilo: 8, scorpene: 3, patrolBoat: 40 },
+  '250': { fremm: 8, scorpene: 9, charlesDeGaulle: 1, mistral: 3, patrolBoat: 10 },
+  '392': { arleighBurke: 8, type214: 20, izumo: 4, patrolBoat: 6 },
+  '410': { arleighBurke: 3, daegu: 10, type214: 9, mistral: 2, patrolBoat: 30 },
+  '356': { gorshkov: 6, kilo: 8, scorpene: 3, vikramaditya: 1, patrolBoat: 40 },
   '792': { milgem: 4, meko: 4, type214: 12, patrolBoat: 30 },
   '682': { fremm: 3, patrolBoat: 30 },
   '818': { fremm: 2, mistral: 2, type214: 4, patrolBoat: 40 },
   '364': { kilo: 3, patrolBoat: 150 },
   '376': { type214: 5, patrolBoat: 30 },
   '276': { meko: 6, type214: 6 },
-  '380': { fremm: 8, type214: 8, patrolBoat: 10 },
+  '380': { fremm: 8, type214: 8, cavour: 2, patrolBoat: 10 },
   '724': { juanCarlos: 1, fremm: 5, patrolBoat: 10 },
   '036': { juanCarlos: 2, meko: 8, scorpene: 6 },
   '300': { meko: 4, type214: 4, patrolBoat: 30 },
@@ -333,7 +334,7 @@ export const NAVIES: Record<string, Inventory> = {
   '704': { kilo: 6, gorshkov: 4, patrolBoat: 30 },
   '360': { type214: 4, patrolBoat: 40 },
   '408': { patrolBoat: 250 },
-  '076': { type214: 5, patrolBoat: 30 },
+  '076': { type214: 5, mistral: 1, patrolBoat: 30 },
   '784': { patrolBoat: 40 },
   '158': { patrolBoat: 40 },
 };

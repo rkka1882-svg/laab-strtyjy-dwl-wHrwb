@@ -52,20 +52,30 @@ const IMPORTED: UnitCategory[] = ['fighter', 'drone', 'armor', 'airDefense', 'wa
 const PIPELINE_WEEKS = 8;
 const WAR_CHEST_YEARS = 3;
 
+const SCORES = new Map<UnitId, number>();
+
 function score(unitId: UnitId): number {
-  const def = UNITS[unitId];
-  const power = unitPower(def);
-  return (power / def.cost) * power ** 0.35;
+  let value = SCORES.get(unitId);
+  if (value === undefined) {
+    const def = UNITS[unitId];
+    const power = unitPower(def);
+    value = (power / def.cost) * power ** 0.35;
+    SCORES.set(unitId, value);
+  }
+  return value;
 }
 
+// Units of each category from best to worst value, so a nation stops at the first it can build
+// instead of checking every line's capacity each week.
+const RANKED = new Map<UnitCategory, UnitId[]>();
+
 function bestDomestic(world: World, nation: Nation, category: UnitCategory): UnitId | null {
-  let best: UnitId | null = null;
-  for (const unitId of UNIT_IDS) {
-    if (UNITS[unitId].category !== category) continue;
-    if (annualCapacity(world, nation, unitId) <= 0) continue;
-    if (!best || score(unitId) > score(best)) best = unitId;
+  let ranked = RANKED.get(category);
+  if (!ranked) {
+    ranked = UNIT_IDS.filter((id) => UNITS[id].category === category).sort((a, b) => score(b) - score(a));
+    RANKED.set(category, ranked);
   }
-  return best;
+  return ranked.find((unitId) => annualCapacity(world, nation, unitId) > 0) ?? null;
 }
 
 function procure(world: World, nation: Nation): void {

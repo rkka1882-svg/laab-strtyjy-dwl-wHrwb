@@ -1,8 +1,9 @@
 import { tr } from '@/engine/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, InteractionManager } from 'react-native';
 import { COUNTRIES } from '@/constants/game';
+import { mapBusy } from './mapActivity';
 import {
   advanceWeeks,
   catchUp,
@@ -26,6 +27,8 @@ registerCountries(COUNTRIES);
 const SAVE_KEY = 'war-game-world-v2';
 const CATCH_UP_CHUNK = 4;
 const CLOCK_POLL_MS = 20_000;
+const SAVE_DELAY_MS = 1500;
+const SAVE_INTERVAL_MS = 15_000;
 
 export type Toast = { text: string; ok: boolean; id: number };
 
@@ -163,16 +166,39 @@ export function useCampaign(): Campaign {
     };
   }, [setWorld]);
 
+  // Serialising the whole world blocks the JS thread for a moment on a phone, and the running
+  // clock changes the world every few seconds: write at most every SAVE_INTERVAL_MS, after
+  // touches settle, and always when the app goes to the background (below).
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSaveAt = useRef(0);
+  useEffect(() => {
+    if (!loaded || saveTimer.current) return;
+    const wait = Math.max(SAVE_DELAY_MS, lastSaveAt.current + SAVE_INTERVAL_MS - Date.now());
+    saveTimer.current = setTimeout(() => {
+      InteractionManager.runAfterInteractions(() => {
+        saveTimer.current = null;
+        lastSaveAt.current = Date.now();
+        const current = worldRef.current;
+        const write = current
+          ? AsyncStorage.setItem(SAVE_KEY, JSON.stringify(current))
+          : AsyncStorage.removeItem(SAVE_KEY);
+        write.then(() => setSaveError(false)).catch(() => setSaveError(true));
+      });
+    }, wait);
+  }, [loaded, world]);
+  useEffect(() => () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+  }, []);
+
+  // Leaving the app must not lose the last orders still waiting for the delayed save.
   useEffect(() => {
     if (!loaded) return;
-    const timer = setTimeout(() => {
-      const write = world
-        ? AsyncStorage.setItem(SAVE_KEY, JSON.stringify(world))
-        : AsyncStorage.removeItem(SAVE_KEY);
-      write.then(() => setSaveError(false)).catch(() => setSaveError(true));
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [loaded, world]);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' || !worldRef.current) return;
+      AsyncStorage.setItem(SAVE_KEY, JSON.stringify(worldRef.current)).catch(() => setSaveError(true));
+    });
+    return () => subscription.remove();
+  }, [loaded]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -243,6 +269,11 @@ export function useCampaign(): Campaign {
     // stretches the week instead of piling up ticks and freezing the screen mid-war.
     let timer: ReturnType<typeof setTimeout>;
     const step = () => {
+      // The player is moving the map: keep the gesture smooth and run the week right after.
+      if (mapBusy()) {
+        timer = setTimeout(step, 250);
+        return;
+      }
       const current = worldRef.current;
       const started = Date.now();
       if (current?.playerId && !current.winnerId && !runningRef.current) setWorld(advanceWeeks(current, 1));

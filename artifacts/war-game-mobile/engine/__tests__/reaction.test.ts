@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  MOBILIZED_PROGRESS, RALLY_WEEKS, battleConditions, createWorld, defenders, mobilizeInPlace, startOperation,
+  MOBILIZED_PROGRESS, RALLY_WEEKS, TRAINING_WEEKS, battleConditions, createWorld, defenders, mobilizeInPlace, startOperation, trainConscripts,
   type CountryInput, type Inventory, type World,
 } from '../index';
 
@@ -39,5 +39,9 @@ test('general mobilization floods the front and slows the attacker sharply', () 
   assert.ok(after.list.includes('mobilized'));
   assert.ok(after.progress <= before.progress * MOBILIZED_PROGRESS + 1e-9);
   assert.ok(after.defense > before.defense);
-  assert.ok(ground(defenders(world, '887', '682')) > troops * 1.5, 'many more defenders on the ground');
+  const firstWave = ground(defenders(world, '887', '682'));
+  assert.ok(firstWave > troops, 'a first wave of conscripts reaches the front at once');
+  for (let week = 0; week < TRAINING_WEEKS; week += 1) trainConscripts(world.nations['887']);
+  assert.ok(!world.nations['887'].draft, 'every conscript finished training');
+  assert.ok(ground(defenders(world, '887', '682')) > firstWave * 1.15, 'the trained classes follow over the next weeks');
 });

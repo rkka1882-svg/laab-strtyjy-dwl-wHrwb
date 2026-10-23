@@ -87,8 +87,15 @@ export type UnitId =
   | 'virginia'
   | 'mistral'
   | 'juanCarlos'
+  | 'wasp'
+  | 'izumo'
+  | 'cavour'
+  | 'vikramaditya'
+  | 'charlesDeGaulle'
+  | 'kuznetsov'
   | 'queenElizabeth'
   | 'fujian'
+  | 'nimitz'
   | 'ford';
 
 export type Inventory = Partial<Record<UnitId, number>>;
@@ -112,6 +119,14 @@ export type UnitDef = {
   naval: number;
   /** Annual production capacity per manufacturing nation at the 2020 start. */
   makers: Record<string, number>;
+  /** Ships: sailors aboard (with the air wing on carriers). */
+  crew?: number;
+  /** Ships: soldiers it can carry and land (marines, commandos; special forces only on submarines). */
+  lift?: number;
+  /** Ships: tanks and guns it can land through its well deck. */
+  vehicles?: number;
+  /** Carriers: aircraft it embarks; fighters beyond what the decks hold fly far missions weakened. */
+  wing?: number;
   /** Units every nation can raise; capacity scales with population or GDP. */
   source?: 'population' | 'industry';
   export: ExportPolicy;
@@ -180,6 +195,21 @@ export type ResearchProject = {
   partnerId?: string;
 };
 
+/** Army branches with their own experience and morale (see engine/corps.ts). */
+export type Branch = 'land' | 'air' | 'sea';
+
+export type Corps = {
+  /** 0–100: green recruits to elite veterans. */
+  xp: number;
+  /** 0–100: below 25 the army deserts. */
+  morale: number;
+  /** Branch strength last week, to tell new recruits and fallen veterans apart. */
+  strength?: number;
+};
+
+/** National way of war: each favours some arms over others. */
+export type Doctrine = 'balanced' | 'shock' | 'fortress' | 'airpower' | 'bluewater' | 'peoples';
+
 export type Nation = {
   id: string;
   name: string;
@@ -203,6 +233,17 @@ export type Nation = {
   camp: 'W' | 'E' | 'C' | 'M';
   /** Tick of the last general mobilization (forced conscription). */
   lastMobilized?: number;
+  /** Conscripts still in boot camp from the last mobilization, and how many report each week. */
+  draft?: { left: number; weekly: number };
+  /** Experience and morale of the land, air and sea branches. */
+  corps?: Record<Branch, Corps>;
+  doctrine?: Doctrine;
+  /** Tick the current doctrine was adopted. */
+  doctrineSince?: number;
+  /** Tick of each branch's last manoeuvres. */
+  drilled?: Partial<Record<Branch, number>>;
+  /** Tick soldiers were last paid morale bonuses. */
+  rallied?: number;
   /** Tick this nation last asked each friend for war support, so it cannot pester them weekly. */
   supportAsked?: Record<string, number>;
   /** Weeks the treasury failed to cover command/upkeep costs; unmaintained forces fight worse. */
@@ -227,7 +268,16 @@ export type Nation = {
   pace?: Partial<Record<UnitId, number>>;
 };
 
-export type War = { a: string; b: string; startTick: number; initiatorId?: string };
+export type War = {
+  a: string;
+  b: string;
+  startTick: number;
+  initiatorId?: string;
+  /** The victim's friends have reacted to the declaration (see engine/backlash.ts). */
+  angered?: boolean;
+  /** The attacker's allies and friends who sided with the victim at the declaration. */
+  angry?: string[];
+};
 
 export type RepairAssetLosses = Partial<Record<'airport' | 'port' | 'extraction' | 'mining', number>>;
 
@@ -464,6 +514,8 @@ export type World = {
   embargoes?: Embargo[];
   /** Starting fleets were handed out (older saves get them on load). */
   naviesSeeded?: boolean;
+  /** The real 2020 carrier and assault-ship fleets were handed out (older saves get them on load). */
+  carriersSeeded?: boolean;
 };
 
 export type CountryInput = {

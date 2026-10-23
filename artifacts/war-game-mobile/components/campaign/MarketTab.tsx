@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import {
   CATEGORY_LABELS,
@@ -26,7 +26,7 @@ import {
 import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import type { Campaign } from '@/hooks/useCampaign';
-import { count, money, percent, relationLabel, stars } from './format';
+import { count, money, percent, relationLabel, shipCapacity, stars } from './format';
 import { Button, Card, Chip, Empty, Line, Pill, Sheet, Slider, ui } from './ui';
 
 type Segment = 'buy' | 'deals' | 'incoming';
@@ -39,6 +39,8 @@ const TRADABLE: UnitCategory[] = CATEGORY_ORDER.filter(
   (category) => !['infantry', 'heavyInfantry', 'special'].includes(category),
 );
 const NAVAL: UnitCategory[] = ['warship', 'submarine', 'carrier'];
+/** Finished deals drawn at first; waiting orders always sort to the top of the list. */
+const HISTORY_PAGE = 12;
 
 export function MarketTab({
   campaign,
@@ -62,11 +64,17 @@ export function MarketTab({
   const pendingIncoming = incoming.filter((o) => o.status === 'pending').length;
   const pendingValue = incoming.filter((o) => o.status === 'pending').reduce((sum, o) => sum + o.total, 0);
   const mine = world.offers.filter((o) => o.buyerId === playerId);
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE);
   const landlocked = NAVAL.includes(category) && !nationHasCoast(world, playerId);
-  const units = UNIT_IDS.filter((id) => UNITS[id].category === category).filter((id) => {
-    const sellers = sellersOf(world, id, playerId);
-    return sellerFilter ? sellers.some((s) => s.nationId === sellerFilter) : sellers.length > 0;
-  });
+  // Checking every seller's production lines is slow on a phone: only on the buy page, once per week.
+  const listings = useMemo(
+    () => segment !== 'buy' ? [] : UNIT_IDS.filter((id) => UNITS[id].category === category).flatMap((id) => {
+      const sellers = sellersOf(world, id, playerId);
+      const listed = sellerFilter ? sellers.some((s) => s.nationId === sellerFilter) : sellers.length > 0;
+      return listed ? [{ id, sellers }] : [];
+    }),
+    [segment, world, category, playerId, sellerFilter],
+  );
 
   return (
     <View style={ui.gap}>
@@ -94,9 +102,8 @@ export function MarketTab({
               ))}
             </View>
           </Card>
-          {units.length ? (
-            units.map((id) => {
-              const sellers = sellersOf(world, id, playerId);
+          {listings.length ? (
+            listings.map(({ id, sellers }) => {
               return (
                 <Pressable key={id} onPress={() => setUnitId(id)}>
                   <Card>
@@ -110,6 +117,7 @@ export function MarketTab({
                     <Text style={[ui.small, { color: colors.warning }]}>
                       {stars(survivability(id))} {tr('صعوبة الإسقاط:', 'Hard to kill:')} {survivabilityLabel(survivability(id))}
                     </Text>
+                    {shipCapacity(id) ? <Text style={[ui.small, { color: colors.primary }]}>{shipCapacity(id)}</Text> : null}
                     <Text style={[ui.small, { color: colors.mutedForeground }]}>
                       {tr(`${UNITS[id].nameEn} · البائعون: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join('، ')}`, `Sellers: ${sellers.map((s) => nationName(world, s.nationId)).slice(0, 4).join(', ')}`)}
                     </Text>
@@ -129,7 +137,10 @@ export function MarketTab({
 
       {segment === 'deals' ? (
         mine.length ? (
-          mine.map((offer) => <OfferCard key={offer.id} world={world} offer={offer} />)
+          <>
+            {mine.slice(0, historyLimit).map((offer) => <OfferCard key={offer.id} world={world} offer={offer} />)}
+            {mine.length > historyLimit ? <MoreButton left={mine.length - historyLimit} onPress={() => setHistoryLimit((n) => n + HISTORY_PAGE)} /> : null}
+          </>
         ) : (
           <Empty icon="document-text-outline" title={tr('لا صفقات بعد', 'No deals yet')} subtitle={tr('أرسل أول عرض شراء من تبويب الشراء.', 'Send your first purchase offer from the Buy tab.')} />
         )
@@ -149,7 +160,7 @@ export function MarketTab({
                 onPress={() => campaign.act('sellAllOrders')} />
             </Card>
           ) : null}
-          {incoming.map((offer) => (
+          {incoming.slice(0, historyLimit).map((offer) => (
             <OfferCard key={offer.id} world={world} offer={offer}>
               {offer.status === 'pending' ? (
                 <View style={ui.wrap}>
@@ -159,6 +170,7 @@ export function MarketTab({
               ) : null}
             </OfferCard>
           ))}
+          {incoming.length > historyLimit ? <MoreButton left={incoming.length - historyLimit} onPress={() => setHistoryLimit((n) => n + HISTORY_PAGE)} /> : null}
           </>
         ) : (
           <Empty
@@ -172,6 +184,10 @@ export function MarketTab({
       <UnitSheet campaign={campaign} world={world} unitId={unitId} sellerFilter={sellerFilter} onClose={() => setUnitId(null)} />
     </View>
   );
+}
+
+function MoreButton({ left, onPress }: { left: number; onPress: () => void }) {
+  return <Button compact tone="secondary" icon="chevron-down" label={tr(`عرض صفقات أقدم (${left})`, `Show older deals (${left})`)} onPress={onPress} />;
 }
 
 function OfferCard({ world, offer, children }: { world: World; offer: ArmsOffer; children?: ReactNode }) {

@@ -5,6 +5,7 @@ import { RESEARCH_2020 } from './data/techs';
 import { UNIT_IDS, UNITS, isNavalUnit } from './data/units';
 import { countryName, countryNameEn, neighborsOf, registerCountries } from './geography';
 import { bi, tr } from './i18n';
+import { startingDoctrine } from './corps';
 import type {
   CountryInput,
   Difficulty,
@@ -92,6 +93,7 @@ export function createWorld(
       completedTechs: [],
       intelPartners: [],
       camp: supplier,
+      doctrine: startingDoctrine(country.id),
     };
   }
 
@@ -115,6 +117,7 @@ export function createWorld(
     offers: [],
     proposals: [],
     events: [],
+    carriersSeeded: true,
     winnerId: null,
     oilPrice: 62,
     clock: 'realtime',
@@ -233,7 +236,11 @@ export function migrateWorld(world: World): World {
     if (known) alliance.name = known.name;
   }
   world.repairClaims ??= [];
-  for (const war of world.wars) war.initiatorId ??= war.a;
+  for (const war of world.wars) {
+    war.initiatorId ??= war.a;
+    // Wars already running when a save is loaded are not declared all over again.
+    war.angered ??= true;
+  }
   world.campaignId ??= `c${world.rngState}`;
   world.oilPrice ??= 62;
   for (const territory of Object.values(world.territories)) {
@@ -264,6 +271,31 @@ export function migrateWorld(world: World): World {
       }
     }
     world.naviesSeeded = true;
+  }
+  // Saves from before the carrier update: the US carried eleven Fords and China two Fujians;
+  // they become the real Nimitz and Liaoning fleets, and the other carrier nations get theirs.
+  if (!world.carriersSeeded) {
+    const us = world.nations['840'];
+    if (us?.alive && (us.inventory.ford ?? 0) > 1 && !us.inventory.nimitz) {
+      us.inventory.nimitz = us.inventory.ford! - 1;
+      us.inventory.ford = 1;
+    }
+    const china = world.nations['156'];
+    if (china?.alive && china.inventory.fujian === 2 && !china.inventory.kuznetsov) {
+      delete china.inventory.fujian;
+      china.inventory.kuznetsov = 2;
+    }
+    for (const nation of Object.values(world.nations)) {
+      if (!nation.alive || !NAVIES[nation.homeId] || !nationHasCoast(world, nation.id)) continue;
+      for (const [unitId, count] of Object.entries(NAVIES[nation.homeId]) as [UnitId, number][]) {
+        if (UNITS[unitId].category === 'carrier' && !nation.inventory[unitId]) addUnits(nation.inventory, unitId, count);
+      }
+      for (const unitId of UNIT_IDS) {
+        const capacity = UNITS[unitId].makers[nation.homeId];
+        if (capacity && isNavalUnit(unitId) && !nation.makers[unitId]) nation.makers[unitId] = capacity;
+      }
+    }
+    world.carriersSeeded = true;
   }
   return world;
 }

@@ -8,20 +8,29 @@ import type { Campaign } from '@/hooks/useCampaign';
 import { Button, Card, Chip, Empty, SectionTitle, ui } from './ui';
 import { money } from './format';
 
-type Filter = 'mine' | 'all' | EventKind;
+type Filter = 'all' | 'mine' | 'operations' | 'repairs' | Exclude<EventKind, 'system'>;
 const FILTERS: { key: Filter; label: () => string }[] = [
-  { key: 'mine', label: () => tr('تخصني', 'Mine') },
   { key: 'all', label: () => tr('الكل', 'All') },
-  { key: 'war', label: () => tr('حروب', 'Wars') },
+  { key: 'mine', label: () => tr('تخصني', 'Mine') },
+  { key: 'war', label: () => tr('الحروب', 'Wars') },
+  { key: 'operations', label: () => tr('العمليات', 'Operations') },
+  { key: 'market', label: () => tr('صفقات السلاح', 'Arms deals') },
+  { key: 'repairs', label: () => tr('التعويضات', 'Compensation') },
   { key: 'diplomacy', label: () => tr('دبلوماسية', 'Diplomacy') },
-  { key: 'market', label: () => tr('سوق السلاح', 'Arms market') },
   { key: 'research', label: () => tr('تقنية', 'Tech') },
   { key: 'economy', label: () => tr('اقتصاد', 'Economy') },
 ];
+/** Rows drawn at first: the log keeps 300 events and drawing all of them stalls a phone. */
+const EVENT_PAGE = 40;
 
 export function ChronicleTab({ world, campaign }: { world: World; campaign: Campaign }) {
   const colors = useColors();
-  const [filter, setFilter] = useState<Filter>('mine');
+  const [filter, setFilterState] = useState<Filter>('mine');
+  const [eventLimit, setEventLimit] = useState(EVENT_PAGE);
+  const setFilter = (next: Filter) => {
+    setFilterState(next);
+    setEventLimit(EVENT_PAGE);
+  };
   const [claimLimit, setClaimLimit] = useState(20);
   const [operationLimit, setOperationLimit] = useState(12);
   const [operationReport, setOperationReport] = useState<BattleReport | null>(null);
@@ -34,11 +43,17 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
     economy: colors.warning,
     system: colors.mutedForeground,
   };
-  const events = world.events.filter((event) => {
-    if (filter === 'all') return true;
-    if (filter === 'mine') return event.kind === 'system' || event.actors.includes(world.playerId ?? '');
-    return event.kind === filter;
-  });
+  const showsEvents = filter !== 'operations' && filter !== 'repairs';
+  const matching = showsEvents
+    ? world.events.filter((event) => {
+      if (filter === 'all') return true;
+      if (filter === 'mine') return event.kind === 'system' || event.actors.includes(world.playerId ?? '');
+      return event.kind === filter;
+    })
+    : [];
+  const events = matching.slice(0, eventLimit);
+  const activeOperations = operations.filter((op) => op.status === 'active').length;
+  const pendingClaims = world.repairClaims.filter((claim) => claim.status === 'pending' && claim.recipientId === world.playerId).length;
   const claims = world.repairClaims.filter(
     (claim) => claim.payerId === world.playerId || claim.recipientId === world.playerId,
   );
@@ -64,9 +79,19 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
     });
   }
 
+  const badge = (key: Filter) => (key === 'operations' && activeOperations ? ` (${activeOperations})` : key === 'repairs' && pendingClaims ? ` (${pendingClaims})` : '');
+
   return (
     <View style={ui.gap}>
-      {operations.length ? (
+      <View style={ui.wrap}>
+        {FILTERS.map((item) => (
+          <Chip key={item.key} label={`${item.label()}${badge(item.key)}`} active={filter === item.key} onPress={() => setFilter(item.key)} />
+        ))}
+      </View>
+      {filter === 'operations' && !operations.length ? (
+        <Empty icon="flag-outline" title={tr('لا عمليات عسكرية بعد', 'No military operations yet')} subtitle={tr('ستظهر هنا هجماتك والهجمات عليك وتقاريرها.', 'Your attacks, attacks on you and their reports appear here.')} />
+      ) : null}
+      {filter === 'operations' && operations.length ? (
         <>
           <SectionTitle title={tr('العمليات العسكرية وتقاريرها', 'Military operations & reports')} subtitle={tr('الاشتباكات مستمرة حسب زمن اللعبة. لا يُعلن النصر إلا عند الحسم.', 'Fighting runs on game time. Victory is declared only when decided.')} />
           {operations.slice(0, operationLimit).map((op) => (
@@ -88,7 +113,10 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
         </>
       ) : null}
       <BattleReportSheet world={world} report={operationReport} onClose={() => setOperationReport(null)} />
-      {claims.length ? (
+      {filter === 'repairs' && !claims.length ? (
+        <Empty icon="construct-outline" title={tr('لا مطالبات تعويض', 'No compensation claims')} subtitle={tr('مطالبات الخسائر وقرارات دفعها تُحفظ هنا.', 'Damage claims and payment decisions are kept here.')} />
+      ) : null}
+      {filter === 'repairs' && claims.length ? (
         <>
           <SectionTitle title={tr('ملف التعويضات والإصلاح', 'Compensation & repairs')} subtitle={tr('مطالبات الخسائر وقرارات دفعها محفوظة هنا.', 'Damage claims and payment decisions are kept here.')} />
           {claims.slice(0, claimLimit).map((claim) => (
@@ -116,12 +144,7 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
           ) : null}
         </>
       ) : null}
-      <View style={ui.wrap}>
-        {FILTERS.map((item) => (
-          <Chip key={item.key} label={item.label()} active={filter === item.key} onPress={() => setFilter(item.key)} />
-        ))}
-      </View>
-      {events.length ? (
+      {!showsEvents ? null : events.length ? (
         events.map((event, index) => {
           const offer = offerByEvent.get(index);
           return (
@@ -159,6 +182,9 @@ export function ChronicleTab({ world, campaign }: { world: World; campaign: Camp
       ) : (
         <Empty icon="time-outline" title={tr('لا أحداث بعد', 'No events yet')} subtitle={tr('سيظهر هنا سجل قراراتك وأحداث العالم.', 'Your decisions and world events will appear here.')} />
       )}
+      {showsEvents && matching.length > eventLimit ? (
+        <Button compact tone="secondary" icon="chevron-down" label={tr(`عرض أحداث أقدم (${matching.length - eventLimit})`, `Show older events (${matching.length - eventLimit})`)} onPress={() => setEventLimit((limit) => limit + EVENT_PAGE)} />
+      ) : null}
     </View>
   );
 }
