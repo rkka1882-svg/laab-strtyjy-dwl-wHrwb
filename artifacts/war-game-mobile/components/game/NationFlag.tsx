@@ -1,5 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
-import { numericToAlpha2 } from 'i18n-iso-countries';
+// Use the browser-safe core entry. The package's default Node entry dynamically
+// requires every locale, which Metro cannot bundle in Expo Router's server render.
+import { numericToAlpha2 } from 'i18n-iso-countries/index';
 
 // Nation ids are ISO 3166-1 numeric codes; flags pair two regional-indicator letters.
 const REGIONAL_INDICATOR_A = 0x1f1e6 - 65;
