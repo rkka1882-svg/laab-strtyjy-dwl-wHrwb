@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type ViewInstance,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -399,7 +400,7 @@ export function Slider({ value, onChange, color, step = 0.05 }: {
   const colors = useColors();
   const width = useRef(0);
   const last = useRef(value);
-  const hit = useRef<View>(null);
+  const hit = useRef<ViewInstance>(null);
   // The handlers read the latest props through refs, so the gesture is built once and the
   // native recognisers are not torn down and re-attached on every render of a long list.
   const latest = useRef({ onChange, step });

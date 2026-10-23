@@ -1,7 +1,7 @@
 import { tr } from '@/engine/i18n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, InteractionManager } from 'react-native';
+import { AppState } from 'react-native';
 import { COUNTRIES } from '@/constants/game';
 import { mapBusy } from './mapActivity';
 import {
@@ -175,7 +175,7 @@ export function useCampaign(): Campaign {
     if (!loaded || saveTimer.current) return;
     const wait = Math.max(SAVE_DELAY_MS, lastSaveAt.current + SAVE_INTERVAL_MS - Date.now());
     saveTimer.current = setTimeout(() => {
-      InteractionManager.runAfterInteractions(() => {
+      requestIdleCallback(() => {
         saveTimer.current = null;
         lastSaveAt.current = Date.now();
         const current = worldRef.current;
@@ -183,7 +183,7 @@ export function useCampaign(): Campaign {
           ? AsyncStorage.setItem(SAVE_KEY, JSON.stringify(current))
           : AsyncStorage.removeItem(SAVE_KEY);
         write.then(() => setSaveError(false)).catch(() => setSaveError(true));
-      });
+      }, { timeout: 1000 });
     }, wait);
   }, [loaded, world]);
   useEffect(() => () => {

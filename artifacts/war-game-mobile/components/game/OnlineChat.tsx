@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { Chip, Sheet, ui } from '@/components/campaign/ui';
 import { isArabic, labels, tr } from '@/engine';
 import { useColors } from '@/hooks/useColors';
@@ -74,7 +74,7 @@ export function ChatSheet({ online, visible, onClose }: { online: OnlineInfo; vi
   const [text, setText] = useState('');
   const others = useMemo(() => online.players.filter((player) => player.id !== online.myId && !player.eliminated), [online.players, online.myId]);
   const names = useMemo(() => new Map(online.players.map((player) => [player.id, player.displayName])), [online.players]);
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   useEffect(() => {
     if (visible) setTimeout(() => scroll.current?.scrollToEnd({ animated: false }), 50);
   }, [visible, online.messages.length]);
