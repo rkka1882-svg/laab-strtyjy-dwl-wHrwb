@@ -373,7 +373,8 @@ function ProductionCard({ campaign, world, unitId }: { campaign: Campaign; world
               ))}
             </View>
             <View style={forceStyles.facts}>
-              <Fact label={premium ? tr(`الآن + ${money(amount * def.cost * premium)} استعجال`, `Now + ${money(amount * def.cost * premium)} rush`) : tr('التكلفة الآن', 'Cost now')} value={money(amount * def.cost)} />
+              {/* Only the list price is taken now; the overtime premium is billed week by week on delivery. */}
+              <Fact label={premium ? tr(`يُخصم الآن · +${money(amount * def.cost * premium)} استعجال أسبوعياً`, `Paid now · +${money(amount * def.cost * premium)} rush, weekly`) : tr('يُخصم الآن', 'Paid now')} value={money(amount * def.cost)} />
               <Fact label={tr('مدة الوصول', 'Delivery')} value={tr(`~${weeks} أسبوع`, `~${weeks} wk`)} />
               <Fact label={tr('جيشك بعدها', 'Army after')} value={count(owned + incoming + amount)} tone={colors.success} />
             </View>
@@ -438,7 +439,7 @@ function Fact({ label, value, tone }: { label: string; value: string; tone?: str
   return (
     <View style={[forceStyles.fact, { backgroundColor: colors.secondary }]}>
       <Text style={[ui.strong, { color: tone ?? colors.foreground, fontSize: 12 }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
-      <Text style={[ui.small, { color: colors.mutedForeground, fontSize: 9 }]} numberOfLines={1}>{label}</Text>
+      <Text style={[ui.small, { color: colors.mutedForeground, fontSize: 9 }]} numberOfLines={2}>{label}</Text>
     </View>
   );
 }

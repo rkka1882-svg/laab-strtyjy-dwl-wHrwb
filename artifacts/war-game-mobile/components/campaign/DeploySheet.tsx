@@ -51,7 +51,6 @@ import {
   type World,
 } from '@/engine';
 import { UnitIcon } from '@/components/game/unitIcons';
-import { nationFlagEmoji } from '@/components/game/NationFlag';
 import { useColors } from '@/hooks/useColors';
 import { count, money, percent, power, unitKind } from './format';
 import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, Slider, ProgressBar, Sheet, ui, type GlyphName } from './ui';
@@ -334,7 +333,6 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
 
   if (!territoryId || !preview || !defenderId) return null;
   const terrain = terrainOf(territoryId);
-  const defenderFlag = nationFlagEmoji(defenderId);
   const chanceTone = preview.winChance >= 0.6 ? colors.success : preview.winChance >= 0.4 ? colors.warning : colors.destructive;
   const command = assessCommand(world, playerId, territoryId, previewForce, plan, { preview });
   const verdict = preview.ratio >= 1.5
@@ -432,7 +430,7 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
       title={reinforcing ? tr(`تعزيز جبهة ${placeName(world, territoryId)}`, `Reinforce the front in ${placeName(world, territoryId)}`) : tr(`هجوم على ${placeName(world, territoryId)}`, `Attack ${placeName(world, territoryId)}`)}
       onClose={onClose} footer={footer}>
       <View style={ui.wrap}>
-        <Pill label={`${defenderFlag ? `${defenderFlag} ` : ''}${nationName(world, defenderId)}`} color={colors.destructive} />
+        <Pill label={nationName(world, defenderId)} color={colors.destructive} />
         <Pill label={`${terrain.label} +${terrain.defense}%${terrain.river ? tr(' · نهر', ' · river') : ''}`} color={colors.warning} />
         <Pill label={MODE_LABEL[preview.mode]} color={colors.mutedForeground} />
         <Pill label={tr(`جبهات ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`, `Fronts ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`)} color={colors.mutedForeground} />

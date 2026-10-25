@@ -20,6 +20,7 @@ import {
   territoriesOf,
   weeklyIncome,
   weeklyUpkeep,
+  weeklyWarCost,
   inflationOf,
   warBondsAmount,
   warBondsBlocker,
@@ -98,11 +99,13 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
   ].filter((row) => row.key === 'budget' || row.value > 0);
   const spending = [
     { key: 'army', icon: 'wrench' as GlyphName, label: tr('صيانة الجيش', 'Army upkeep'), value: -upkeep.total },
+    { key: 'war', icon: 'sword-cross' as GlyphName, label: tr('تكاليف الحرب', 'War costs'), value: -weeklyWarCost(world, nation) },
     { key: 'production', icon: 'factory' as GlyphName, label: tr('إنتاج مستمر', 'Sustained production'), value: -production },
   ].filter((row) => row.key === 'army' || row.value < 0);
   const gained = earnings.reduce((sum, row) => sum + row.value, 0);
   const spent = spending.reduce((sum, row) => sum + row.value, 0);
-  const net = gained + spent;
+  // The treasury never drops below zero, so the week can take at most what is in it.
+  const net = Math.max(gained + spent, -nation.treasury);
   const largest = Math.max(...earnings.map((row) => row.value), ...spending.map((row) => -row.value));
   const netTone = net >= 0 ? colors.success : colors.destructive;
   const inflation = inflationOf(nation);
@@ -131,7 +134,7 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
         <Text style={[styles.cardTitle, { color: colors.destructive }]}>{tr('المصاريف الأسبوعية', 'Weekly costs')} · −{money(-spent)}</Text>
         {spending.map((row) => <FlowRow key={row.key} icon={row.icon} label={row.label} value={row.value} largest={largest} tone={colors.destructive} />)}
         <Text style={[ui.small, { color: colors.mutedForeground }]}>
-          {tr('صيانة الجيش تكبر كلما زادت وحداتك. إن نفدت الخزينة تقل جاهزية الجيش.', 'Army upkeep grows with your arsenal. If the treasury runs dry, readiness falls.')}
+          {tr('صيانة الجيش تكبر كلما زادت وحداتك، والحرب تقتطع من دخلك. الخزينة لا تنزل تحت الصفر، لكن إن نفدت تقل جاهزية الجيش.', 'Army upkeep grows with your arsenal and war eats into your income. The treasury never goes below zero, but if it runs dry, readiness falls.')}
         </Text>
       </View>
 

@@ -1,4 +1,5 @@
 import { labels, tr } from '../i18n';
+import { SITE_NAMES } from './fiction';
 export type ResourceKind = 'oil' | 'gas' | 'gold' | 'minerals';
 
 export type ResourceSite = {
@@ -132,8 +133,18 @@ export function miningBase(territoryId: string): number {
   return sitesIn(territoryId).reduce((sum, site) => sum + (site.value ?? 0), 0);
 }
 
-// Field and mine names follow the chosen language.
-for (const site of RESOURCE_SITES) {
-  const arabic = site.name;
-  Object.defineProperty(site, 'name', { enumerable: true, get: () => tr(arabic, site.nameEn ?? arabic) });
-}
+const SITE_LABELS: Record<ResourceKind, (name: string) => readonly [string, string]> = {
+  oil: (name) => [`حقل ${name}`, `${name} field`],
+  gas: (name) => [`حقل غاز ${name}`, `${name} gas field`],
+  gold: (name) => [`منجم ذهب ${name}`, `${name} gold mine`],
+  minerals: (name) => [`مناجم ${name}`, `${name} mines`],
+};
+
+// Fields and mines sit at real locations but carry fictional names that follow the chosen language.
+RESOURCE_SITES.forEach((site, index) => {
+  const [nameAr, nameEn] = SITE_NAMES[index] ?? [site.name, site.nameEn ?? site.name];
+  const ar = SITE_LABELS[site.kind](nameAr)[0];
+  const en = SITE_LABELS[site.kind](nameEn)[1];
+  site.nameEn = en;
+  Object.defineProperty(site, 'name', { enumerable: true, get: () => tr(ar, en) });
+});

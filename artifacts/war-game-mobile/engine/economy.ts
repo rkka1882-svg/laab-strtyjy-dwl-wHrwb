@@ -48,6 +48,8 @@ export const UNMAINTAINED_WEEKLY_PENALTY = 0.1;
 export const UNMAINTAINED_MAX_PENALTY = 0.3;
 /** Share of weekly defence income each active war burns on operations, fuel and munitions. */
 const WAR_CHEST_DRAIN = 0.15;
+/** Weeks without upkeep before a broke military starts retiring its costliest equipment. */
+const MOTHBALL_AFTER_WEEKS = 12;
 /** Control points a territory regains each week. */
 const CONTROL_RECOVERY = 2;
 
@@ -101,6 +103,11 @@ export function allianceTrade(world: World, nationId: string): AllianceTrade {
 
 export function weeklyIncome(world: World, nation: Nation): number {
   return (nationGdp(world, nation.id) * nation.milShare * PROCUREMENT_SHARE) / WEEKS_PER_YEAR;
+}
+
+/** What the nation's wars take off its weekly income (up to three wars count); never more than it earns. */
+export function weeklyWarCost(world: World, nation: Nation): number {
+  return weeklyIncome(world, nation) * WAR_CHEST_DRAIN * Math.min(3, enemiesOf(world, nation.id).length);
 }
 
 /** How hard a standing army is on the treasury: the more units in the inventory, the pricier each one. */
@@ -182,7 +189,7 @@ export function growthFactors(world: World, nation: Nation): GrowthFactor[] {
     { key: 'wars', value: -wars * 0.04 },
     { key: 'weariness', value: wars ? -Math.min(0.04, (weeksAtWar(world, nation.id) / WEEKS_PER_YEAR) * 0.015) : 0 },
     { key: 'defence', value: -Math.max(0, nation.milShare - 0.03) * 0.4 },
-    { key: 'debt', value: nation.treasury < 0 ? -0.02 : 0 },
+    { key: 'debt', value: (nation.unmaintainedWeeks ?? 0) > 0 ? -0.02 : 0 },
     { key: 'mobilization', value: isMobilized(world, nation) ? -MOBILIZATION_DRAG : 0 },
     { key: 'sanctions', value: -Math.min(0.1, (nation.sanctions ?? 0) * 0.18) },
     { key: 'blockade', value: -0.07 * (nation.blockade ?? 0) },
@@ -255,10 +262,10 @@ export function economyTick(world: World): void {
   recordGdp(world);
   for (const nation of Object.values(world.nations)) {
     if (!nation.alive) continue;
-    const warCost = weeklyIncome(world, nation) * WAR_CHEST_DRAIN * Math.min(3, enemiesOf(world, nation.id).length);
+    // War trims the week's earnings; the treasury itself never goes below zero.
     const trade = allianceTrade(world, nation.id).weekly;
     const upkeep = weeklyUpkeep(world, nation);
-    const balance = nation.treasury + weeklyIncome(world, nation) + trade - warCost;
+    const balance = Math.max(0, nation.treasury) + weeklyIncome(world, nation) + trade - weeklyWarCost(world, nation);
     if (balance >= upkeep.total) {
       nation.treasury = balance - upkeep.total;
       nation.unmaintainedWeeks = 0;
@@ -267,7 +274,7 @@ export function economyTick(world: World): void {
       nation.treasury = Math.max(0, balance);
       nation.unmaintainedWeeks = (nation.unmaintainedWeeks ?? 0) + 1;
     }
-    if (nation.treasury < -weeklyIncome(world, nation) * WEEKS_PER_YEAR) mothball(nation);
+    if ((nation.unmaintainedWeeks ?? 0) > MOTHBALL_AFTER_WEEKS) mothball(nation);
   }
 }
 

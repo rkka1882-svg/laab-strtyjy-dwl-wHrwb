@@ -239,10 +239,27 @@ export function occupiedAt(input: OccupationInput, point: Point): boolean {
   return field.cost[j * field.nx + i] <= thresholdOf(field, input.depth);
 }
 
+const shapeCache = new Map<string, OccupationShape>();
+
+/**
+ * The drawn zone, cached by field and depth: the map redraws every week, but most fronts did not
+ * move, and the same object back lets their layer skip the redraw.
+ */
 export function occupationShape(input: OccupationInput): OccupationShape | null {
   if (input.depth <= 0.005) return null;
   const field = fieldFor(input);
   if (!field) return null;
+  const cacheKey = `${input.id}|${input.attackerId}|${input.strategy}|${input.key}|${thresholdOf(field, input.depth)}`;
+  let shape = shapeCache.get(cacheKey);
+  if (!shape) {
+    shape = buildShape(field, input);
+    if (shapeCache.size > 120) shapeCache.clear();
+    shapeCache.set(cacheKey, shape);
+  }
+  return shape;
+}
+
+function buildShape(field: Field, input: OccupationInput): OccupationShape {
   const { nx, ny, x0, y0, cell, cost, inside } = field;
   const threshold = thresholdOf(field, input.depth);
   const f = (i: number, j: number) => threshold - cost[j * nx + i];

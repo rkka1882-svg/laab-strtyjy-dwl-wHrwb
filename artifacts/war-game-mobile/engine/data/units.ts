@@ -683,8 +683,8 @@ const specs: Record<UnitId, Spec> = {
     wing: 12,
   },
   wasp: {
-    name: 'سفينة إنزال واسب / أمريكا',
-    nameEn: 'Wasp / America assault ship',
+    name: 'سفينة إنزال واسب',
+    nameEn: 'Wasp assault ship',
     category: 'carrier',
     cost: 3400,
     ground: 220,

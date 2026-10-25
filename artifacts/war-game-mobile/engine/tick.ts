@@ -1,5 +1,6 @@
 import { tr } from './i18n';
-import { aiTick } from './ai';
+import { aiTickSteps } from './ai';
+import { pruneHistory } from './housekeeping';
 import { advanceOperations } from './operations';
 import { MAX_CATCH_UP_TICKS, REAL_MS_PER_TICK, tickYear } from './calendar';
 import { relationsTick, trucesTick } from './diplomacy';
@@ -19,9 +20,18 @@ import type { ClockMode, World } from './types';
 
 /** Advances the world by one week, mutating it. */
 export function stepWeek(world: World): void {
+  for (const _ of weekSteps(world)) { /* the whole week at once */ }
+}
+
+/**
+ * One week as a sequence of steps, mutating the world. The app yields to the screen between
+ * steps so a week never freezes touches and scrolling; the result is the same as `stepWeek`.
+ */
+export function* weekSteps(world: World): Generator<void, void, void> {
   if (world.winnerId) return;
   world.tick += 1;
   economyTick(world);
+  yield;
   assetsTick(world);
   for (const nation of Object.values(world.nations)) {
     if (!nation.alive) continue;
@@ -29,15 +39,22 @@ export function stepWeek(world: World): void {
     trainConscripts(nation);
     advanceResearch(world, nation);
   }
+  yield;
   resolveOffers(world);
   relationsTick(world);
   trucesTick(world);
+  yield;
   advanceOperations(world);
+  yield;
   supportTick(world);
   backlashTick(world);
   corpsTick(world);
-  aiTick(world);
+  yield;
+  yield* aiTickSteps(world);
   resolveAiRepairClaims(world);
+  // No treasury ends a week in the red: shortfalls cut income and readiness instead.
+  for (const nation of Object.values(world.nations)) nation.treasury = Math.max(0, nation.treasury);
+  pruneHistory(world);
   if (tickYear(world.tick) !== tickYear(world.tick - 1)) {
     logEvent(world, 'system', () => tr(`بدأ عام ${tickYear(world.tick)}.`, `The year ${tickYear(world.tick)} begins.`), []);
   }

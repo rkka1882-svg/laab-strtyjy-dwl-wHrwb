@@ -1,4 +1,5 @@
 import { tr } from './i18n';
+import { renameNation } from './world';
 import { mobilize } from './mobilization';
 import { drillBranch, rallyTroops, setDoctrine } from './corps';
 import { invest, type InvestmentKind } from './investments';
@@ -32,6 +33,7 @@ import type { ActionResult, AttackPlan, Branch, Doctrine, Inventory, SupportResp
  * caller sets to `me` before running a command.
  */
 export const COMMANDS = {
+  renameNation: (w: World, me: string, name: string) => renameNation(w, me, name),
   startOperation: (w: World, me: string, territoryId: string, force: Inventory, plan?: AttackPlan) => startOperation(w, me, territoryId, force, plan),
   reinforceOperation: (w: World, _me: string, operationId: string, units: Inventory) => reinforceOperation(w, operationId, units),
   haltOperation: (w: World, _me: string, operationId: string, halted: boolean) => haltOperation(w, operationId, halted),

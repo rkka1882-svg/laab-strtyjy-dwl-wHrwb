@@ -1,4 +1,5 @@
 import { CAPITALS, PORTS } from './data/cities';
+import { NATION_NAMES } from './data/fiction';
 import { terrainFor } from './terrain';
 import type { CountryInput, Terrain } from './types';
 
@@ -21,12 +22,13 @@ export function neighborsOf(id: string): string[] {
   return countries.get(id)?.neighbors ?? [];
 }
 
+/** A region's fictional name in Arabic (the map data's real names are only used for terrain). */
 export function countryName(id: string): string {
-  return countries.get(id)?.name ?? id;
+  return NATION_NAMES[id]?.[0] ?? id;
 }
 
 export function countryNameEn(id: string): string {
-  return countries.get(id)?.nameEn ?? id;
+  return NATION_NAMES[id]?.[1] ?? id;
 }
 
 export function terrainOf(id: string): Terrain {

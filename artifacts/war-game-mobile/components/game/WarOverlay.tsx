@@ -36,10 +36,10 @@ import { occupationShape, occupiedAt, type OccupationInput, type OccupationShape
 /** How long a fresh battle plays on the map, in milliseconds. */
 /** Flights, interception and ground effects remain visible long enough to read as a battle. */
 const ANIMATION_MS = 12_000;
-/** At most this many battles animate at once; the player's own come first. */
-const MAX_ANIMATED = 3;
-/** ~15 fps is plenty for map markers and keeps the JS thread free for the weekly tick during wars. */
-const FRAME_MS = 66;
+/** At most this many battles animate at once, all of them the player's own. */
+const MAX_ANIMATED = 2;
+/** ~8 fps is enough for map markers and keeps the JS thread free for touches and the weekly tick. */
+const FRAME_MS = 125;
 const PLANE =
   'M1,0 L0.25,0.12 L-0.05,0.8 L-0.28,0.8 L-0.12,0.12 L-0.65,0.1 L-0.82,0.38 L-0.98,0.38 L-0.88,0 L-0.98,-0.38 L-0.82,-0.38 L-0.65,-0.1 L-0.12,-0.12 L-0.28,-0.8 L-0.05,-0.8 L0.25,-0.12 Z';
 // Keeps `name` live (a getter on the source) so labels follow the chosen language.
@@ -168,6 +168,27 @@ function Unit({ at, ux, uy, k, color }: { at: Point; ux: number; uy: number; k: 
   );
 }
 
+/** A tank in profile: tracks, hull, turret and gun pointing at the enemy. */
+function Tank({ at, facing, k, color }: { at: Point; facing: number; k: number; color: string }) {
+  const sx = facing < 0 ? -1 : 1;
+  return (
+    <G transform={`translate(${at.x} ${at.y}) scale(${1.5 * k * sx} ${1.5 * k})`}>
+      <Line x1={1.5} y1={-3.4} x2={7.2} y2={-3.4} stroke="#0B0F14" strokeWidth={1.1} strokeLinecap="round" />
+      <Path d="M-5.6,0.4 L5.6,0.4 L4.4,2.6 L-4.4,2.6 Z" fill="#20262C" stroke="#F4F6F8" strokeWidth={0.4} />
+      <Rect x={-5} y={-2.2} width={10} height={2.8} rx={0.8} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
+      <Rect x={-2.4} y={-4.6} width={4.8} height={2.6} rx={1} fill={color} stroke="#F4F6F8" strokeWidth={0.5} />
+    </G>
+  );
+}
+
+/** One tank pictogram stands for this many tanks on the front. */
+const TANKS_PER_ICON = 150;
+const MAX_TANK_ICONS = 8;
+
+function tankIcons(tanks: number): number {
+  return tanks > 0 ? Math.max(1, Math.min(MAX_TANK_ICONS, Math.round(tanks / TANKS_PER_ICON))) : 0;
+}
+
 /** One dot stands for this many soldiers; a mobilized army visibly floods the front. */
 const TROOPS_PER_DOT = 1200;
 const MAX_DOTS = 120;
@@ -187,8 +208,9 @@ function wobble(i: number, salt: number): number {
  * the attacker's ranks behind the line, the defender's massed across it, filling deeper rows
  * as the numbers grow, plus small clusters holding ground taken earlier.
  */
-function Troops({ shape, k, color, defenderColor, attackers, defending }: {
+function Troops({ shape, k, color, defenderColor, attackers, defending, attackerTanks, defenderTanks }: {
   shape: OccupationShape; k: number; color: string; defenderColor: string; attackers: number; defending: number;
+  attackerTanks: number; defenderTanks: number;
 }) {
   const contacts = shape.contacts.length ? shape.contacts : shape.units;
   if (!contacts.length) return null;
@@ -221,6 +243,16 @@ function Troops({ shape, k, color, defenderColor, attackers, defending }: {
         const at = place(j, -1, 23);
         return <Circle key={`a${j}`} cx={at.x} cy={at.y} r={r} fill={color} stroke="#FFFFFF" strokeWidth={0.9 * k} />;
       })}
+      {/* Armour rides behind each side's infantry, spread along the front and facing the enemy. */}
+      {([[attackerTanks, -1, color], [defenderTanks, 1, defenderColor]] as const).flatMap(([tanks, side, tint]) =>
+        Array.from({ length: tankIcons(tanks) }, (_, j) => {
+          const c = contacts[Math.floor(((j + 0.5) / tankIcons(tanks)) * contacts.length) % contacts.length];
+          const depth = row * 2.6;
+          const at = { x: c.at.x + c.ux * depth * side, y: c.at.y + c.uy * depth * side };
+          const facing = (Math.abs(c.ux) > 0.2 ? c.ux : 1) * -side;
+          return <Tank key={`t${side}${j}`} at={at} facing={facing} k={k} color={tint} />;
+        }),
+      )}
     </G>
   );
 }
@@ -425,31 +457,28 @@ function useAnimations(world: World) {
   const { battles, tick, operations, playerId } = world;
   const started = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now());
-  // A fast campaign advances every two seconds. Keep a generous tick window as a safety
-  // margin, while the wall-clock animation duration decides when each battle actually fades.
+  // Only the player's own battles animate, and each weekly battle plays once: an ongoing front
+  // used to loop forever and kept the map redrawing on the JS thread for the whole war.
   // جبهة مجمّدة (تثبيت خط أو هدنة) لا تُعرض فيها معركة.
+  const mine = (battle: BattleLog) => battle.attackerId === playerId || battle.defenderId === playerId;
   const ongoing = operations.filter((op) => op.status === 'active' && !op.halted && truceWeeks(world, op.attackerId, op.defenderId) === 0);
-  ongoing.sort((a, b) => Number(b.attackerId === playerId || b.defenderId === playerId) - Number(a.attackerId === playerId || a.defenderId === playerId));
   const ongoingIds = new Set(ongoing.map((op) => op.id));
   const fresh = [
     ...ongoing.map((op) => op.visual),
     ...battles.filter((b) => tick - b.tick <= 6 && !ongoingIds.has(b.operationId ?? '')),
-  ].slice(0, MAX_ANIMATED);
-  for (const battle of fresh) {
-    const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
+  ].filter(mine).slice(0, MAX_ANIMATED);
+  const keyOf = (battle: BattleLog) => `${battle.id ?? `${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`}-w${battle.tick}`;
+  const freshKeys = new Set(fresh.map(keyOf));
+  for (const key of freshKeys) {
     if (!started.current.has(key)) started.current.set(key, Date.now());
   }
-  const staleBefore = Date.now() - ANIMATION_MS * 2;
-  for (const [key, start] of started.current) {
-    if (start < staleBefore && !ongoingIds.has(key)) started.current.delete(key);
+  // Forget a battle only once it is no longer shown, so a paused game never replays it.
+  for (const key of started.current.keys()) {
+    if (!freshKeys.has(key)) started.current.delete(key);
   }
   const active = fresh
-    .map((battle) => ({
-      battle,
-      looping: ongoingIds.has(battle.id ?? ''),
-      start: started.current.get(battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`)!,
-    }))
-    .filter(({ start, looping }) => looping || now - start < ANIMATION_MS);
+    .map((battle) => ({ battle, key: keyOf(battle), start: started.current.get(keyOf(battle))! }))
+    .filter(({ start }) => now - start < ANIMATION_MS);
   const running = active.length > 0;
   useEffect(() => {
     if (!running) return;
@@ -481,6 +510,33 @@ type Props = {
   pinPreview?: { point: Point; targetId: string; validIds: string[] } | null;
 };
 
+/**
+ * One invader's ground in one territory. Memoised on plain values and a cached shape, so a week
+ * redraws only the fronts that actually moved instead of every occupied zone on the map.
+ */
+const OccupiedZone = memo(function OccupiedZone({ id, settled, color, defenderColor, shape, k, attackers, defending, attackerTanks, defenderTanks }: {
+  id: string; settled: boolean; color: string; defenderColor: string; shape: OccupationShape; k: number;
+  attackers: number; defending: number; attackerTanks: number; defenderTanks: number;
+}) {
+  return (
+    <G clipPath={`url(#occ-${id})`}>
+      <Path d={shape.fill} fill={color} fillOpacity={0.78} />
+      {settled ? (
+        // A partner's settled zone: a quiet border, no front line or troops.
+        <Path d={shape.line} fill="none" stroke="#FFFFFF" strokeOpacity={0.7} strokeWidth={1.2 * k} strokeDasharray={`${3 * k},${2 * k}`} />
+      ) : (
+        <>
+          {/* The line of contact: an irregular trace following the land, not a ruler line. */}
+          <Path d={shape.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
+          <Path d={shape.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
+          <Troops shape={shape} k={k} color={color} defenderColor={defenderColor} attackers={attackers} defending={defending}
+            attackerTanks={attackerTanks} defenderTanks={defenderTanks} />
+        </>
+      )}
+    </G>
+  );
+});
+
 export const WarOverlay = memo(function WarOverlay({ world, px, colors, showResources, labelResources, showFacilities, selectedId, pinPreview }: Props) {
   const playerId = world.playerId ?? '';
   const k = px;
@@ -508,8 +564,13 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           const def = UNITS[unitId as keyof typeof UNITS];
           return def && !isAirUnit(unitId as keyof typeof UNITS) && !isNavalUnit(unitId as keyof typeof UNITS) && def.category !== 'airDefense' ? n + (count ?? 0) : n;
         }, 0);
+        const tanks = (force: Inventory) => Object.entries(force).reduce((n, [unitId, count]) =>
+          UNITS[unitId as keyof typeof UNITS]?.category === 'armor' ? n + (count ?? 0) : n, 0);
+        const defendingRows = settled ? [] : defenders(world, t.id, attackerId);
         const attackers = op ? soldiers(op.force) : 0;
-        const defending = settled ? 0 : defenders(world, t.id, attackerId).reduce((n, row) => n + soldiers(row.force), 0);
+        const defending = defendingRows.reduce((n, row) => n + soldiers(row.force), 0);
+        const attackerTanks = op ? tanks(op.force) : 0;
+        const defenderTanks = defendingRows.reduce((n, row) => n + tanks(row.force), 0);
         return {
           id: t.id,
           key: `${t.id}-${attackerId}`,
@@ -519,8 +580,11 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
           geometry: shape,
           shape,
           fighting,
+          mine: attackerId === playerId || t.ownerId === playerId,
           attackers,
           defending,
+          attackerTanks,
+          defenderTanks,
         };
       }))
       .filter((zone) => zone.geometry);
@@ -575,23 +639,12 @@ export const WarOverlay = memo(function WarOverlay({ world, px, colors, showReso
         />
       ))}
 
-      {occupied.map(({ id, key, settled, color, defenderColor, shape, attackers, defending }) => (
-        <G key={`o${key}`} clipPath={`url(#occ-${id})`}>
-          <Path d={shape!.fill} fill={color} fillOpacity={0.78} />
-          {settled ? (
-            // A partner's settled zone: a quiet border, no front line or troops.
-            <Path d={shape!.line} fill="none" stroke="#FFFFFF" strokeOpacity={0.7} strokeWidth={1.2 * k} strokeDasharray={`${3 * k},${2 * k}`} />
-          ) : (
-            <>
-              {/* The line of contact: an irregular trace following the land, not a ruler line. */}
-              <Path d={shape!.line} fill="none" stroke="#1A1206" strokeOpacity={0.55} strokeWidth={3.4 * k} strokeLinecap="round" />
-              <Path d={shape!.line} fill="none" stroke="#FFD166" strokeWidth={1.6 * k} strokeLinecap="round" />
-              <Troops shape={shape!} k={k} color={color} defenderColor={defenderColor} attackers={attackers} defending={defending} />
-            </>
-          )}
-        </G>
+      {occupied.map(({ id, key, settled, color, defenderColor, shape, attackers, defending, attackerTanks, defenderTanks }) => (
+        <OccupiedZone key={`o${key}`} id={id} settled={settled} color={color} defenderColor={defenderColor} shape={shape!} k={k}
+          attackers={attackers} defending={defending} attackerTanks={attackerTanks} defenderTanks={defenderTanks} />
       ))}
-      <Skirmish zones={occupied.filter((zone) => zone.fighting)} k={k} />
+      {/* Gunfire flickers only on the player's own fronts; elsewhere the front line says enough. */}
+      <Skirmish zones={occupied.filter((zone) => zone.fighting && zone.mine)} k={k} />
 
       <FrontMarkers world={world} px={px} />
 
@@ -759,9 +812,8 @@ const BattleLayer = memo(function BattleLayer({ world, px, colors }: { world: Wo
   const k = px;
   return (
     <G>
-      {active.map(({ battle, start, looping }) => {
-        const p = looping ? ((now - start) % ANIMATION_MS) / ANIMATION_MS : Math.min(1, (now - start) / ANIMATION_MS);
-        const key = battle.id ?? `${battle.tick}-${battle.territoryId}-${battle.attackerId}-${battle.defenderId}-${battle.target}`;
+      {active.map(({ battle, key, start }) => {
+        const p = Math.min(1, (now - start) / ANIMATION_MS);
         // القوات والطائرات تنطلق من الدبوس الذي وضعه القائد، لا من العاصمة.
         const launch = battle.pin ?? (battle.fromId ? CENTERS.get(battle.fromId) : homeCenter(world, battle.attackerId));
         const base = battle.pin ?? (battle.fromId ? capitalPoint(battle.fromId) : capitalPoint(world.nations[battle.attackerId]?.homeId ?? '')) ?? launch;

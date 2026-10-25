@@ -6,7 +6,9 @@ import { UNIT_IDS, UNITS, isNavalUnit } from './data/units';
 import { countryName, countryNameEn, neighborsOf, registerCountries } from './geography';
 import { bi, tr } from './i18n';
 import { startingDoctrine } from './corps';
+import { pruneHistory } from './housekeeping';
 import type {
+  ActionResult,
   CountryInput,
   Difficulty,
   EventKind,
@@ -32,6 +34,8 @@ export function createWorld(
   countries: CountryInput[],
   options: {
     playerId?: string | null;
+    /** The name the player gave their nation. */
+    playerName?: string;
     seed?: number;
     now?: number;
     difficulty?: Difficulty;
@@ -138,7 +142,11 @@ export function createWorld(
     if (nations[a] && nations[b]) world.relations[relationKey(a, b)] = value;
   }
   const player = world.playerId ? nations[world.playerId] : undefined;
-  if (player) player.treasury *= STARTING_CHEST[world.difficulty];
+  if (player) {
+    player.treasury *= STARTING_CHEST[world.difficulty];
+    const name = cleanNationName(options.playerName ?? '');
+    if (name) player.customName = name;
+  }
   return world;
 }
 
@@ -243,6 +251,10 @@ export function migrateWorld(world: World): World {
   }
   world.campaignId ??= `c${world.rngState}`;
   world.oilPrice ??= 62;
+  // Older saves could carry a treasury in the red; it now floors at zero.
+  for (const nation of Object.values(world.nations)) nation.treasury = Math.max(0, nation.treasury ?? 0);
+  // Older saves kept every finished deal, battle and operation; drop what is no longer needed.
+  pruneHistory(world);
   for (const territory of Object.values(world.territories)) {
     // Older saves kept a single front; it becomes the invader's own share of the land.
     if (!territory.holds && territory.contestedBy && territory.control < 100) {
@@ -347,10 +359,27 @@ export function areAllied(world: World, a: string, b: string): boolean {
   return alliancesOf(world, a).some((alliance) => alliance.members.includes(b));
 }
 
+/**
+ * Territories per owner, built once per world and dropped by `invalidateAggregates` (ownership
+ * only changes on capture or cession, which call it). The weekly AI asks this hundreds of times;
+ * scanning every territory each time was ~8% of a week's simulation.
+ */
+const owned = new WeakMap<World, { territories: World['territories']; byOwner: Map<string, Territory[]> }>();
+
 export function territoriesOf(world: World, nationId: string): Territory[] {
-  return Object.values(world.territories).filter(
-    (territory) => territory.ownerId === nationId,
-  );
+  let index = owned.get(world);
+  // A new territories object (a save loaded, a test rebuilding the map) invalidates the index.
+  if (!index || index.territories !== world.territories) {
+    index = { territories: world.territories, byOwner: new Map() };
+    for (const territory of Object.values(world.territories)) {
+      const list = index.byOwner.get(territory.ownerId);
+      if (list) list.push(territory);
+      else index.byOwner.set(territory.ownerId, [territory]);
+    }
+    owned.set(world, index);
+  }
+  // A copy: callers sort and filter the result freely.
+  return index.byOwner.get(nationId)?.slice() ?? [];
 }
 
 type Aggregates = { gdp: Map<string, number>; population: Map<string, number>; coastal: Set<string> };
@@ -359,6 +388,7 @@ const aggregates = new WeakMap<World, Aggregates>();
 /** Call after territory GDP, population or ownership changes. */
 export function invalidateAggregates(world: World): void {
   aggregates.delete(world);
+  owned.delete(world);
 }
 
 function totals(world: World): Aggregates {
@@ -452,14 +482,41 @@ export function isHuman(world: World, id: string | null | undefined): boolean {
   return !!id && (id === world.playerId || !!world.humans?.includes(id));
 }
 
-/** A nation's name in the current language (its id is its home country's id). */
+/**
+ * A nation's name in the current language (its id is its home country's id): the name its
+ * commander chose, else the region's fictional name.
+ */
 export function nationName(world: World, id: string): string {
-  return tr(world.nations[id]?.name ?? countryName(id), countryNameEn(id));
+  return world.nations[id]?.customName || tr(countryName(id), countryNameEn(id));
 }
 
-/** A territory's name in the current language. */
+/** A territory's name in the current language; a nation's home region carries the nation's chosen name. */
 export function placeName(world: World, territoryId: string): string {
-  return tr(world.territories[territoryId]?.name ?? countryName(territoryId), countryNameEn(territoryId));
+  return world.nations[territoryId]?.customName || tr(countryName(territoryId), countryNameEn(territoryId));
+}
+
+export const NATION_NAME_MIN = 2;
+export const NATION_NAME_MAX = 24;
+
+/** Trims a commander's chosen nation name to one tidy line; empty when it is unusable. */
+export function cleanNationName(raw: string): string {
+  const name = raw.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069␟<>{}]/g, '').replace(/\s+/g, ' ').trim();
+  return name.length >= NATION_NAME_MIN ? [...name].slice(0, NATION_NAME_MAX).join('').trim() : '';
+}
+
+/** Gives the commander's nation a name of their own (an empty name restores the region's name). */
+export function renameNation(world: World, id: string, raw: string): ActionResult {
+  const nation = world.nations[id];
+  if (!nation) return { world, ok: false, message: tr('الدولة غير موجودة.', 'Unknown nation.') };
+  const name = cleanNationName(typeof raw === 'string' ? raw : '');
+  if (typeof raw === 'string' && raw.trim() && !name) {
+    return { world, ok: false, message: tr(`الاسم قصير جداً (${NATION_NAME_MIN} أحرف على الأقل).`, `The name is too short (at least ${NATION_NAME_MIN} letters).`) };
+  }
+  if ((nation.customName ?? '') === name) return { world, ok: true, message: tr(`دولتك: ${nationName(world, id)}`, `Your nation: ${nationName(world, id)}`) };
+  const next = cloneWorld(world);
+  if (name) next.nations[id].customName = name;
+  else delete next.nations[id].customName;
+  return { world: next, ok: true, message: tr(`دولتك الآن: ${nationName(next, id)}`, `Your nation is now ${nationName(next, id)}`) };
 }
 
 export function addUnits(inventory: Inventory, unitId: UnitId, count: number): void {

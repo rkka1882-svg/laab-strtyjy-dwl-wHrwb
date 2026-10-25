@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  UNITS, annualCapacity, createWorld, declareWar, deliverProduction, placeArmsOffer, queueProduction, resolveOffers,
+  UNITS, advanceWeeks, annualCapacity, cloneWorld, createWorld, declareWar, weekSteps, deliverProduction, placeArmsOffer, queueProduction, resolveOffers,
   sellersOf, setProductionPace, setProductionRate, type CountryInput, type UnitId, type World,
 } from '../index';
 
@@ -78,4 +78,20 @@ test('a war between buyer and seller stops shipments and refunds the undelivered
   resolveOffers(world);
   assert.equal(offer.remaining, undefined);
   assert.ok(Math.abs(world.nations['682'].treasury - cash - 400) < 1e-6, 'refund is 40% of the price');
+});
+
+test('a week simulated in slices lands exactly like a week run in one go', () => {
+  const base = createWorld(countries, { playerId: '682', seed: 9, now: 0 });
+  let whole = base;
+  for (let i = 0; i < 6; i += 1) whole = advanceWeeks(whole, 1, 0);
+  let sliced = base;
+  let yields = 0;
+  for (let i = 0; i < 6; i += 1) {
+    // As the app does it: a fresh copy each week, then the week's steps one by one.
+    sliced = cloneWorld(sliced);
+    for (const _ of weekSteps(sliced)) yields += 1;
+  }
+  sliced.lastTickAt = 0;
+  assert.ok(yields > 6 * 5, 'the week really is split into many steps');
+  assert.equal(JSON.stringify(sliced), JSON.stringify(whole));
 });

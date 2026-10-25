@@ -11,7 +11,7 @@ import { weeklyIncome } from './economy';
 import { between, stochasticRound } from './rng';
 import { attackModifier, defenseModifier } from './terrain';
 import { offerRepairs } from './repairs';
-import { advanceHold, heldShare, partitionOnCapture, totalHeld } from './holds';
+import { advanceHold, heldShare, partitionOnCapture, syncFront, totalHeld, totalZones } from './holds';
 import { isMobilized } from './mobilization';
 import { oilOutput } from './investments';
 import { estimateAttrition } from './attrition';
@@ -445,6 +445,18 @@ export function defenders(world: World, territoryId: string, attackerId: string,
     const peak = home ? 0.85 : 0.5;
     return (base + (peak - base) * rally) * groundSplit;
   });
+  // The owner's own offensive against this attacker, launched from this very territory, stands on
+  // the same border: a counterattack across it meets that army, not an empty province. Without it a
+  // nation winning every battle had its front wiped out by the enemy's "counteroffensive".
+  for (const op of world.operations ?? []) {
+    if (op.status !== 'active' || op.attackerId !== owner.id || op.defenderId !== attackerId) continue;
+    if ((op.plan.fromId ?? op.visual?.fromId) !== territoryId) continue;
+    for (const [unitId, n] of entries(op.force)) {
+      if (!isOccupyingUnit(unitId)) continue;
+      const free = Math.min(n, owner.inventory[unitId] ?? 0);
+      if (free > 0) garrison[unitId] = (garrison[unitId] ?? 0) + free;
+    }
+  }
   const contributors: Contributor[] = [{ nationId: owner.id, force: garrison }];
   // Foreign volunteers sent to help the owner against this attacker man the defence.
   contributors.push(...expeditionaryContributors(world, owner.id, attackerId, home ? 0.6 : 0.3));
@@ -1195,7 +1207,8 @@ function applyWarDamage(
     }
   }
 
-  attacker.treasury -= inventoryValue(battle.force) * 0.01;
+  // Fuel and munitions come out of what the treasury holds; it never goes into the red.
+  attacker.treasury = Math.max(0, attacker.treasury - inventoryValue(battle.force) * 0.01);
   const attackerHome = world.territories[attacker.homeId];
   if (attackerHome) attackerHome.gdp *= 0.9995;
   invalidateAggregates(world);
@@ -1276,6 +1289,55 @@ export function declareWar(world: World, attackerId: string, targetId: string): 
       [attackerId, targetId, ...joined],
     );
   }
+}
+
+/** A surrendering nation cedes land the winner already holds at least this share of. */
+export const CEDE_HELD_SHARE = 25;
+
+/**
+ * Surrender terms: ground the winner already took is not handed back. Every territory of the loser
+ * the winner holds at least a quarter of is annexed outright; a smaller foothold stays a settled zone
+ * (that share of the land and its economy). Before this, a capitulation deleted every hold and the
+ * attacker had to start the war again for land it had all but conquered. Returns the land annexed.
+ */
+export function cedeOccupiedLand(world: World, loserId: string, winnerId: string): string[] {
+  const annexed: string[] = [];
+  for (const territory of territoriesOf(world, loserId)) {
+    const share = heldShare(territory, winnerId);
+    if (share <= 0) continue;
+    delete territory.holds![winnerId];
+    if (share < CEDE_HELD_SHARE) {
+      const zone = territory.zones?.[winnerId];
+      (territory.zones ??= {})[winnerId] = { share: share + (zone?.share ?? 0), from: zone?.from ?? null, pin: zone?.pin ?? null };
+      territory.control = Math.min(territory.control, 100 - totalHeld(territory) - totalZones(territory));
+      syncFront(territory);
+      continue;
+    }
+    // Anyone else still fighting the loser keeps its ground here, now against the new owner.
+    for (const id of Object.keys(territory.holds ?? {})) {
+      if (!isAtWar(world, id, winnerId)) delete territory.holds![id];
+    }
+    syncFront(territory);
+    territory.ownerId = winnerId;
+    territory.control = Math.min(CONTROL_AFTER_CAPTURE + share / 2, 100 - totalHeld(territory));
+    territory.gdp *= 0.85;
+    territory.annexedTick = world.tick;
+    annexed.push(territory.id);
+  }
+  if (!annexed.length) return annexed;
+  invalidateAggregates(world);
+  const loser = world.nations[loserId];
+  const remaining = territoriesOf(world, loserId);
+  const names = () => annexed.map((id) => placeName(world, id)).join(tr('، ', ', '));
+  logEvent(world, 'war', () => tr(
+    `بموجب الاستسلام ضمّت ${nationName(world, winnerId)} ما احتلته من ${nationName(world, loserId)}: ${names()}.`,
+    `Under the surrender ${nationName(world, winnerId)} annexed the land it held from ${nationName(world, loserId)}: ${names()}.`,
+  ), [winnerId, loserId]);
+  if (!remaining.length) eliminate(world, loserId, winnerId);
+  else if (annexed.includes(loser.homeId)) {
+    loser.homeId = (remaining.filter((t) => t.originalOwnerId === loserId).sort((a, b) => b.gdp - a.gdp)[0] ?? remaining[0]).id;
+  }
+  return annexed;
 }
 
 function eliminate(world: World, loserId: string, victorId: string): void {

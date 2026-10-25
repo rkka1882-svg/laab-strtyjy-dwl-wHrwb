@@ -289,20 +289,18 @@ test('the player can surrender a losing war: half the treasury goes as spoils an
   assert.equal(again.ok, false, 'no surrender once the war has ended');
 });
 
-test('a collapsing AI at war sues for peace or surrenders instead of fighting forever', () => {
+test('a collapsing AI never surrenders: the war goes on until it is wiped out', () => {
   const world = fresh('682');
   declareWar(world, '682', '887');
   world.tick = 10;
-  // دمر جيش اليمن بالكامل: القوة الصفر تستدعي طلب استسلام خلال أسابيع قليلة
   world.nations['887'].inventory = {};
-  let ended = false;
-  for (let week = 0; week < 40 && !ended; week += 1) {
+  for (let week = 0; week < 40; week += 1) {
     world.tick += 1;
     advanceOperations(world);
     aiTick(world);
-    ended = !isAtWar(world, '682', '887');
   }
-  assert.ok(ended, 'the hopeless war does not drag on once the army is gone');
+  assert.ok(isAtWar(world, '682', '887'), 'no capitulation ends the war');
+  assert.equal(world.territories['887'].ownerId, '887', 'and no land changes hands without a battle');
 });
 
 test('peace offers from the AI end the bilateral war without deleting allied wars', () => {

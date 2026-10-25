@@ -43,19 +43,19 @@ export const OIL: Record<string, [number, number]> = {
 
 /** Strategic waterways and the weekly fee income their owner collects at level 0, in millions of USD. */
 export const CHOKEPOINTS: Record<string, { name: string; nameEn?: string; base: number }> = {
-  '818': { name: 'قناة السويس', nameEn: 'Suez Canal', base: 115 },
-  '591': { name: 'قناة بنما', nameEn: 'Panama Canal', base: 60 },
-  '702': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 40 },
-  '458': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 15 },
-  '360': { name: 'مضيق ملقا', nameEn: 'Strait of Malacca', base: 10 },
-  '792': { name: 'مضيق البوسفور', nameEn: 'Bosporus', base: 15 },
-  '887': { name: 'باب المندب', nameEn: 'Bab el-Mandeb', base: 8 },
-  '262': { name: 'باب المندب', nameEn: 'Bab el-Mandeb', base: 6 },
-  '512': { name: 'مضيق هرمز', nameEn: 'Strait of Hormuz', base: 10 },
-  '364': { name: 'مضيق هرمز', nameEn: 'Strait of Hormuz', base: 10 },
-  '208': { name: 'المضائق الدنماركية', nameEn: 'Danish Straits', base: 8 },
-  '504': { name: 'مضيق جبل طارق', nameEn: 'Strait of Gibraltar', base: 8 },
-  '724': { name: 'مضيق جبل طارق', nameEn: 'Strait of Gibraltar', base: 8 },
+  '818': { name: 'القناة الكبرى', nameEn: 'Grand Canal', base: 115 },
+  '591': { name: 'قناة البرزخ', nameEn: 'Isthmus Canal', base: 60 },
+  '702': { name: 'مضيق التوابل', nameEn: 'Spice Strait', base: 40 },
+  '458': { name: 'مضيق التوابل', nameEn: 'Spice Strait', base: 15 },
+  '360': { name: 'مضيق التوابل', nameEn: 'Spice Strait', base: 10 },
+  '792': { name: 'مضيق المعبر', nameEn: 'Crossing Strait', base: 15 },
+  '887': { name: 'البوابة الجنوبية', nameEn: 'Southern Gate', base: 8 },
+  '262': { name: 'البوابة الجنوبية', nameEn: 'Southern Gate', base: 6 },
+  '512': { name: 'مضيق الخليج', nameEn: 'Gulf Strait', base: 10 },
+  '364': { name: 'مضيق الخليج', nameEn: 'Gulf Strait', base: 10 },
+  '208': { name: 'مضائق الشمال', nameEn: 'Northern Sounds', base: 8 },
+  '504': { name: 'مضيق الأعمدة', nameEn: 'Pillar Strait', base: 8 },
+  '724': { name: 'مضيق الأعمدة', nameEn: 'Pillar Strait', base: 8 },
 };
 
 /** Aviation hub strength: how much landing and transit traffic an airport upgrade attracts. */

@@ -19,6 +19,7 @@ import {
   nationHasCoast,
 } from './world';
 import { heldShare } from './holds';
+import { cedeOccupiedLand } from './combat';
 import type { ActionResult, Proposal, UnitId, World } from './types';
 
 const MAX_INTEL_PARTNERS = 3;
@@ -265,6 +266,9 @@ export function capitulate(world: World, loserId: string, winnerId: string): voi
   const tribute = Math.max(0, Math.round(loser.treasury * 0.5));
   loser.treasury -= tribute;
   winner.treasury += tribute;
+  // The land the winner already holds is ceded with the surrender, not handed back.
+  cedeOccupiedLand(world, loserId, winnerId);
+  if (!loser.alive) return;
   for (const claim of world.repairClaims) {
     if (claim.status !== 'pending') continue;
     if (

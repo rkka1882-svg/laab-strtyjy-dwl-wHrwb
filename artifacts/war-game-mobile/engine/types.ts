@@ -213,6 +213,8 @@ export type Doctrine = 'balanced' | 'shock' | 'fortress' | 'airpower' | 'bluewat
 export type Nation = {
   id: string;
   name: string;
+  /** The name its commander gave the nation; shown in place of the region's fictional name. */
+  customName?: string;
   alive: boolean;
   homeId: string;
   /** War chest in millions of USD. */

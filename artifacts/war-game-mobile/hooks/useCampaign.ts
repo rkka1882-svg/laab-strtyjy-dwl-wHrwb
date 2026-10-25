@@ -5,14 +5,15 @@ import { AppState } from 'react-native';
 import { COUNTRIES } from '@/constants/game';
 import { mapBusy } from './mapActivity';
 import {
-  advanceWeeks,
   catchUp,
+  cloneWorld,
   createWorld,
   dueTicks,
   migrateWorld,
   registerCountries,
   runCommand,
   setClock as setWorldClock,
+  weekSteps,
   type ActionResult,
   type ClockMode,
   type CommandArgs,
@@ -29,6 +30,11 @@ const CATCH_UP_CHUNK = 4;
 const CLOCK_POLL_MS = 20_000;
 const SAVE_DELAY_MS = 1500;
 const SAVE_INTERVAL_MS = 15_000;
+/**
+ * A week is simulated in slices of at most this long, with the screen drawn and touches handled
+ * between them. Run in one block a week took 0.2–1.5 s on a phone and froze the game every week.
+ */
+const SLICE_MS = 8;
 
 export type Toast = { text: string; ok: boolean; id: number };
 
@@ -76,7 +82,8 @@ export type Campaign = {
   toast: Toast | null;
   saveError: boolean;
   prepare: (difficulty: Difficulty) => void;
-  start: (playerId: string) => void;
+  /** Starts a campaign as `playerId`, optionally under a name the player chose for the nation. */
+  start: (playerId: string, playerName?: string) => void;
   apply: <T>(result: ActionResult<T>) => ActionResult<T>;
   /** Gives an order as the player's nation; online it also goes to the match server. */
   act: <K extends CommandName>(name: K, ...args: CommandArgs<K>) => CommandResult<K>;
@@ -111,18 +118,70 @@ export function useCampaign(): Campaign {
   const [speed, setSpeedState] = useState<Speed>('normal');
   const worldRef = useRef<World | null>(null);
   const runningRef = useRef(false);
+  // A week being simulated in slices: orders given meanwhile are replayed on it when it lands,
+  // and a new or reloaded campaign (a new generation) throws it away.
+  const weekInFlight = useRef(false);
+  const weekGeneration = useRef(0);
+  const pendingEdits = useRef<((world: World) => World)[]>([]);
 
   const setWorld = useCallback((next: World | null) => {
     worldRef.current = next;
     setWorldState(next);
   }, []);
 
+  /** Replaces the campaign outright (load, new game): any week still being simulated is dropped. */
+  const replaceWorld = useCallback((next: World | null) => {
+    weekGeneration.current += 1;
+    weekInFlight.current = false;
+    pendingEdits.current = [];
+    setWorld(next);
+  }, [setWorld]);
+
+  /** Remembers a change made to the shown world so the week in flight lands with it too. */
+  const replayOnWeek = useCallback((edit: (world: World) => World) => {
+    if (weekInFlight.current) pendingEdits.current.push(edit);
+  }, []);
+
+  /** Simulates one week a slice at a time and shows it when done; `onDone` runs either way. */
+  const runWeek = useCallback((onDone?: () => void) => {
+    const current = worldRef.current;
+    if (!current || weekInFlight.current || runningRef.current) {
+      onDone?.();
+      return;
+    }
+    weekInFlight.current = true;
+    pendingEdits.current = [];
+    const generation = weekGeneration.current;
+    const next = cloneWorld(current);
+    const steps = weekSteps(next);
+    const pump = () => {
+      if (generation !== weekGeneration.current) {
+        onDone?.();
+        return;
+      }
+      const deadline = Date.now() + SLICE_MS;
+      while (Date.now() < deadline) {
+        if (!steps.next().done) continue;
+        next.lastTickAt = Date.now();
+        let landed = next;
+        for (const edit of pendingEdits.current) landed = edit(landed);
+        pendingEdits.current = [];
+        weekInFlight.current = false;
+        setWorld(landed);
+        onDone?.();
+        return;
+      }
+      setTimeout(pump, 0);
+    };
+    pump();
+  }, [setWorld]);
+
   const notify = useCallback((text: string, ok = true) => {
     setToast({ text, ok, id: Date.now() });
   }, []);
 
   const runClock = useCallback(async () => {
-    if (runningRef.current || !worldRef.current) return;
+    if (runningRef.current || weekInFlight.current || !worldRef.current) return;
     let remaining = dueTicks(worldRef.current, Date.now());
     if (!remaining) return;
     runningRef.current = true;
@@ -149,7 +208,7 @@ export function useCampaign(): Campaign {
       .then((raw) => {
         if (!active) return;
         const saved = parseSave(raw);
-        setWorld(saved);
+        replaceWorld(saved);
         if (saved) {
           setDifficulty(saved.difficulty);
           if (saved.clock === 'manual') setSpeedState('paused');
@@ -164,7 +223,7 @@ export function useCampaign(): Campaign {
     return () => {
       active = false;
     };
-  }, [setWorld]);
+  }, [replaceWorld]);
 
   // Serialising the whole world blocks the JS thread for a moment on a phone, and the running
   // clock changes the world every few seconds: write at most every SAVE_INTERVAL_MS, after
@@ -174,8 +233,12 @@ export function useCampaign(): Campaign {
   useEffect(() => {
     if (!loaded || saveTimer.current) return;
     const wait = Math.max(SAVE_DELAY_MS, lastSaveAt.current + SAVE_INTERVAL_MS - Date.now());
+    // Safari (web) has no requestIdleCallback; without it the save would throw and never run again.
+    const whenIdle = typeof requestIdleCallback === 'function'
+      ? (run: () => void) => requestIdleCallback(run, { timeout: 1000 })
+      : (run: () => void) => setTimeout(run, 0);
     saveTimer.current = setTimeout(() => {
-      requestIdleCallback(() => {
+      whenIdle(() => {
         saveTimer.current = null;
         lastSaveAt.current = Date.now();
         const current = worldRef.current;
@@ -183,7 +246,7 @@ export function useCampaign(): Campaign {
           ? AsyncStorage.setItem(SAVE_KEY, JSON.stringify(current))
           : AsyncStorage.removeItem(SAVE_KEY);
         write.then(() => setSaveError(false)).catch(() => setSaveError(true));
-      }, { timeout: 1000 });
+      });
     }, wait);
   }, [loaded, world]);
   useEffect(() => () => {
@@ -216,17 +279,17 @@ export function useCampaign(): Campaign {
   const prepare = useCallback(
     (next: Difficulty) => {
       setDifficulty(next);
-      setWorld(null);
+      replaceWorld(null);
     },
-    [setWorld],
+    [replaceWorld],
   );
 
   const start = useCallback(
-    (playerId: string) => {
+    (playerId: string, playerName?: string) => {
       const seed = Math.floor(Math.random() * 2 ** 31);
-      setWorld(createWorld(COUNTRIES, { playerId, seed, difficulty }));
+      replaceWorld(createWorld(COUNTRIES, { playerId, playerName, seed, difficulty }));
     },
-    [difficulty, setWorld],
+    [difficulty, replaceWorld],
   );
 
   const apply = useCallback(
@@ -241,23 +304,24 @@ export function useCampaign(): Campaign {
   const act = useCallback(
     <K extends CommandName>(name: K, ...args: CommandArgs<K>): CommandResult<K> => {
       const current = worldRef.current!;
-      return apply<unknown>(runCommand(current, current.playerId ?? '', name, args)) as CommandResult<K>;
+      const result = apply<unknown>(runCommand(current, current.playerId ?? '', name, args)) as CommandResult<K>;
+      // The same order is given again on the week being simulated, so it is not lost when that lands.
+      if (result.ok) replayOnWeek((world) => runCommand(world, world.playerId ?? '', name, args).world);
+      return result;
     },
-    [apply],
+    [apply, replayOnWeek],
   );
 
-  const advance = useCallback(() => {
-    if (!worldRef.current || runningRef.current) return;
-    setWorld(advanceWeeks(worldRef.current, 1));
-  }, [setWorld]);
+  const advance = useCallback(() => runWeek(), [runWeek]);
 
   const setClock = useCallback(
     (mode: ClockMode) => {
       if (!worldRef.current) return;
       setWorld(setWorldClock(worldRef.current, mode));
+      replayOnWeek((world) => setWorldClock(world, mode));
       notify(mode === 'realtime' ? tr('الوقت الحقيقي: أسبوع كل 15 دقيقة.', 'Real time: one week every 15 minutes.') : tr('الوقت اليدوي: تقدّم بزر الأسبوع التالي.', 'Manual time: advance with the next-week button.'));
     },
-    [notify, setWorld],
+    [notify, setWorld, replayOnWeek],
   );
 
   const dismissToast = useCallback(() => setToast(null), []);
@@ -268,7 +332,9 @@ export function useCampaign(): Campaign {
     // Each week is scheduled after the previous one was simulated and drawn, so a slow phone
     // stretches the week instead of piling up ticks and freezing the screen mid-war.
     let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
     const step = () => {
+      if (stopped) return;
       // The player is moving the map: keep the gesture smooth and run the week right after.
       if (mapBusy()) {
         timer = setTimeout(step, 250);
@@ -276,20 +342,28 @@ export function useCampaign(): Campaign {
       }
       const current = worldRef.current;
       const started = Date.now();
-      if (current?.playerId && !current.winnerId && !runningRef.current) setWorld(advanceWeeks(current, 1));
-      timer = setTimeout(() => requestAnimationFrame(step), Math.max(150, interval - (Date.now() - started)));
+      const scheduleNext = () => {
+        if (!stopped) timer = setTimeout(() => requestAnimationFrame(step), Math.max(150, interval - (Date.now() - started)));
+      };
+      if (current?.playerId && !current.winnerId) runWeek(scheduleNext);
+      else scheduleNext();
     };
     timer = setTimeout(step, interval);
-    return () => clearTimeout(timer);
-  }, [loaded, speed, setWorld]);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [loaded, speed, runWeek]);
 
   const setSpeed = useCallback(
     (next: Speed) => {
       setSpeedState(next);
       const current = worldRef.current;
-      if (current) setWorld(setWorldClock(current, next === 'paused' ? 'manual' : 'realtime'));
+      const mode = next === 'paused' ? 'manual' : 'realtime';
+      if (current) setWorld(setWorldClock(current, mode));
+      replayOnWeek((world) => setWorldClock(world, mode));
     },
-    [setWorld],
+    [setWorld, replayOnWeek],
   );
 
   return {

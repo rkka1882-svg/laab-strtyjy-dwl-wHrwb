@@ -1,10 +1,17 @@
 import { pair } from '../i18n';
 import type { Alliance } from '../types';
+import { NATION_NAMES } from './fiction';
+
+function pactName(a: string, b: string): string {
+  const [arA, enA] = NATION_NAMES[a];
+  const [arB, enB] = NATION_NAMES[b];
+  return pair(`معاهدة ${arA} و${arB}`, `${enA}–${enB} Treaty`);
+}
 
 export const ALLIANCES_2020: Alliance[] = [
   {
     id: 'nato',
-    name: pair('حلف الناتو', 'NATO'),
+    name: pair('حلف الشمال', 'Northern Accord'),
     kind: 'bloc',
     members: [
       '840', '124', '826', '250', '276', '380', '724', '620', '528', '056',
@@ -14,22 +21,22 @@ export const ALLIANCES_2020: Alliance[] = [
   },
   {
     id: 'csto',
-    name: pair('منظمة معاهدة الأمن الجماعي', 'CSTO'),
+    name: pair('الميثاق الشرقي', 'Eastern Compact'),
     kind: 'bloc',
     members: ['643', '112', '051', '398', '417', '762'],
   },
   {
     id: 'gcc',
-    name: pair('مجلس التعاون الخليجي', 'Gulf Cooperation Council'),
+    name: pair('مجلس الساحل', 'Coastal Council'),
     kind: 'bloc',
     members: ['682', '784', '414', '634', '048', '512'],
   },
-  { id: 'us-jp', name: pair('معاهدة الأمن الأمريكية اليابانية', 'US–Japan Security Treaty'), kind: 'pact', members: ['840', '392'] },
-  { id: 'us-kr', name: pair('معاهدة الدفاع الأمريكية الكورية', 'US–Korea Defense Treaty'), kind: 'pact', members: ['840', '410'] },
-  { id: 'anzus', name: pair('معاهدة أنزوس', 'ANZUS Treaty'), kind: 'pact', members: ['840', '036'] },
-  { id: 'us-ph', name: pair('معاهدة الدفاع الأمريكية الفلبينية', 'US–Philippines Defense Treaty'), kind: 'pact', members: ['840', '608'] },
-  { id: 'cn-kp', name: pair('معاهدة الصداقة الصينية الكورية', 'Sino–North Korean Friendship Treaty'), kind: 'pact', members: ['156', '408'] },
-  { id: 'ir-sy', name: pair('اتفاق الدفاع الإيراني السوري', 'Iran–Syria Defence Pact'), kind: 'pact', members: ['364', '760'] },
+  { id: 'us-jp', name: pactName('840', '392'), kind: 'pact', members: ['840', '392'] },
+  { id: 'us-kr', name: pactName('840', '410'), kind: 'pact', members: ['840', '410'] },
+  { id: 'anzus', name: pactName('840', '036'), kind: 'pact', members: ['840', '036'] },
+  { id: 'us-ph', name: pactName('840', '608'), kind: 'pact', members: ['840', '608'] },
+  { id: 'cn-kp', name: pactName('156', '408'), kind: 'pact', members: ['156', '408'] },
+  { id: 'ir-sy', name: pactName('364', '760'), kind: 'pact', members: ['364', '760'] },
 ];
 
 /** Non-default 2020 bilateral relations on a −100…100 scale. */

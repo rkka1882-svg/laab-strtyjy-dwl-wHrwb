@@ -5,6 +5,7 @@ import {
   advanceWeeks,
   combatMultiplier,
   createWorld,
+  declareWar,
   deliverProduction,
   economyTick,
   nationGdp,
@@ -158,4 +159,14 @@ test('sustained production pauses when the treasury cannot cover a unit and resu
   assert.equal(order.delivered, 2, 'delivery resumes once the treasury can pay');
   assert.equal(order.paused, false);
   assert.equal(next.nations['792'].treasury, 1000 - 2 * 5);
+});
+
+test('a long war never leaves any treasury below zero, even from a broke start', () => {
+  const world = fresh();
+  for (const nation of Object.values(world.nations)) nation.treasury = nation.id === '682' ? -5000 : nation.treasury;
+  declareWar(world, '682', '364');
+  const later = advanceWeeks(world, 40);
+  for (const nation of Object.values(later.nations)) {
+    assert.ok(nation.treasury >= 0, `${nation.id} ended at ${nation.treasury}`);
+  }
 });

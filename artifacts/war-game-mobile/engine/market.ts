@@ -260,7 +260,7 @@ function shipRemaining(world: World, offer: ArmsOffer): void {
   if (!seller?.alive || isAtWar(world, offer.sellerId, offer.buyerId)) {
     const refund = (offer.total * left) / offer.quantity;
     buyer.treasury += refund;
-    if (seller?.alive) seller.treasury -= refund;
+    if (seller?.alive) seller.treasury = Math.max(0, seller.treasury - refund);
     offer.remaining = undefined;
     if (involvesPlayer(world, offer)) logEvent(world, 'market', () => tr(
       `توقفت شحنات ${UNITS[offer.unitId].name} من ${nationName(world, offer.sellerId)}؛ أُعيد ثمن ${left} وحدة لم تصل.`,

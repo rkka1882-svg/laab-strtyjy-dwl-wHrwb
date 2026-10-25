@@ -5,6 +5,7 @@ export * from './world';
 export * from './geography';
 export * from './power';
 export * from './economy';
+export * from './housekeeping';
 export * from './production';
 export * from './research';
 export * from './combat';

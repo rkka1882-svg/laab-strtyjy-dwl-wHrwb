@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChronicleTab } from '@/components/campaign/ChronicleTab';
 import { BattleReportSheet, DeploySheet, type LaunchPin } from '@/components/campaign/DeploySheet';
@@ -26,6 +26,10 @@ import {
   commandExplanation,
   militaryPower,
   nationGdp,
+  cleanNationName,
+  countryName,
+  countryNameEn,
+  NATION_NAME_MAX,
   nationName,
   playerDefeated,
   powerStandings,
@@ -49,7 +53,7 @@ import { VICTORY_REWARD, type Wallet } from '@/hooks/useWallet';
 import { CountryPanel, Tile } from './CountryPanel';
 import { EconomyPanel } from './EconomyPanel';
 import { GameMap } from './GameMap';
-import { NationFlag, nationFlagEmoji } from './NationFlag';
+import { NationFlag } from './NationFlag';
 import { WarOverlay, holderAt } from './WarOverlay';
 import { ChatButton, ChatSheet } from './OnlineChat';
 import { borderPoint } from './geometry';
@@ -199,10 +203,11 @@ function FloatingPanel({ children, onClose }: { children: ReactNode; onClose: ()
   );
 }
 
-function HudStat({ icon, value, tone }: { icon: IconName; value: string; tone?: string }) {
+/** A HUD figure in a fixed-width slot, so weekly changes in its digits never shift the bar. */
+function HudStat({ icon, value, tone, width }: { icon: IconName; value: string; tone?: string; width: number }) {
   const colors = useColors();
   return (
-    <View style={styles.hudStat}>
+    <View style={[styles.hudStat, { width }]}>
       <Ionicons name={icon} size={13} color={tone ?? colors.mutedForeground} />
       <Text style={[styles.hudStatText, { color: tone ?? colors.foreground }]} numberOfLines={1}>
         {value}
@@ -216,10 +221,10 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
   const layout = useLayout();
   const playerId = world.playerId!;
   const nation = world.nations[playerId];
-  const playerFlag = nationFlagEmoji(playerId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const spectating = !!campaign.online?.spectating;
   // Out of the match: only the standings and the log stay, to follow the war.
   const menus = spectating ? MENUS.filter((item) => item.key === 'diplomacy' || item.key === 'log') : MENUS;
@@ -524,21 +529,40 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
           </Pressable>
           {layout.landscape ? menuButtons : null}
           <View style={styles.hudStats}>
-            <HudStat icon="pie-chart" value={`${percent(share)} / ${percent(VICTORY_SHARE, 0)}`} tone={colors.success} />
-            {layout.wide ? <HudStat icon="water" value={`${world.oilPrice.toFixed(0)}$`} tone={colors.warning} /> : null}
-            <HudStat icon="shield" value={power(militaryPower(world, playerId))} />
-            {layout.wide ? <HudStat icon="trending-up" value={money(nationGdp(world, playerId))} /> : null}
-            <HudStat icon="cash" value={money(nation.treasury)} tone={colors.primary} />
+            <HudStat icon="pie-chart" value={`${percent(share)} / ${percent(VICTORY_SHARE, 0)}`} tone={colors.success} width={88} />
+            {layout.wide ? <HudStat icon="water" value={`${world.oilPrice.toFixed(0)}$`} tone={colors.warning} width={46} /> : null}
+            <HudStat icon="shield" value={power(militaryPower(world, playerId))} width={56} />
+            {layout.wide ? <HudStat icon="trending-up" value={money(nationGdp(world, playerId))} width={108} /> : null}
+            <HudStat icon="cash" value={money(nation.treasury)} tone={colors.primary} width={108} />
           </View>
           <Pressable onPress={() => setFocus({ key: `home-${Date.now()}`, ids: homeIds })} style={styles.hudTitle}>
-            <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
-              {playerFlag ? `${playerFlag} ` : ''}{nationName(world, playerId)}
-            </Text>
+            <View style={styles.hudNameRow}>
+              <NationFlag nationId={playerId} size={18} />
+              <Text style={[styles.hudNation, styles.hudNameText, { color: colors.foreground }]} numberOfLines={1}>
+                {nationName(world, playerId)}
+              </Text>
+              {spectating ? null : (
+                <Pressable onPress={() => setRenaming(true)} hitSlop={10} accessibilityLabel={tr('إعادة تسمية الدولة', 'Rename your nation')}>
+                  <Ionicons name="pencil" size={12} color={colors.mutedForeground} />
+                </Pressable>
+              )}
+            </View>
             <Text style={[styles.hudDate, { color: colors.mutedForeground }]}>{dateLabel(world.tick)}</Text>
           </Pressable>
         </View>
         {layout.landscape ? null : <View style={[styles.hudRow, styles.hudMenuRow, { borderColor: colors.border }]}>{menuButtons}</View>}
       </View>
+
+      {renaming ? (
+        <RenameSheet
+          current={nation.customName ?? ''}
+          placeholder={tr(countryName(playerId), countryNameEn(playerId))}
+          onClose={() => setRenaming(false)}
+          onSave={(name) => {
+            if (campaign.act('renameNation', name).ok) setRenaming(false);
+          }}
+        />
+      ) : null}
 
       {selectedId && !attackTarget ? (
         <FloatingPanel onClose={() => setSelectedId(null)}>
@@ -688,6 +712,41 @@ function useNow(active: boolean): number {
   return now;
 }
 
+/** Free-text name the player gives their nation; empty keeps the region's own name. */
+function NameField({ value, onChange, placeholder }: { value: string; onChange: (next: string) => void; placeholder: string }) {
+  const colors = useColors();
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('سمِّ دولتك (اختياري)', 'Name your nation (optional)')}</Text>
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={colors.mutedForeground}
+        maxLength={NATION_NAME_MAX}
+        autoCorrect={false}
+        returnKeyType="done"
+        style={[styles.nameInput, { color: colors.foreground, borderColor: colors.border, textAlign: isArabic() ? 'right' : 'left' }]}
+      />
+    </View>
+  );
+}
+
+function RenameSheet({ current, placeholder, onClose, onSave }: {
+  current: string;
+  placeholder: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}) {
+  const [value, setValue] = useState(current);
+  return (
+    <Sheet centered visible title={tr('اسم دولتك', 'Your nation\'s name')} onClose={onClose}
+      footer={<Button icon="checkmark" label={tr('حفظ', 'Save')} onPress={() => onSave(value)} />}>
+      <NameField value={value} onChange={setValue} placeholder={placeholder} />
+    </Sheet>
+  );
+}
+
 function clock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
@@ -701,6 +760,7 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
   const [selectedId, setSelectedId] = useState<string | null>('682');
   const [randomOpen, setRandomOpen] = useState(false);
   const [bid, setBid] = useState(0);
+  const [customName, setCustomName] = useState('');
   const [sending, setSending] = useState(false);
   const now = useNow(!!online);
   const takenBy = online?.takenBy;
@@ -746,10 +806,11 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
       return;
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    campaign.start(id);
+    const name = cleanNationName(customName) || nationName(preview, id);
+    campaign.start(id, cleanNationName(customName));
     campaign.notify(cost
-      ? tr(`بدأت قيادة ${nationName(preview, id)} مقابل ${cost} نقطة.`, `You now lead ${nationName(preview, id)} for ${cost} points.`)
-      : tr(`بدأت قيادة ${nationName(preview, id)}.`, `You now lead ${nationName(preview, id)}.`));
+      ? tr(`بدأت قيادة ${name} مقابل ${cost} نقطة.`, `You now lead ${name} for ${cost} points.`)
+      : tr(`بدأت قيادة ${name}.`, `You now lead ${name}.`));
   }
 
   return (
@@ -764,10 +825,10 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
         )}
         <View style={styles.hudStats}>
           {online ? (
-            <HudStat icon="people" value={`${online.players.filter((p) => p.countryId).length}/${online.players.length}`} tone={colors.success} />
+            <HudStat icon="people" value={`${online.players.filter((p) => p.countryId).length}/${online.players.length}`} tone={colors.success} width={48} />
           ) : null}
-          {online && drafting ? <HudStat icon="timer-outline" value={clock(online.choosingEndsAt - now)} tone={colors.warning} /> : null}
-          <HudStat icon="diamond" value={tr(`${wallet.points} نقطة`, `${wallet.points} pts`)} tone={colors.warning} />
+          {online && drafting ? <HudStat icon="timer-outline" value={clock(online.choosingEndsAt - now)} tone={colors.warning} width={56} /> : null}
+          <HudStat icon="diamond" value={tr(`${wallet.points} نقطة`, `${wallet.points} pts`)} tone={colors.warning} width={84} />
         </View>
         <View style={styles.hudTitle}>
           <Text style={[styles.hudNation, { color: colors.foreground }]} numberOfLines={1}>
@@ -789,7 +850,7 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
       {nation && nationId ? (
         <FloatingPanel onClose={() => setSelectedId(null)}>
           <View style={[ui.row, { paddingEnd: 34 }]}>
-            <NationFlag nationId={nationId} size={34} fontSize={24} />
+            <NationFlag nationId={nationId} size={34} />
             <Text style={[ui.strong, { color: '#E8EEF6', fontSize: 15 }]} numberOfLines={1}>{nationName(preview, nationId)}</Text>
             <Pill label={price ? tr(`${price} نقطة`, `${price} pts`) : tr('مجانية', 'Free')} color={price ? colors.warning : colors.success} />
           </View>
@@ -799,6 +860,9 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
             <Tile icon="cash" value={percent(nation.milShare)} label={tr('الإنفاق العسكري', 'Military spending')} />
             <Tile icon="map" value={String(territoriesOf(preview, nationId).length)} label={tr('الأقاليم', 'Territories')} />
           </View>
+          {online ? null : (
+            <NameField value={customName} onChange={setCustomName} placeholder={nationName(preview, nationId)} />
+          )}
           <Button
             label={chosen === nationId
               ? tr('دولتك في هذه المباراة', 'Your nation in this match')
@@ -983,10 +1047,14 @@ const styles = StyleSheet.create({
   onlineCount: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
   hudStats: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
   hudStat: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  hudStatText: { fontSize: 12, fontWeight: '800' },
-  hudTitle: { alignItems: 'flex-start', maxWidth: 160 },
+  hudStatText: { flexShrink: 1, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  // Fixed width: the date's month name changes length every few weeks and would push the stats.
+  hudTitle: { alignItems: 'flex-start', width: 150 },
   hudNation: { fontSize: 14, fontWeight: '800' },
-  hudDate: { fontSize: 10 },
+  hudNameRow: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
+  hudNameText: { flexShrink: 1 },
+  nameInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontWeight: '700', backgroundColor: 'rgba(255,255,255,0.05)' },
+  hudDate: { fontSize: 10, fontVariant: ['tabular-nums'] },
   hudMerged: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
   hudRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
   hudMenuRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 3 },

@@ -49,7 +49,7 @@ import {
 } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import { GrowthFactors } from './GrowthFactors';
-import { NationFlag, nationFlagEmoji } from './NationFlag';
+import { NationFlag } from './NationFlag';
 import { SupportSheet } from './SupportSheet';
 import type { Campaign } from '@/hooks/useCampaign';
 
@@ -292,7 +292,6 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
     ? Object.values(recentBattle.defenderLosses ?? {}).reduce((n, v) => n + (v ?? 0), 0)
     : 0;
   const tone = mine ? colors.landPlayer : atWar ? colors.destructive : allied ? colors.landAlly : MUTED;
-  const flag = nationFlagEmoji(owner.id);
   // Online: another commander leads this nation.
   const commander = mine ? undefined : campaign.online?.players.find((player) => player.countryId === owner.id && !player.eliminated);
   const relationText = mine ? tr('دولتك', 'Yours')
@@ -318,13 +317,7 @@ export function CountryPanel({ campaign, world, territoryId, zone, onAttack, onT
     <View style={{ gap: 7 }}>
       {/* الصف الأول: الاسم والحالة وصفات الأرض بأيقونات. */}
       <View style={styles.header}>
-        {flag ? (
-          <NationFlag nationId={owner.id} size={30} fontSize={21} border={tone} />
-        ) : (
-          <View style={[styles.mark, { backgroundColor: tone }]}>
-            <Glyph name={mine ? 'flag' : atWar ? 'fire' : allied ? 'shield-check' : 'map-marker'} size={15} color="#FFFFFF" />
-          </View>
-        )}
+        <NationFlag nationId={owner.id} size={30} border={tone} />
         <View style={{ flexShrink: 1 }}>
           {/* أرض مضمومة لم تعد دولة: تظهر باسم الدولة التي ضمّتها فقط. */}
           <Text style={styles.name} numberOfLines={1}>{occupied ? nationName(world, owner.id) : placeName(world, territoryId)}</Text>

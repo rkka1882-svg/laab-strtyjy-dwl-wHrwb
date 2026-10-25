@@ -5,7 +5,7 @@ import { WEEKS_PER_YEAR } from './calendar';
 import { attackMode, availableTargets, committedForce, previewBattle } from './combat';
 import { chooseStrategy } from './commander';
 import { MAX_CONCURRENT_OPERATIONS, queueOperation } from './operations';
-import { allianceScore, capitulate, endWar, formPact, peaceAcceptable } from './diplomacy';
+import { allianceScore, endWar, formPact, peaceAcceptable } from './diplomacy';
 import { weeklyIncome } from './economy';
 import { aiInvest } from './investments';
 import { sellWarBonds, warBondsBlocker } from './wareconomy';
@@ -209,20 +209,7 @@ function wageWar(world: World, nation: Nation): void {
       }
     }
 
-    // انهيار حاسم: جيش معدوم وأرض مفقودة تعني استسلاماً رسمياً ينهي الحرب فوراً.
-    if (!isHuman(world, nation.id) && weeks >= 4) {
-      const myPower = militaryPower(world, nation.id);
-      const theirPower = militaryPower(world, enemyId);
-      if (theirPower > 50 && myPower < theirPower * 0.22) {
-        const lostHomeland = Object.values(world.territories).some(
-          (territory) => territory.originalOwnerId === nation.id && territory.ownerId !== nation.id,
-        );
-        if ((lostHomeland || myPower < theirPower * 0.1) && chance(world, 0.25)) {
-          capitulate(world, nation.id, enemyId);
-          continue;
-        }
-      }
-    }
+    // No automatic surrender: a beaten nation fights on until it is wiped off the map.
 
     // رد فعل على الغزو: إن دخل العدو أرضها تعلن التعبئة العامة غالباً، لا عند فارق القوة فقط.
     const invaded = Object.values(world.territories).some(
@@ -357,11 +344,25 @@ function seekAllies(world: World, nation: Nation): void {
 }
 
 export function aiTick(world: World): void {
+  for (const _ of aiTickSteps(world)) { /* run every nation at once */ }
+}
+
+/** AI nations decided between two yields: small enough that a phone never stalls a frame long. */
+const AI_NATIONS_PER_STEP = 6;
+
+/**
+ * The weekly AI, a few nations at a time: the caller may yield to the screen between steps.
+ * The order and the random draws are exactly those of a single pass.
+ */
+export function* aiTickSteps(world: World): Generator<void, void, void> {
   const order = Object.values(world.nations)
     .filter((nation) => nation.alive && !isHuman(world, nation.id))
     .map((nation) => ({ nation, key: random(world) }))
     .sort((a, b) => a.key - b.key);
+  let done = 0;
   for (const { nation } of order) {
+    if (done > 0 && done % AI_NATIONS_PER_STEP === 0) yield;
+    done += 1;
     if (!nation.alive) continue;
     // A government short of money for its war borrows from its citizens.
     if (enemiesOf(world, nation.id).length && nation.treasury < weeklyIncome(world, nation) * 8

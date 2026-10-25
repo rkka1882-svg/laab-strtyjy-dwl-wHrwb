@@ -1,4 +1,5 @@
 import { tr } from '@/engine/i18n';
+import { NATION_NAMES } from '@/engine/data/fiction';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -68,7 +69,7 @@ const CountryShape = memo(function CountryShape({
       stroke={stroke}
       strokeWidth={strokeWidth}
       onPress={() => onSelect(country)}
-      accessibilityLabel={country.name}
+      accessibilityLabel={NATION_NAMES[country.id] ? tr(...NATION_NAMES[country.id]) : undefined}
     />
   );
 });

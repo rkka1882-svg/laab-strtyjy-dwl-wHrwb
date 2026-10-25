@@ -145,6 +145,11 @@ export function withdrawOperation(world: World, operationId: string): ActionResu
 export function advanceOperations(world: World): void {
   for (const op of world.operations ?? []) {
     if (op.status !== 'active') continue;
+    // The land came to us without a final battle (the enemy surrendered and ceded it).
+    if (world.territories[op.territoryId]?.ownerId === op.attackerId) {
+      finish(world, op, bi(() => tr('انتهت العملية بالسيطرة على الإقليم', 'Operation ended with the territory taken')));
+      continue;
+    }
     if (!world.nations[op.attackerId]?.alive || !world.nations[op.defenderId]?.alive ||
         world.territories[op.territoryId]?.ownerId !== op.defenderId || !isAtWar(world, op.attackerId, op.defenderId)) {
       finish(world, op, bi(() => tr('توقفت العملية بسبب انتهاء الحرب أو تغير السيطرة', 'Operation stopped: the war ended or control changed')), true);

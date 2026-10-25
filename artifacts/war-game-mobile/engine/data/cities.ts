@@ -1,4 +1,5 @@
 import { tr } from '../i18n';
+import { CAPITAL_NAMES, PORT_NAMES } from './fiction';
 
 export type City = { name: string; nameEn?: string; lon: number; lat: number };
 
@@ -217,8 +218,15 @@ export const PORTS: Record<string, City> = {
   '246': { name: 'ميناء هلسنكي', nameEn: 'Port of Helsinki', lon: 24.95, lat: 60.16 },
 };
 
-// City and port names follow the chosen language.
-for (const city of [...Object.values(CAPITALS), ...Object.values(PORTS)]) {
-  const arabic = city.name;
-  Object.defineProperty(city, 'name', { enumerable: true, get: () => tr(arabic, city.nameEn ?? arabic) });
+// The world is fictional: cities keep their real coordinates but take made-up names,
+// which follow the chosen language.
+for (const [id, city] of Object.entries(CAPITALS)) {
+  const [ar, en] = CAPITAL_NAMES[id] ?? [city.name, city.nameEn ?? city.name];
+  city.nameEn = en;
+  Object.defineProperty(city, 'name', { enumerable: true, get: () => tr(ar, en) });
+}
+for (const [id, city] of Object.entries(PORTS)) {
+  const [ar, en] = PORT_NAMES[id] ?? [city.name, city.nameEn ?? city.name];
+  city.nameEn = `Port of ${en}`;
+  Object.defineProperty(city, 'name', { enumerable: true, get: () => tr(`ميناء ${ar}`, `Port of ${en}`) });
 }

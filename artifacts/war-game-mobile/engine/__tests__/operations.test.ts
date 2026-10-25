@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { NATION_NAMES } from '../data/fiction';
 import {
   CATEGORY_LABELS, INTEGRATION_WEEKS, advanceWeeks, TRUCE_WEEKS, UNITS, nationName, say, setLang, terrainOf, advanceOperations, assetIncome, integration, nationAssetIncome, battleConditions, createWorld, haltOperation, proposeTruce, reinforceOperation, truceWeeks, trucesTick, migrateWorld, militaryPower, operationWeeks,
   previewBattle, startOperation, strategyFit, withdrawOperation, economyTick, type CountryInput, type World,
@@ -360,7 +361,7 @@ test('everything speaks both languages: names, labels and the stored event log',
   assert.match(say(text), /[؀-ۿ]/, 'Arabic while Arabic is chosen');
   setLang('en');
   assert.doesNotMatch(say(text), /[؀-ۿ]/, 'the same stored event reads in English after switching');
-  assert.equal(nationName(started.world, '682'), 'Saudi Arabia');
+  assert.equal(nationName(started.world, '682'), NATION_NAMES['682'][1]);
   assert.equal(UNITS.infantry.name, 'Infantry');
   assert.equal(CATEGORY_LABELS.armor, 'Armour');
   assert.doesNotMatch(terrainOf('887').label, /[؀-ۿ]/);
