@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   CATEGORY_LABELS,
@@ -36,7 +36,12 @@ import {
   assessCommand,
   commandExplanation,
   terrainOf,
+  categoryFit,
+  planForces,
+  FORCE_PLAN_ORDER,
   type AttackPlan,
+  type ForcePlan,
+  type ForcePlanKey,
   type BattleCondition,
   type BattleLogistics,
   type BattleReport,
@@ -53,7 +58,7 @@ import {
 import { UnitIcon } from '@/components/game/unitIcons';
 import { useColors } from '@/hooks/useColors';
 import { count, money, percent, power, unitKind } from './format';
-import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, Slider, ProgressBar, Sheet, ui, type GlyphName } from './ui';
+import { Button, CATEGORY_ICONS, Chip, Glyph, Pill, SKINS, Slider, ProgressBar, Sheet, ui, type GlyphName } from './ui';
 
 const MODE_LABEL = labels({
   direct: ['عبر حدودك', 'Across your border'],
@@ -150,14 +155,14 @@ function IconOption({ icon, label, active, onPress, tone, fit = 'normal' }: {
 }
 
 /** One weapon: icon, name, live "chosen / available", and a drag slider — no +/− buttons, no typing. */
-function UnitSliderRow({ unitId, free, value, committed = 0, onChange }: {
-  unitId: UnitId; free: number; value: number; committed?: number; onChange: (count: number) => void;
+function UnitSliderRow({ unitId, free, value, committed = 0, onChange, nested = false }: {
+  unitId: UnitId; free: number; value: number; committed?: number; onChange: (count: number) => void; nested?: boolean;
 }) {
   const colors = useColors();
   const def = UNITS[unitId];
   const active = value > 0;
   return (
-    <View style={[styles.unitRow, { backgroundColor: colors.card, borderColor: active ? colors.primary : colors.border }]}>
+    <View style={nested ? styles.modelRow : [styles.unitRow, { backgroundColor: colors.card, borderColor: active ? colors.primary : colors.border }]}>
       <View style={ui.row}>
         <UnitIcon unitId={unitId} size={24} color={active ? colors.primary : colors.mutedForeground} />
         <View style={ui.flex}>
@@ -173,6 +178,105 @@ function UnitSliderRow({ unitId, free, value, committed = 0, onChange }: {
       </View>
       {/* Exact units for small stocks, 0.5% steps for large ones. */}
       <Slider value={free ? value / free : 0} step={1 / Math.min(free, 200)} onChange={(v) => onChange(Math.round(v * free))} />
+    </View>
+  );
+}
+
+const PLAN_ICONS: Record<ForcePlanKey, GlyphName> = { lean: 'shield-home', decisive: 'star-four-points', overwhelming: 'lightning-bolt' };
+const PLAN_TITLES = labels<ForcePlanKey>({
+  lean: ['اقتصادي', 'Lean'],
+  decisive: ['موصى به', 'Recommended'],
+  overwhelming: ['ساحق', 'Crushing'],
+});
+const PLAN_HINTS = labels<ForcePlanKey>({
+  lean: ['أقل قوة تكفي للفوز، والباقي يبقى للدفاع عن أرضك', 'Least force that wins; the rest stays home to defend'],
+  decisive: ['تقدم ثابت وخسائر قليلة', 'Steady advance, few losses'],
+  overwhelming: ['أسرع سقوط للإقليم', 'Fastest fall of the territory'],
+});
+
+/** One of the commander's suggested forces: how long it takes, what it costs, how much it sends. */
+function PlanCard({ plan, active, onPress }: { plan: ForcePlan; active: boolean; onPress: () => void }) {
+  const colors = useColors();
+  const title = PLAN_TITLES[plan.key];
+  const gold = SKINS.primary.fill;
+  const tone = !plan.reached ? colors.warning : active ? gold : colors.foreground;
+  // A sliver of a large army would round to "0%"; it still sends real units.
+  const sharePart = plan.share > 0 && plan.share < 0.01 ? '<1%' : percent(plan.share, 0);
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={`${title}: ${PLAN_HINTS[plan.key]}`}
+      style={({ pressed }) => [
+        styles.planCard,
+        { borderColor: active ? gold : colors.border, backgroundColor: active ? 'rgba(221,174,85,0.10)' : colors.card },
+        pressed && !active && { backgroundColor: 'rgba(255,255,255,0.06)' },
+      ]}
+    >
+      <View style={styles.planHead}>
+        <Glyph name={PLAN_ICONS[plan.key]} size={13} color={active ? gold : colors.mutedForeground} />
+        <Text style={[styles.planTitle, { color: active ? gold : colors.foreground }]} numberOfLines={1}>{title}</Text>
+      </View>
+      <Text style={[styles.planBig, { color: tone }]} numberOfLines={1}>
+        {plan.weeks ? tr(`~${count(plan.weeks)} أسبوع`, `~${count(plan.weeks)} wk`) : tr('ضربة', 'Strike')}
+      </Text>
+      <Text style={[styles.planLine, { color: colors.mutedForeground }]} numberOfLines={1}>
+        {tr(`يرسل ${sharePart} من الجيش`, `Sends ${sharePart} of army`)}
+      </Text>
+      <Text style={[styles.planLine, { color: plan.reached ? colors.mutedForeground : colors.warning }]} numberOfLines={1}>
+        {plan.reached
+          ? plan.winChance < 0.9
+            ? tr(`فرصة ${percent(plan.winChance, 0)}`, `${percent(plan.winChance, 0)} odds`)
+            : tr(`خسائر ${percent(plan.weeklyLoss, 1)}/أسبوع`, `Loses ${percent(plan.weeklyLoss, 1)}/wk`)
+          : tr('أقصى ما لديك', 'All you can spare')}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * One weapon family (all tank models, all fighters…) on a single slider, with how well it suits
+ * this ground and plan. Tap the row to set each model on its own.
+ */
+function FamilyRow({ category, units, free, chosen, fit, expanded, onToggle, onChange, children }: {
+  category: UnitCategory; units: UnitId[]; free: number; chosen: number; fit: number;
+  expanded: boolean; onToggle: () => void; onChange: (share: number) => void; children?: ReactNode;
+}) {
+  const colors = useColors();
+  const active = chosen > 0;
+  const strong = fit >= 1.1;
+  // A river alone takes every land unit to ×0.85; only a clear mismatch with the ground is flagged.
+  const weak = fit <= 0.8;
+  const canExpand = units.length > 1;
+  return (
+    <View style={[styles.unitRow, { backgroundColor: colors.card, borderColor: active ? 'rgba(221,174,85,0.45)' : colors.border }]}>
+      <Pressable onPress={canExpand ? onToggle : undefined} disabled={!canExpand} style={ui.row}
+        accessibilityRole={canExpand ? 'button' : undefined}
+        accessibilityState={canExpand ? { expanded } : undefined}
+        accessibilityLabel={CATEGORY_LABELS[category]}>
+        <Glyph name={CATEGORY_ICONS[category]} size={22} color={active ? colors.foreground : colors.mutedForeground} />
+        <View style={ui.flex}>
+          <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>{CATEGORY_LABELS[category]}</Text>
+          <Text style={[styles.tileLabel, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {canExpand ? tr(`${units.length} طرازات · اضغط للتفصيل`, `${units.length} models · tap for each`) : UNITS[units[0]].name}
+          </Text>
+        </View>
+        {strong || weak ? (
+          <View style={[styles.fitTag, { borderColor: strong ? `${colors.success}88` : `${colors.destructive}88` }]}>
+            <Glyph name={strong ? 'arrow-up-bold' : 'arrow-down-bold'} size={10} color={strong ? colors.success : colors.destructive} />
+            <Text style={[styles.fitText, { color: strong ? colors.success : colors.destructive }]}>
+              {strong ? tr('قوي هنا', 'Strong here') : tr('ضعيف هنا', 'Weak here')} ×{fit.toFixed(2)}
+            </Text>
+          </View>
+        ) : null}
+        <Text style={[styles.tileCount, { color: active ? colors.success : colors.mutedForeground }]}>
+          {count(chosen)}<Text style={{ color: colors.mutedForeground, fontWeight: '600' }}> / {count(free)}</Text>
+        </Text>
+        {canExpand ? <Glyph name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.mutedForeground} /> : null}
+      </Pressable>
+      <Slider value={free ? chosen / free : 0} step={1 / Math.max(1, Math.min(free, 200))} onChange={onChange} />
+      {expanded ? <View style={styles.familyModels}>{children}</View> : null}
     </View>
   );
 }
@@ -198,8 +302,12 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const nation = world.nations[playerId];
   // null = untouched: half of every usable unit is ready, so attacking takes one tap.
   const [force, setForce] = useState<Inventory | null>(null);
+  // Which commander plan drives the force: null = the default pick, 'manual' = the player's sliders.
+  const [choice, setChoice] = useState<ForcePlanKey | 'manual' | null>(null);
   const [strategy, setStrategy] = useState<Strategy>('standard');
   const [target, setTarget] = useState<StrikeTarget>('front');
+  const [openFamily, setOpenFamily] = useState<UnitCategory | null>(null);
+  const [details, setDetails] = useState(false);
   const launches = useMemo(
     () => (territoryId ? launchOptions(world, playerId, territoryId) : []),
     [world, playerId, territoryId],
@@ -216,6 +324,8 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
 
   useEffect(() => {
     setForce(null);
+    setChoice(null);
+    setOpenFamily(null);
     setStrategy('standard');
     setTarget('front');
   }, [territoryId]);
@@ -255,9 +365,22 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     const slot = landingSlot(unitId);
     return coast && !!slot && fleetLift[slot] > 0;
   };
+  // The commander's three suggested forces, worked out with the real battle forecast.
+  const plans = useMemo(() => {
+    if (!territoryId || reinforcing) return null;
+    const pool = available.filter(([unitId, , free]) => free > 0 && usable(unitId)).map(([unitId, , free]) => [unitId, free] as [UnitId, number]);
+    return planForces(world, playerId, territoryId, pool, plan, mode === 'overseas' ? fitAboard : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [world, playerId, territoryId, reinforcing, available, mode, strategy, target, chosenLaunch?.id, pin?.point.x, pin?.point.y]);
+  // Opening the sheet picks the recommended plan when the army can reach it, else the lean one.
+  const defaultPlan: ForcePlanKey | null = plans ? (plans.decisive.reached ? 'decisive' : plans.lean.reached ? 'lean' : null) : null;
+  const activePlan = choice === 'manual' ? null : choice ?? defaultPlan;
+  const planned = plans && activePlan ? plans[activePlan].force : null;
   const clampedForce = useMemo(() => {
     let next: Inventory = {};
-    if (!force) {
+    if (planned) {
+      next = { ...planned };
+    } else if (!force) {
       // Reinforcing sends every free unit that can reach (the new army); attacking sends half.
       for (const [unitId, , free] of available) {
         const amount = usable(unitId) ? Math.floor(free * (reinforcing ? 1 : 0.5)) : 0;
@@ -272,7 +395,12 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     if (mode === 'overseas') next = fitAboard(next);
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [force, available, mode, territoryId, reinforcing]);
+  }, [planned, force, available, mode, territoryId, reinforcing]);
+  /** Any hand edit leaves the commander's plans: the sliders now decide. */
+  function editForce(next: Inventory) {
+    setChoice('manual');
+    setForce(next);
+  }
   const categories = useMemo(() => {
     const rows = new Map<UnitCategory, { free: number; units: UnitId[] }>();
     for (const [unitId, , free] of available) {
@@ -299,7 +427,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
   const declaresWar = !!defenderId && !isAtWar(world, playerId, defenderId);
   const deployed = Object.values(clampedForce).some((n) => (n ?? 0) > 0);
   const freeTotal = categories.reduce((n, row) => n + row.free, 0);
-  const armyShare = freeTotal ? categories.reduce((n, row) => n + row.units.reduce((m, id) => m + (clampedForce[id] ?? 0), 0), 0) / freeTotal : 0;
+  // Measured in fighting power, like the plans: a tank counts for more than a rifleman.
+  const freePower = inventoryPower(Object.fromEntries(categories.flatMap((row) => row.units.map((id) => [id, available.find(([u]) => u === id)?.[2] ?? 0]))) as Inventory);
+  const armyShare = freePower ? Math.min(1, inventoryPower(clampedForce) / freePower) : 0;
   const chosenTotal = Object.values(clampedForce).reduce((n, v) => n + (v ?? 0), 0);
   // A plain reading of strength: your effective power against theirs, before the player wonders.
   const defenderNation = defenderId ? world.nations[defenderId] : null;
@@ -320,7 +450,18 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         if (amount > 0) next[unitId] = amount;
       }
     }
-    setForce(next);
+    editForce(next);
+  }
+
+  function setFamily(category: UnitCategory, share: number) {
+    const next: Inventory = { ...clampedForce };
+    for (const [unitId, , free] of available) {
+      if (UNITS[unitId].category !== category || !usable(unitId)) continue;
+      const amount = Math.round(free * share);
+      if (amount > 0) next[unitId] = amount;
+      else delete next[unitId];
+    }
+    editForce(next);
   }
 
   function launch() {
@@ -429,17 +570,6 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
     <Sheet centered visible={!!territoryId && !hidden}
       title={reinforcing ? tr(`تعزيز جبهة ${placeName(world, territoryId)}`, `Reinforce the front in ${placeName(world, territoryId)}`) : tr(`هجوم على ${placeName(world, territoryId)}`, `Attack ${placeName(world, territoryId)}`)}
       onClose={onClose} footer={footer}>
-      <View style={ui.wrap}>
-        <Pill label={nationName(world, defenderId)} color={colors.destructive} />
-        <Pill label={`${terrain.label} +${terrain.defense}%${terrain.river ? tr(' · نهر', ' · river') : ''}`} color={colors.warning} />
-        <Pill label={MODE_LABEL[preview.mode]} color={colors.mutedForeground} />
-        <Pill label={tr(`جبهات ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`, `Fronts ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`)} color={colors.mutedForeground} />
-        <Pill label={tr(`برّي: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`, `Land: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`)}
-          color={corpsEdge(corps.land) >= 1 ? colors.success : colors.destructive} />
-        <Pill label={tr(`جوي: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`, `Air: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`)}
-          color={corpsEdge(corps.air) >= 1 ? colors.success : colors.destructive} />
-      </View>
-
       {backlash.length ? (
         <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.warning }]}>
           <View style={ui.row}>
@@ -457,31 +587,6 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
           <Text style={[ui.small, { color: colors.mutedForeground }]}>
             {tr(`تحت ${BREAK_ALLIANCE_AT} تنسحب من التحالف، وتحت ${ARM_VICTIM_AT} تدعم خصمك بالمال والسلاح، وإن انهارت العلاقة تماماً قد تدخل الحرب ضدك.`,
               `Below ${BREAK_ALLIANCE_AT} it leaves your alliance, below ${ARM_VICTIM_AT} it arms your enemy, and if relations collapse it may join the war against you.`)}
-          </Text>
-        </View>
-      ) : null}
-
-      {mode === 'overseas' && coast ? (
-        <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
-          <View style={ui.row}>
-            <Glyph name="ferry" size={15} color={colors.primary} />
-            <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>{tr('إنزال بحري', 'Sea landing')}</Text>
-          </View>
-          <Text style={[ui.small, { color: load.troops >= lift.troops && lift.troops > 0 ? colors.warning : colors.foreground }]}>
-            {tr(`جنود على السفن ${count(load.troops)} / ${count(lift.troops)} · دبابات ومدافع ${count(load.vehicles)} / ${count(lift.vehicles)}`,
-              `Troops aboard ${count(load.troops)} / ${count(lift.troops)} · tanks & guns ${count(load.vehicles)} / ${count(lift.vehicles)}`)}
-          </Text>
-          {fighters ? (
-            <Text style={[ui.small, { color: carrierCover(clampedForce) >= 1 ? colors.success : colors.warning }]}>
-              {tr(`مقاتلات على الحاملات ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}؛ الباقي يطير من قواعد بعيدة بقوة أقل.`,
-                `Fighters on carriers ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}; the rest fly from distant bases, weaker.`)}
-            </Text>
-          ) : null}
-          <Text style={[ui.small, { color: colors.mutedForeground }]}>
-            {fleetLift.troops > 0
-              ? tr('أضف سفن إنزال (ميسترال، خوان كارلوس، واسب) لتحمل جنوداً ودبابات أكثر. قوة الإنزال تتبع سيطرتك على البحر.',
-                'Add landing ships (Mistral, Juan Carlos, Wasp) to carry more troops and tanks. The landing is as strong as your hold on the sea.')
-              : tr('لا سفن لديك تحمل جنوداً: الطيران والسفن والكوماندوز فقط.', 'None of your ships can carry troops: aircraft, ships and commandos only.')}
           </Text>
         </View>
       ) : null}
@@ -506,46 +611,27 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
         </View>
       ) : null}
 
-      {!reinforcing ? (
-      <Pressable onPress={onPickPin} style={[styles.pinRow, { backgroundColor: colors.secondary, borderColor: colors.border }]}
-        accessibilityLabel={tr('تحديد نقطة الانطلاق على الخريطة', 'Pick the launch point on the map')}>
-        <Glyph name="map-marker-radius" size={20} color={colors.warning} />
-        <View style={ui.flex}>
-          <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>
-            {chosenLaunch ? placeName(world, chosenLaunch.id) : tr('إنزال جوي', 'Airdrop')}
-            {chosenLaunch?.mode === 'allied' ? tr(' · أرض حليف', ' · allied land') : ''}
-          </Text>
-          <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('نقطة الانطلاق', 'Launch point')}</Text>
-        </View>
-        <Glyph name="gesture-tap" size={18} color={colors.primary} />
-      </Pressable>
-      ) : null}
-
-      {deployed ? (
-        <LogisticsSummary
-          logistics={preview.logistics}
-          attackerLabel={tr('إمداد قواتك', 'Your forces')}
-          defenderLabel={tr(`إمداد ${nationName(world, defenderId)}`, `${nationName(world, defenderId)} forces`)}
-        />
-      ) : null}
-      {deployed ? (
-        <View style={[styles.logisticsBox, { backgroundColor: colors.secondary }]}>
-          <Text style={[ui.strong, { color: command.action === 'withdraw' ? colors.destructive : colors.foreground }]}>
-            {tr('تقييم القائد المحلي', 'Local commander assessment')}
-          </Text>
-          <Text style={[ui.small, { color: colors.foreground }]}>{commandExplanation(command)}</Text>
-          <Text style={[ui.small, { color: colors.mutedForeground }]}>
-            {tr('توقع أسبوع اشتباك واحد، وليس موعداً للنصر. تتغير النتائج مع الخسائر والإمداد.',
-              'One week of fighting, not a victory deadline. Results change with casualties and supply.')}
-          </Text>
-          <Text style={[ui.small, { color: colors.foreground }]}>
-            {tr('تغير السيطرة المتوقع', 'Expected control change')}: {preview.forecast.progress.toFixed(1)}%
-          </Text>
-          <Losses title={tr('قواتك المتوقعة', 'your forces (expected)')} losses={preview.forecast.attackerLosses} expected />
-          <Losses title={tr('الخصم المتوقعة', 'enemy (expected)')} losses={preview.forecast.defenderLosses} expected />
-          <Text style={[ui.small, { color: colors.mutedForeground }]}>
-            {tr('بعد بدء العملية يمكنك تفعيل القائد الآلي من زر القائد على الجبهة. يمكنه التوقف أو الانسحاب.',
-              'After launch, enable automatic command using the commander button on the front. It may hold or withdraw.')}
+      {plans ? (
+        <View style={{ gap: 6 }}>
+          <View style={ui.row}>
+            <Glyph name="lightbulb-on-outline" size={15} color={SKINS.primary.fill} />
+            <Text style={[ui.strong, ui.flex, { color: colors.foreground }]}>{tr('خطط القائد', "Commander's plans")}</Text>
+            <Text style={[ui.small, { color: activePlan ? colors.mutedForeground : SKINS.primary.fill }]}>
+              {activePlan ? tr('محسوبة لهذه الأرض والخطة', 'Worked out for this ground and plan') : tr('اختيار يدوي', 'Manual choice')}
+            </Text>
+          </View>
+          <View style={styles.planRow}>
+            {FORCE_PLAN_ORDER
+              // Two plans the army cannot reach would show the same capped force: keep one.
+              .filter((key) => key !== 'overwhelming' || plans.decisive.reached)
+              .map((key) => (
+                <PlanCard key={key} plan={plans[key]} active={activePlan === key} onPress={() => { setChoice(key); setForce(null); }} />
+              ))}
+          </View>
+          <Text style={[ui.small, { color: colors.mutedForeground }]} numberOfLines={2}>
+            {activePlan
+              ? PLAN_HINTS[activePlan]
+              : tr('عدّلت القوات بيدك. اضغط أي خطة للعودة لاقتراح القائد.', 'You set the forces by hand. Tap a plan to go back to the commander\'s pick.')}
           </Text>
         </View>
       ) : null}
@@ -578,7 +664,9 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
       </View>
 
       <View style={styles.presets}>
-        <Chip label={tr('تصفير', 'Reset')} active={!deployed} onPress={() => setForce({})} />
+        <Chip label={tr('تصفير', 'Reset')} active={!deployed} onPress={() => editForce({})} />
+        <Chip label={tr('الأنسب للأرض', 'Best for this ground')} active={false}
+          onPress={() => preset(0.5, (id) => !isNavalUnit(id) && categoryFit(world, playerId, territoryId, strategy, UNITS[id].category) >= 1)} />
         <Chip label={tr('جوي فقط', 'Air only')} active={false} onPress={() => preset(0.5, (id) => ['drone', 'fighter', 'bomber'].includes(UNITS[id].category))} />
         {available.some(([unitId, , free]) => free > 0 && isNavalUnit(unitId) && usable(unitId)) ? (
           <Chip label={tr('بحري فقط', 'Navy only')} active={false} onPress={() => preset(0.5, isNavalUnit)} />
@@ -587,20 +675,123 @@ export function DeploySheet({ world, territoryId, pin, hidden, onPickPin, onClos
 
       {categories.length ? (
         <View style={{ gap: 6 }}>
-          {available.filter(([unitId, , free]) => usable(unitId) && free > 0).map(([unitId, , free]) => (
-            <UnitSliderRow
-              key={unitId}
-              unitId={unitId}
+          {categories.map(({ category, free, units }) => (
+            <FamilyRow
+              key={category}
+              category={category}
+              units={units}
               free={free}
-              committed={existingOp?.force[unitId] ?? 0}
-              value={clampedForce[unitId] ?? 0}
-              onChange={(n) => setForce({ ...clampedForce, [unitId]: n })}
-            />
+              chosen={units.reduce((n, id) => n + (clampedForce[id] ?? 0), 0)}
+              fit={categoryFit(world, playerId, territoryId, strategy, category)}
+              expanded={openFamily === category}
+              onToggle={() => setOpenFamily(openFamily === category ? null : category)}
+              onChange={(share) => setFamily(category, share)}
+            >
+              {units.map((unitId) => (
+                <UnitSliderRow
+                  key={unitId}
+                  nested
+                  unitId={unitId}
+                  free={available.find(([id]) => id === unitId)?.[2] ?? 0}
+                  committed={existingOp?.force[unitId] ?? 0}
+                  value={clampedForce[unitId] ?? 0}
+                  onChange={(n) => editForce({ ...clampedForce, [unitId]: n })}
+                />
+              ))}
+            </FamilyRow>
           ))}
         </View>
       ) : (
         <Text style={[ui.small, { color: colors.destructive }]}>{tr('لا قوات متاحة تصل إلى هذا الإقليم.', 'No available forces can reach this territory.')}</Text>
       )}
+
+      {!reinforcing ? (
+      <Pressable onPress={onPickPin} style={[styles.pinRow, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+        accessibilityLabel={tr('تحديد نقطة الانطلاق على الخريطة', 'Pick the launch point on the map')}>
+        <Glyph name="map-marker-radius" size={20} color={colors.warning} />
+        <View style={ui.flex}>
+          <Text style={[ui.strong, { color: colors.foreground }]} numberOfLines={1}>
+            {chosenLaunch ? placeName(world, chosenLaunch.id) : tr('إنزال جوي', 'Airdrop')}
+            {chosenLaunch?.mode === 'allied' ? tr(' · أرض حليف', ' · allied land') : ''}
+          </Text>
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>{tr('نقطة الانطلاق', 'Launch point')}</Text>
+        </View>
+        <Glyph name="gesture-tap" size={18} color={colors.primary} />
+      </Pressable>
+      ) : null}
+
+      {mode === 'overseas' && coast ? (
+        <View style={[styles.frontBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+          <View style={ui.row}>
+            <Glyph name="ferry" size={15} color={colors.primary} />
+            <Text style={[ui.strong, ui.flex, { color: colors.foreground }]} numberOfLines={1}>{tr('إنزال بحري', 'Sea landing')}</Text>
+          </View>
+          <Text style={[ui.small, { color: load.troops >= lift.troops && lift.troops > 0 ? colors.warning : colors.foreground }]}>
+            {tr(`جنود على السفن ${count(load.troops)} / ${count(lift.troops)} · دبابات ومدافع ${count(load.vehicles)} / ${count(lift.vehicles)}`,
+              `Troops aboard ${count(load.troops)} / ${count(lift.troops)} · tanks & guns ${count(load.vehicles)} / ${count(lift.vehicles)}`)}
+          </Text>
+          {fighters ? (
+            <Text style={[ui.small, { color: carrierCover(clampedForce) >= 1 ? colors.success : colors.warning }]}>
+              {tr(`مقاتلات على الحاملات ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}؛ الباقي يطير من قواعد بعيدة بقوة أقل.`,
+                `Fighters on carriers ${count(Math.min(fighters, lift.wing))} / ${count(fighters)}; the rest fly from distant bases, weaker.`)}
+            </Text>
+          ) : null}
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {fleetLift.troops > 0
+              ? tr('أضف سفن إنزال (ميسترال، خوان كارلوس، واسب) لتحمل جنوداً ودبابات أكثر. قوة الإنزال تتبع سيطرتك على البحر.',
+                'Add landing ships (Mistral, Juan Carlos, Wasp) to carry more troops and tanks. The landing is as strong as your hold on the sea.')
+              : tr('لا سفن لديك تحمل جنوداً: الطيران والسفن والكوماندوز فقط.', 'None of your ships can carry troops: aircraft, ships and commandos only.')}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={ui.wrap}>
+        <Pill label={nationName(world, defenderId)} color={colors.destructive} />
+        <Pill label={`${terrain.label} +${terrain.defense}%${terrain.river ? tr(' · نهر', ' · river') : ''}`} color={colors.warning} />
+        <Pill label={MODE_LABEL[preview.mode]} color={colors.mutedForeground} />
+        <Pill label={tr(`جبهات ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`, `Fronts ${activeFronts}/${MAX_CONCURRENT_OPERATIONS}`)} color={colors.mutedForeground} />
+        <Pill label={tr(`برّي: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`, `Land: ${xpRank(corps.land.xp)} ×${corpsEdge(corps.land).toFixed(2)}`)}
+          color={corpsEdge(corps.land) >= 1 ? colors.success : colors.destructive} />
+        <Pill label={tr(`جوي: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`, `Air: ${xpRank(corps.air.xp)} ×${corpsEdge(corps.air).toFixed(2)}`)}
+          color={corpsEdge(corps.air) >= 1 ? colors.success : colors.destructive} />
+      </View>
+
+      {deployed ? (
+        <Pressable onPress={() => setDetails(!details)} style={[styles.pinRow, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+          accessibilityRole="button" accessibilityState={{ expanded: details }}>
+          <Glyph name="clipboard-text-search-outline" size={16} color={colors.mutedForeground} />
+          <Text style={[ui.strong, ui.flex, { color: colors.foreground }]}>{tr('تفاصيل المعركة المتوقعة', 'Expected battle details')}</Text>
+          <Glyph name={details ? 'chevron-up' : 'chevron-down'} size={16} color={colors.mutedForeground} />
+        </Pressable>
+      ) : null}
+      {deployed && details ? (
+        <>
+        <LogisticsSummary
+          logistics={preview.logistics}
+          attackerLabel={tr('إمداد قواتك', 'Your forces')}
+          defenderLabel={tr(`إمداد ${nationName(world, defenderId)}`, `${nationName(world, defenderId)} forces`)}
+        />
+        <View style={[styles.logisticsBox, { backgroundColor: colors.secondary }]}>
+          <Text style={[ui.strong, { color: command.action === 'withdraw' ? colors.destructive : colors.foreground }]}>
+            {tr('تقييم القائد المحلي', 'Local commander assessment')}
+          </Text>
+          <Text style={[ui.small, { color: colors.foreground }]}>{commandExplanation(command)}</Text>
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {tr('توقع أسبوع اشتباك واحد، وليس موعداً للنصر. تتغير النتائج مع الخسائر والإمداد.',
+              'One week of fighting, not a victory deadline. Results change with casualties and supply.')}
+          </Text>
+          <Text style={[ui.small, { color: colors.foreground }]}>
+            {tr('تغير السيطرة المتوقع', 'Expected control change')}: {preview.forecast.progress.toFixed(1)}%
+          </Text>
+          <Losses title={tr('قواتك المتوقعة', 'your forces (expected)')} losses={preview.forecast.attackerLosses} expected />
+          <Losses title={tr('الخصم المتوقعة', 'enemy (expected)')} losses={preview.forecast.defenderLosses} expected />
+          <Text style={[ui.small, { color: colors.mutedForeground }]}>
+            {tr('بعد بدء العملية يمكنك تفعيل القائد الآلي من زر القائد على الجبهة. يمكنه التوقف أو الانسحاب.',
+              'After launch, enable automatic command using the commander button on the front. It may hold or withdraw.')}
+          </Text>
+        </View>
+        </>
+      ) : null}
     </Sheet>
   );
 }
@@ -769,7 +960,17 @@ const styles = StyleSheet.create({
   logisticsRow: { gap: 1 },
   reportStat: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
   reportValue: { fontSize: 11, fontWeight: '800' },
-  unitRow: { borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 },
+  unitRow: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 },
+  modelRow: { paddingTop: 6 },
+  familyModels: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)', marginTop: 2, paddingBottom: 4 },
+  fitTag: { flexDirection: 'row', alignItems: 'center', gap: 2, borderWidth: 1, borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
+  fitText: { fontSize: 8, fontWeight: '700' },
+  planRow: { flexDirection: 'row', gap: 6 },
+  planCard: { flex: 1, borderWidth: 1, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 7, gap: 2 },
+  planHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  planTitle: { fontSize: 10, fontWeight: '700', flexShrink: 1 },
+  planBig: { fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  planLine: { fontSize: 9 },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   condition: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   stat: { flexDirection: 'row', alignItems: 'center', gap: 5 },

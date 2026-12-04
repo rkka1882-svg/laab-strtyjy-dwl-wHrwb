@@ -87,6 +87,8 @@ export interface QueueStatus {
 
 export interface OnlineStats {
   online: number;
+  /** Players heard from inside an online match in the last 90 seconds. */
+  playing?: number;
   /** Players waiting in the 1 v 1 queue. */
   waiting: number;
   lobbyPlayers: number;
@@ -297,6 +299,15 @@ export interface MatchActionInput {
   /** @maxLength 40 */
   to?: string;
 }
+
+export type GetOnlineStatsParams = {
+/**
+ * The asking device's player, counted as online while it looks at the menus.
+ * @minLength 8
+ * @maxLength 80
+ */
+playerId?: string;
+};
 
 export type GetMatchParams = {
 matchId: string;

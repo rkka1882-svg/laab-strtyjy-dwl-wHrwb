@@ -144,19 +144,24 @@ const keys = {
   seen: (id: string) => `seen:${id}`,
   chat: (id: string) => `chat:${id}`,
   presence: "presence",
+  playing: "presence:playing",
   assignment: (playerId: string) => `player:${playerId}`,
   seat: (playerId: string) => `seat:${playerId}`,
 };
 
-/** Players heard from recently, for the "N online" counter; written at most twice a minute per player. */
+/**
+ * Players heard from recently, for the "N online" and "N playing" counters; each list is written
+ * at most twice a minute per player.
+ */
 const presenceWritten = new Map<string, number>();
 
-export async function touchPresence(playerId: string): Promise<void> {
+async function stamp(key: string, playerId: string): Promise<void> {
   const now = Date.now();
-  if (now - (presenceWritten.get(playerId) ?? 0) < 30_000) return;
-  presenceWritten.set(playerId, now);
+  const memo = `${key}|${playerId}`;
+  if (now - (presenceWritten.get(memo) ?? 0) < 30_000) return;
+  presenceWritten.set(memo, now);
   const store = await getStore();
-  await store.update<Record<string, number>, void>(keys.presence, (row) => {
+  await store.update<Record<string, number>, void>(key, (row) => {
     const next: Record<string, number> = {};
     for (const [id, at] of Object.entries(row?.value ?? {})) if (now - at <= PRESENCE_MS) next[id] = at;
     next[playerId] = now;
@@ -164,17 +169,27 @@ export async function touchPresence(playerId: string): Promise<void> {
   });
 }
 
-export async function onlineStats() {
+export async function touchPresence(playerId: string, inMatch = false): Promise<void> {
+  await stamp(keys.presence, playerId);
+  if (inMatch) await stamp(keys.playing, playerId);
+}
+
+/** Live counts for the menus; the asking player, if named, is counted as online while browsing. */
+export async function onlineStats(playerId?: string) {
+  if (playerId) await touchPresence(playerId).catch(() => undefined);
   const store = await getStore();
   const now = Date.now();
-  const [presence, queue, lobby] = await Promise.all([
+  const [presence, playing, queue, lobby] = await Promise.all([
     store.read<Record<string, number>>(keys.presence),
+    store.read<Record<string, number>>(keys.playing),
     store.read<QueueDoc>(keys.queue),
     store.read<LobbyDoc>(keys.lobby),
   ]);
   const live = lobby && lobby.value.startsAt > now ? fresh(lobby.value.players, now) : [];
+  const recent = (row: Record<string, number> | undefined) => Object.values(row ?? {}).filter((at) => now - at <= PRESENCE_MS).length;
   return {
-    online: Object.values(presence?.value ?? {}).filter((at) => now - at <= PRESENCE_MS).length,
+    online: recent(presence?.value),
+    playing: recent(playing?.value),
     waiting: fresh(queue?.value.waiting ?? [], now).length,
     lobbyPlayers: live.length,
     lobbyStartsAt: live.length ? lobby!.value.startsAt : null,
@@ -675,7 +690,7 @@ async function runEffects(match: MatchDoc, effects: Effects): Promise<void> {
 
 export async function getMatch(matchId: string, playerId: string, since?: number): Promise<MatchView> {
   const store = await getStore();
-  void touchPresence(playerId);
+  void touchPresence(playerId, true);
   let row = await store.read<MatchDoc>(keys.match(matchId));
   if (!row) throw new GameError(404, "Match not found");
   if (!row.value.players.some((player) => player.id === playerId)) throw new GameError(403, "Player is not part of this match");
@@ -732,7 +747,7 @@ async function postChat(match: MatchDoc, playerId: string, action: MatchAction):
 
 export async function submitAction(matchId: string, action: MatchAction): Promise<MatchView> {
   const store = await getStore();
-  void touchPresence(action.playerId);
+  void touchPresence(action.playerId, true);
   const seen = await markSeen(matchId, action.playerId, await loadSeen(matchId));
   let outcome: { ok: boolean; message: string } | undefined;
   const effects = noEffects();

@@ -12,6 +12,7 @@ export * from './accountSyncInputLang';
 export * from './actionOutcome';
 export * from './chatMessage';
 export * from './getMatchParams';
+export * from './getOnlineStatsParams';
 export * from './healthStatus';
 export * from './leaderboardRow';
 export * from './matchActionInput';

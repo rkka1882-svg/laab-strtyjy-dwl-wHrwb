@@ -24,7 +24,8 @@ const MAX_EVENTS = 300;
 export const PROCUREMENT_SHARE = 0.4;
 /** Occupied land yields less while the population resists. */
 export const OCCUPIED_YIELD = 0.6;
-const STARTING_CHEST: Record<Difficulty, number> = { easy: 2, normal: 1, hard: 0.6 };
+/** The player's starting treasury multiplier per difficulty. */
+export const STARTING_CHEST: Record<Difficulty, number> = { easy: 2, normal: 1, hard: 0.6 };
 
 export function cloneWorld(world: World): World {
   return JSON.parse(JSON.stringify(world)) as World;

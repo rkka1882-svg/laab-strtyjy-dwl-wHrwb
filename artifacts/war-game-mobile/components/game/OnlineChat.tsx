@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
-import { Chip, Sheet, ui } from '@/components/campaign/ui';
+import { Chip, SKINS, Sheet, skinStyle, ui } from '@/components/campaign/ui';
 import { isArabic, labels, tr } from '@/engine';
 import { useColors } from '@/hooks/useColors';
 import type { OnlineInfo, OnlineMessage } from '@/hooks/useCampaign';
@@ -54,7 +54,7 @@ export function ChatButton({ online, top, onOpen, open }: { online: OnlineInfo; 
   }, [open]);
   return (
     <>
-      <Pressable onPress={onOpen} style={styles.hudButton} accessibilityLabel={tr('الرسائل', 'Messages')}>
+      <Pressable onPress={onOpen} style={({ pressed }) => [styles.hudButton, skinStyle(SKINS.secondary, pressed), pressed && styles.sunk]} accessibilityLabel={tr('الرسائل', 'Messages')}>
         <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.foreground} />
         {unread.length ? <View style={[styles.dot, { backgroundColor: colors.destructive }]} /> : null}
       </Pressable>
@@ -128,10 +128,10 @@ export function ChatSheet({ online, visible, onClose }: { online: OnlineInfo; vi
         />
         <Pressable
           onPress={() => text.trim() && void send({ text })}
-          style={[styles.send, { backgroundColor: colors.primary, opacity: text.trim() ? 1 : 0.4 }]}
+          style={({ pressed }) => [styles.send, skinStyle(SKINS.primary, pressed), { opacity: text.trim() ? 1 : 0.4 }, pressed && styles.sunk]}
           accessibilityLabel={tr('إرسال', 'Send')}
         >
-          <Ionicons name="send" size={15} color={colors.primaryForeground} style={isArabic() ? { transform: [{ scaleX: -1 }] } : undefined} />
+          <Ionicons name="send" size={15} color={SKINS.primary.text} style={isArabic() ? { transform: [{ scaleX: -1 }] } : undefined} />
         </Pressable>
       </View>
     </Sheet>
@@ -139,7 +139,8 @@ export function ChatSheet({ online, visible, onClose }: { online: OnlineInfo; vi
 }
 
 const styles = StyleSheet.create({
-  hudButton: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  hudButton: { width: 34, height: 34, borderRadius: 7, borderWidth: 1, borderBottomWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  sunk: { borderBottomWidth: 1, paddingTop: 1 },
   dot: { position: 'absolute', top: 5, right: 5, width: 7, height: 7, borderRadius: 4 },
   bubble: {
     position: 'absolute',
@@ -161,6 +162,6 @@ const styles = StyleSheet.create({
   lineName: { fontSize: 9, fontWeight: '800', textAlign: 'auto' },
   lineText: { fontSize: 12, textAlign: 'auto' },
   inputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  input: { flex: 1, minHeight: 40, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, fontSize: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
-  send: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, minHeight: 40, borderRadius: 8, borderWidth: 1, paddingHorizontal: 12, fontSize: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
+  send: { width: 40, height: 40, borderRadius: 8, borderWidth: 1, borderBottomWidth: 3, alignItems: 'center', justifyContent: 'center' },
 });

@@ -33,6 +33,15 @@ paths:
       operationId: getOnlineStats
       tags: [matchmaking]
       summary: Players online now, the 1 v 1 queue and the royale lobby
+      parameters:
+        - name: playerId
+          in: query
+          required: false
+          description: The asking device's player, counted as online while it looks at the menus.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 80
       responses:
         "200":
           description: Live counts
@@ -292,6 +301,9 @@ components:
       properties:
         online:
           type: integer
+        playing:
+          type: integer
+          description: Players heard from inside an online match in the last 90 seconds.
         waiting:
           type: integer
           description: Players waiting in the 1 v 1 queue.

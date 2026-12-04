@@ -286,7 +286,8 @@ function coalitionPower(world: World, nationId: string): number {
 }
 
 /** How hostile and how much stronger an AI must be before it invades the player. */
-const VS_PLAYER: Record<Difficulty, { relation: number; edge: number }> = {
+/** When the AI goes to war on the player: relations below `relation`, and stronger by `edge`. */
+export const VS_PLAYER: Record<Difficulty, { relation: number; edge: number }> = {
   easy: { relation: -70, edge: 2.5 },
   normal: { relation: -50, edge: 1.5 },
   hard: { relation: -30, edge: 1.1 },

@@ -8,6 +8,8 @@
 
 export interface OnlineStats {
   online: number;
+  /** Players heard from inside an online match in the last 90 seconds. */
+  playing?: number;
   /** Players waiting in the 1 v 1 queue. */
   waiting: number;
   lobbyPlayers: number;

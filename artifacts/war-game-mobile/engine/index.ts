@@ -10,6 +10,8 @@ export * from './production';
 export * from './research';
 export * from './combat';
 export * from './operations';
+export * from './planner';
+export { VS_PLAYER } from './ai';
 export * from './commander';
 export * from './market';
 export * from './diplomacy';

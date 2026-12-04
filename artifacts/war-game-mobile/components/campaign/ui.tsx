@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
+  ActivityIndicator,
   Modal,
   Platform,
   Pressable,
@@ -78,6 +79,65 @@ export function SectionTitle({
   );
 }
 
+/**
+ * Button faces. Each one is lit from above (lighter top edge) and stands on a darker lip that
+ * disappears when pressed, so a press reads as a key going down rather than a fade.
+ * Brass is the one main action on a panel, red starts or widens a war, green agrees to
+ * something, and the glass face is for everything else.
+ */
+export type Skin = { fill: string; pressed: string; top: string; edge: string; lip: string; text: string };
+export const SKINS: Record<Tone, Skin> = {
+  primary: { fill: '#DDAE55', pressed: '#CC9C44', top: '#F2D38F', edge: '#B48632', lip: '#76561A', text: '#1D1507' },
+  danger: { fill: '#C23B3B', pressed: '#AE3131', top: '#E06967', edge: '#9C2E2E', lip: '#651718', text: '#FFF3F1' },
+  success: { fill: '#287A4B', pressed: '#226B41', top: '#47A06B', edge: '#1F6440', lip: '#113B24', text: '#EFFFF5' },
+  secondary: {
+    fill: 'rgba(255,255,255,0.07)',
+    pressed: 'rgba(255,255,255,0.03)',
+    top: 'rgba(255,255,255,0.17)',
+    edge: 'rgba(255,255,255,0.10)',
+    lip: 'rgba(0,0,0,0.45)',
+    text: '#E3E8EF',
+  },
+};
+/** A button that cannot be used lies flat and grey instead of showing a faded colour. */
+const OFF_SKIN: Skin = {
+  fill: 'rgba(255,255,255,0.035)',
+  pressed: 'rgba(255,255,255,0.035)',
+  top: 'rgba(255,255,255,0.06)',
+  edge: 'rgba(255,255,255,0.06)',
+  lip: 'rgba(255,255,255,0.06)',
+  text: 'rgba(227,232,239,0.38)',
+};
+
+export function skinStyle(skin: Skin, pressed = false): ViewStyle {
+  return {
+    backgroundColor: pressed ? skin.pressed : skin.fill,
+    borderColor: skin.edge,
+    borderTopColor: skin.top,
+    borderBottomColor: skin.lip,
+  };
+}
+
+/** Darker (amount < 0) or lighter (amount > 0) version of a #RRGGBB colour. */
+export function shade(hex: string, amount: number): string {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const mix = (c: number) => Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(mix);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+/** Ink that stays readable on a solid face of this colour. */
+export function inkOn(hex: string): string {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#14120C' : '#FFFFFF';
+}
+
+/** Solid face built from any accent colour (used where the colour itself carries meaning). */
+export function skinFor(hex: string): Skin {
+  return { fill: hex, pressed: shade(hex, -0.1), top: shade(hex, 0.3), edge: shade(hex, -0.2), lip: shade(hex, -0.5), text: inkOn(hex) };
+}
+
 export function Button({
   label,
   icon,
@@ -85,6 +145,11 @@ export function Button({
   tone = 'primary',
   disabled = false,
   compact = false,
+  large = false,
+  loading = false,
+  haptic = 'select',
+  skin: face,
+  style,
 }: {
   label: string;
   icon?: IconName;
@@ -92,35 +157,79 @@ export function Button({
   tone?: Tone;
   disabled?: boolean;
   compact?: boolean;
+  /** Taller face for the one call to action on a full screen. */
+  large?: boolean;
+  /** Keeps the button pressed in with a spinner while a request runs. */
+  loading?: boolean;
+  haptic?: 'select' | 'impact';
+  /** A face of its own (e.g. `skinFor(accent)`), instead of the tone's. */
+  skin?: Skin;
+  style?: StyleProp<ViewStyle>;
 }) {
-  const colors = useColors();
-  const palette: Record<Tone, [string, string]> = {
-    primary: [colors.primary, colors.primaryForeground],
-    danger: [colors.destructive, colors.destructiveForeground],
-    secondary: [colors.secondary, colors.secondaryForeground],
-    success: [colors.accent, colors.accentForeground],
-  };
-  const [background, foreground] = palette[tone];
+  const skin = disabled ? OFF_SKIN : face ?? SKINS[tone];
+  const size = large ? styles.buttonLarge : compact ? styles.buttonCompact : styles.button;
+  const text = large ? styles.buttonTextLarge : compact ? styles.buttonTextCompact : styles.buttonText;
   return (
     <Pressable
       onPress={() => {
-        void Haptics.selectionAsync();
+        if (haptic === 'impact') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        else void Haptics.selectionAsync();
         onPress();
       }}
-      disabled={disabled}
+      disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={({ pressed }) => [
-        compact ? styles.buttonCompact : styles.button,
-        { backgroundColor: background },
-        disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
+        size,
+        skinStyle(skin, pressed && !disabled),
+        disabled ? styles.flat : (pressed || loading) && (large ? styles.sunkLarge : styles.sunk),
+        style,
       ]}
     >
-      {icon ? <Ionicons name={icon} size={compact ? 13 : 16} color={foreground} /> : null}
-      <Text style={[compact ? styles.buttonTextCompact : styles.buttonText, { color: foreground }]}>
-        {label}
-      </Text>
+      {loading ? (
+        <ActivityIndicator size="small" color={skin.text} />
+      ) : icon ? (
+        <Ionicons name={icon} size={large ? 18 : compact ? 13 : 15} color={skin.text} />
+      ) : null}
+      <Text style={[text, !isArabic() && styles.latin, { color: skin.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** Small square button for an icon on its own (close, +/−, map tools). */
+export function IconButton({
+  icon,
+  onPress,
+  label,
+  size = 32,
+  iconSize,
+  color = '#E3E8EF',
+  style,
+}: {
+  icon: IconName;
+  onPress: () => void;
+  label: string;
+  size?: number;
+  iconSize?: number;
+  color?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={6}
+      style={({ pressed }) => [
+        styles.iconButton,
+        { width: size, height: size },
+        skinStyle(SKINS.secondary, pressed),
+        pressed && styles.iconSunk,
+        style,
+      ]}
+    >
+      <Ionicons name={icon} size={iconSize ?? Math.round(size * 0.5)} color={color} />
     </Pressable>
   );
 }
@@ -140,15 +249,13 @@ export function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
-      style={[
+      style={({ pressed }) => [
         styles.chip,
-        {
-          backgroundColor: active ? colors.accent : colors.secondary,
-          borderColor: active ? colors.primary : colors.border,
-        },
+        active ? styles.chipOn : styles.chipOff,
+        pressed && !active && styles.chipPressed,
       ]}
     >
-      <Text style={[styles.chipText, { color: active ? colors.accentForeground : colors.mutedForeground }]}>
+      <Text style={[styles.chipText, !isArabic() && styles.latin, { color: active ? '#FFFFFF' : colors.mutedForeground }]}>
         {label}
       </Text>
     </Pressable>
@@ -226,26 +333,14 @@ export function QuantityInput({
   const clamp = (next: number) => Math.max(0, Math.min(max, Math.round(next)));
   return (
     <View style={styles.quantity}>
-      <Pressable
-        onPress={() => onChange(clamp(value + step))}
-        style={[styles.quantityButton, { backgroundColor: colors.secondary }]}
-        accessibilityLabel={tr('زيادة', 'Increase')}
-      >
-        <Ionicons name="add" size={15} color={colors.foreground} />
-      </Pressable>
+      <IconButton icon="add" size={32} iconSize={15} color={colors.foreground} onPress={() => onChange(clamp(value + step))} label={tr('زيادة', 'Increase')} />
       <TextInput
         value={String(value)}
         onChangeText={(text) => onChange(clamp(Number(text.replace(/[^0-9]/g, '')) || 0))}
         keyboardType="number-pad"
         style={[styles.quantityInput, { color: colors.foreground, borderColor: colors.border }]}
       />
-      <Pressable
-        onPress={() => onChange(clamp(value - step))}
-        style={[styles.quantityButton, { backgroundColor: colors.secondary }]}
-        accessibilityLabel={tr('إنقاص', 'Decrease')}
-      >
-        <Ionicons name="remove" size={15} color={colors.foreground} />
-      </Pressable>
+      <IconButton icon="remove" size={32} iconSize={15} color={colors.foreground} onPress={() => onChange(clamp(value - step))} label={tr('إنقاص', 'Decrease')} />
     </View>
   );
 }
@@ -303,9 +398,7 @@ export function Sheet({
   const content = (
     <>
       <View style={styles.sheetHeader}>
-        <Pressable onPress={onClose} style={[styles.close, { backgroundColor: wide ? 'rgba(255,255,255,0.1)' : colors.secondary }]} accessibilityLabel={tr('إغلاق', 'Close')}>
-          <Ionicons name="close" size={16} color={colors.mutedForeground} />
-        </Pressable>
+        <IconButton icon="close" size={30} iconSize={16} color={colors.mutedForeground} onPress={onClose} label={tr('إغلاق', 'Close')} />
         <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
       </View>
       {tabs}
@@ -479,14 +572,18 @@ const styles = StyleSheet.create({
   sectionTitle: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, marginTop: 6 },
   title: { fontSize: 15, fontWeight: '800', textAlign: 'auto' },
   subtitle: { fontSize: 10, marginTop: 2, textAlign: 'auto' },
+  // The lip is the thick bottom border; pressing trades it for top padding so the label
+  // drops by the same amount and nothing around the button moves.
   button: {
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    paddingHorizontal: 12,
-    borderRadius: 12,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderBottomWidth: 3,
   },
   buttonCompact: {
     minHeight: 34,
@@ -494,12 +591,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    paddingHorizontal: 11,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderBottomWidth: 3,
   },
-  buttonText: { fontSize: 12, fontWeight: '800' },
-  buttonTextCompact: { fontSize: 10, fontWeight: '800' },
-  chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9, borderWidth: 1 },
+  buttonLarge: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    paddingHorizontal: 20,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderBottomWidth: 4,
+  },
+  sunk: { borderBottomWidth: 1, paddingTop: 2 },
+  sunkLarge: { borderBottomWidth: 1, paddingTop: 3 },
+  flat: { borderBottomWidth: 1 },
+  buttonText: { fontSize: 12, fontWeight: '700' },
+  buttonTextCompact: { fontSize: 10, fontWeight: '700' },
+  buttonTextLarge: { fontSize: 15, fontWeight: '700' },
+  // Letter spacing only for Latin script: it would pull joined Arabic letters apart.
+  latin: { letterSpacing: 0.3 },
+  iconButton: { borderRadius: 7, borderWidth: 1, borderBottomWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  iconSunk: { borderBottomWidth: 1, paddingTop: 1 },
+  chip: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 6, borderWidth: 1 },
+  chipOn: { backgroundColor: 'rgba(255,255,255,0.14)', borderColor: 'rgba(255,255,255,0.7)' },
+  chipOff: { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.11)' },
+  chipPressed: { backgroundColor: 'rgba(255,255,255,0.09)' },
   chipText: { fontSize: 10, fontWeight: '700' },
   stat: { flex: 1, minHeight: 58, padding: 9, borderRadius: 12, borderWidth: 1 },
   statTop: { flexDirection: 'row', gap: 4, alignItems: 'center' },
@@ -519,12 +640,11 @@ const styles = StyleSheet.create({
   barFill: { height: '100%', borderRadius: 4 },
   barMarker: { position: 'absolute', top: 0, bottom: 0, width: 2 },
   quantity: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  quantityButton: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   quantityInput: {
     minWidth: 70,
     height: 32,
     borderWidth: 1,
-    borderRadius: 9,
+    borderRadius: 7,
     textAlign: 'center',
     fontSize: 12, fontWeight: '700',
     paddingHorizontal: 6,
@@ -549,11 +669,9 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   sheetTitle: { fontSize: 14, fontWeight: '800', flex: 1, textAlign: 'auto' },
-  close: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   sheetBody: { paddingHorizontal: 12, paddingBottom: 10, gap: 8 },
-  pill: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7, borderWidth: 1 },
+  pill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, borderWidth: 1 },
   pillText: { fontSize: 9, fontWeight: '700' },
-  disabled: { opacity: 0.45 },
   // Always left-to-right: drag right to send more, in both languages.
   // react-native-web rejects `direction` (it logs an error toast); native needs it so sliders fill left-to-right in Arabic.
   sliderHit: { height: 30, justifyContent: 'center', ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }) },
@@ -566,5 +684,4 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.7, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 4,
   },
   sliderCore: { width: 8, height: 8, borderRadius: 4 },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
 });

@@ -31,12 +31,14 @@ import type {
   QueueInputMode,
   QueueStatus,
 } from '@workspace/api-client-react';
-import { isArabic, tr, type Lang } from '@/engine';
+import { STARTING_CHEST, VS_PLAYER, isArabic, tr, type Lang } from '@/engine';
 import { useLanguage } from '@/hooks/useLanguage';
 import { useOnlineCampaign } from '@/hooks/useOnlineCampaign';
 import type { Wallet } from '@/hooks/useWallet';
 import { WarGlobe } from '@/components/WarGlobe';
 import { GameScreen } from '@/components/game/GameScreen';
+import { Button, IconButton } from '@/components/campaign/ui';
+import { CommanderBar, DifficultyOption, LiveCount, ModeTile, dirRow, dirStart } from '@/components/StartParts';
 
 /** After this long without a match, offer a game against the computer in the meantime. */
 const WAIT_OFFER_MS = 45_000;
@@ -47,6 +49,22 @@ const LANGS: { key: Lang; label: string }[] = [
 ];
 type Difficulty = 'easy' | 'normal' | 'hard';
 type Page = 'home' | 'modes' | 'ai' | 'queue' | 'match';
+
+const LEVELS: { key: Difficulty; level: 1 | 2 | 3; color: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { key: 'easy', level: 1, color: '#5FC796', icon: 'leaf' },
+  { key: 'normal', level: 2, color: '#DDAE55', icon: 'shield-half' },
+  { key: 'hard', level: 3, color: '#E0604F', icon: 'flame' },
+];
+const DIFFICULTY_TITLES: Record<Difficulty, () => string> = {
+  easy: () => tr('سهلة', 'Easy'),
+  normal: () => tr('متوازنة', 'Balanced'),
+  hard: () => tr('صعبة', 'Hard'),
+};
+const DIFFICULTY_SUMMARY: Record<Difficulty, () => string> = {
+  easy: () => tr('خصوم حذرون لا يهاجمونك إلا بتفوق ساحق، ومال مضاعف في البداية. مناسبة للتعلم.', 'Cautious rivals who attack only with a crushing edge, and double money to start. Good for learning.'),
+  normal: () => tr('التجربة كما صُممت: ضغط عسكري معتدل وخصوم يحسبون قراراتهم.', 'The game as designed: steady military pressure from rivals who think before they strike.'),
+  hard: () => tr('الخصوم يهاجمون عند أدنى تفوق، وتبدأ بخزينة أصغر. كل خطأ مكلف.', 'Rivals strike at the slightest edge and you start with less money. Every mistake costs.'),
+};
 
 type Props = {
   hasCampaign: boolean;
@@ -109,24 +127,41 @@ export function StartExperience({
   const [queueAt, setQueueAt] = useState(Date.now());
   const [queuedSince, setQueuedSince] = useState(Date.now());
   const [stats, setStats] = useState<OnlineStats | null>(null);
+  /** The last stats request failed: say "server unreachable" instead of a stale or made-up count. */
+  const [statsOffline, setStatsOffline] = useState(false);
+  /** Device time the stats arrived, to run the lobby countdown on the server's clock. */
+  const [statsAt, setStatsAt] = useState(Date.now());
   const [board, setBoard] = useState<LeaderboardRow[] | null>(null);
+  /** Which button is waiting on the server, so only that one shows a spinner. */
+  const [pending, setPending] = useState<QueueInputMode | 'rejoin' | null>(null);
+  const [friendOpen, setFriendOpen] = useState(false);
+  const [nameError, setNameError] = useState(false);
 
   useEffect(() => {
     if (!displayName && wallet.name) setDisplayName(wallet.name);
   }, [wallet.name, displayName]);
 
-  // How many commanders are around, shown small on the mode and waiting screens.
+  // How many commanders are around: on the home, mode and waiting screens. Asking with our id
+  // counts us as online while we browse the menus.
   useEffect(() => {
-    if (page !== 'modes' && page !== 'queue') return;
+    if (page !== 'home' && page !== 'modes' && page !== 'queue') return;
     let alive = true;
-    const load = () => getOnlineStats().then((next) => alive && setStats(next)).catch(() => undefined);
+    const load = () =>
+      getOnlineStats(playerId ? { playerId } : undefined)
+        .then((next) => {
+          if (!alive) return;
+          setStats(next);
+          setStatsAt(Date.now());
+          setStatsOffline(false);
+        })
+        .catch(() => alive && setStatsOffline(true));
     void load();
     const timer = setInterval(load, 10_000);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [page]);
+  }, [page, playerId]);
 
   // A match found while playing the computer opens as soon as the player comes back here.
   useEffect(() => {
@@ -140,12 +175,13 @@ export function StartExperience({
     onMapScreenChange(page === 'match');
   }, [page, onMapScreenChange]);
 
-  // The royale countdown ticks every second while waiting.
+  // The royale countdown ticks every second while waiting, and on the modes page while a lobby is open.
+  const lobbyOpen = page === 'modes' && !!stats?.lobbyStartsAt;
   useEffect(() => {
-    if (page !== 'queue') return;
+    if (page !== 'queue' && !lobbyOpen) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [page]);
+  }, [page, lobbyOpen]);
 
   // A match still running on the server (app closed, phone slept) can be rejoined.
   useEffect(() => {
@@ -205,11 +241,14 @@ export function StartExperience({
   async function enterQueue(selectedMode: QueueInputMode, code?: string) {
     const cleanName = displayName.trim();
     if (cleanName.length < 2) {
-      setError(tr('اكتب اسماً من حرفين على الأقل قبل البحث.', 'Enter a name of at least two letters before searching.'));
+      setNameError(true);
+      setError(tr('اكتب اسم القائد في الأعلى (حرفان على الأقل) ثم ابدأ.', 'Type your commander name above (two letters or more), then start.'));
       return;
     }
     setBusy(true);
+    setPending(selectedMode);
     setError('');
+    setNameError(false);
     setMode(selectedMode);
     try {
       await wallet.setName(cleanName);
@@ -231,6 +270,7 @@ export function StartExperience({
       setError(apiMessage(joinError));
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }
 
@@ -324,7 +364,10 @@ export function StartExperience({
           ) : null}
           {!!error && <Text style={styles.error}>{error}</Text>}
           {mode === 'private' && current?.roomCode ? (
-            <Pressable
+            <Button
+              icon="share-social-outline"
+              label={tr('أرسل الرقم لصديقك', 'Send the code to your friend')}
+              style={styles.shareButton}
               onPress={() => {
                 void Share.share({
                   message: tr(
@@ -333,37 +376,31 @@ export function StartExperience({
                   ),
                 }).catch(() => undefined);
               }}
-              style={({ pressed }) => [styles.shareButton, pressed && styles.pressed]}
-            >
-              <Ionicons name="share-social-outline" size={17} color="#111111" />
-              <Text style={styles.compactButtonText}>{tr('أرسل الرقم لصديقك', 'Send the code to your friend')}</Text>
-            </Pressable>
+            />
           ) : null}
           {now - queuedSince >= WAIT_OFFER_MS ? (
-            <Pressable
+            <Button
+              tone="secondary"
+              icon="hardware-chip-outline"
+              label={tr('العب ضد الكمبيوتر وأنت تنتظر', 'Play the computer while you wait')}
+              style={styles.waitButton}
               onPress={() => onPlayWhileWaiting(mode, queuedSince)}
-              style={({ pressed }) => [styles.waitButton, pressed && styles.pressed]}
-            >
-              <Ionicons name="hardware-chip-outline" size={16} color="#7FA8FF" />
-              <Text style={styles.waitButtonText}>
-                {tr('العب ضد الكمبيوتر وأنت تنتظر', 'Play the computer while you wait')}
-              </Text>
-            </Pressable>
+            />
           ) : null}
-          <Pressable
-            onPress={leaveQueue}
+          <Button
+            tone="secondary"
+            label={mode === 'private' ? tr('إغلاق الغرفة', 'Close room') : tr('إلغاء البحث', 'Cancel search')}
             disabled={busy}
-            style={({ pressed }) => [
-              styles.outlineButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.outlineButtonText}>{mode === 'private' ? tr('إغلاق الغرفة', 'Close room') : tr('إلغاء البحث', 'Cancel search')}</Text>
-          </Pressable>
+            style={styles.outlineButton}
+            onPress={leaveQueue}
+          />
         </View>
       </LinearGradient>
     );
   }
+
+  const online = !!stats && !statsOffline;
+  const lobbyLeft = stats?.lobbyStartsAt ? stats.lobbyStartsAt - stats.serverNow - (now - statsAt) : null;
 
   return (
     <LinearGradient
@@ -393,7 +430,6 @@ export function StartExperience({
                   accessibilityRole="radio"
                   accessibilityState={{ selected: lang === option.key }}
                 >
-                  <Ionicons name="language" size={14} color={lang === option.key ? '#111111' : '#ADAEB4'} />
                   <Text style={[styles.langText, lang === option.key && styles.langTextActive]}>{option.label}</Text>
                 </Pressable>
               ))}
@@ -402,20 +438,25 @@ export function StartExperience({
           </View>
           {/* Play sits in the middle of the screen, over the globe. */}
           <View style={styles.playCenter} pointerEvents="box-none">
-            <Pressable
-              onPress={() => {
-                setPage('modes');
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              }}
-              style={({ pressed }) => [
-                styles.playButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="play" size={19} color="#111111" />
-              <Text style={styles.playButtonText}>{tr('ابدأ اللعب', 'Play')}</Text>
-            </Pressable>
+            <View style={styles.homeActions}>
+              <Button
+                large
+                haptic="impact"
+                icon="play"
+                label={tr('ابدأ اللعب', 'Play')}
+                onPress={() => setPage('modes')}
+              />
+              {hasCampaign ? (
+                <Button tone="secondary" icon="play-forward" label={tr('استكمال حملتك', 'Continue your campaign')} onPress={onContinue} />
+              ) : null}
+            </View>
           </View>
+          {/* The head-count only when there is one: an offline phone can still play the computer. */}
+          {stats && !statsOffline ? (
+            <View style={styles.homeFoot}>
+              <LiveCount stats={stats} offline={false} center />
+            </View>
+          ) : null}
         </View>
       ) : (
       <ScrollView
@@ -426,194 +467,206 @@ export function StartExperience({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topBar}>
-          <View style={styles.onlineBadge}>
-            <View style={styles.onlineDot} />
-            <Text style={styles.onlineText}>
-              {stats ? tr(`${stats.online} متصل الآن`, `${stats.online} online now`) : tr('الخوادم متصلة', 'Servers online')}
-            </Text>
-          </View>
-          <Pressable
+        {/* Back sits where reading starts: on the left in English, on the right in Arabic. */}
+        <View style={[styles.topBar, { flexDirection: isArabic() ? 'row' : 'row-reverse' }]}>
+          <LiveCount stats={stats} offline={statsOffline} />
+          <IconButton
+            icon={isArabic() ? 'arrow-forward' : 'arrow-back'}
+            size={40}
+            iconSize={19}
+            label={tr('رجوع', 'Back')}
             onPress={() => {
               setError('');
+              setNameError(false);
               setPage(page === 'ai' ? 'modes' : 'home');
             }}
-            style={styles.backButton}
-          >
-            <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={19} color="#E1E2E4" />
-          </Pressable>
+          />
         </View>
 
         {page === 'modes' && (
           <View style={styles.section}>
-            <Text style={styles.sectionKicker}>{tr('اختر ساحة الصراع', 'Choose your battlefield')}</Text>
-            <Text style={styles.sectionTitle}>{tr('كيف تريد أن تقود الحرب؟', 'How do you want to lead the war?')}</Text>
-            <Text style={styles.sectionDescription}>
-              {tr('كل طور يملك قواعد مطابقة مختلفة، لكن الحدود والتضاريس تؤثر في جميع المعارك.', 'Each mode has its own matchmaking, but borders and terrain shape every battle.')}
-            </Text>
-            {rejoinId && (
-              <ModeCard
-                icon="flash"
-                label={tr('مباراة جارية', 'Match in progress')}
-                title={tr('العودة إلى المعركة', 'Return to the battle')}
-                description={tr('مباراتك الأونلاين ما زالت مستمرة. أثناء غيابك يدير الكمبيوتر دولتك.', 'Your online match is still running. While you are away the computer runs your nation.')}
-                accent="#F1C470"
-                badge={tr('أونلاين', 'Online')}
-                onPress={() => {
-                  setBusy(true);
-                  openMatch(rejoinId)
-                    .catch((rejoinError: unknown) => {
-                      setRejoinId(null);
-                      setError(apiMessage(rejoinError));
-                    })
-                    .finally(() => setBusy(false));
-                }}
-              />
-            )}
-            <ModeCard
-              icon="earth"
-              label={tr('معركة كبرى', 'Battle royale')}
-              title={tr('حتى 100 لاعب · عدّ تنازلي 3 دقائق', 'Up to 100 players · 3 min countdown')}
-              description={tr('ادخل الساحة، وبعد 3 دقائق تبدأ الحرب بكل من حضر حتى لو كانوا 30. كل قائد ضد الجميع، والكمبيوتر يدير بقية الدول.', 'Join the lobby; after 3 minutes the war starts with everyone there, even if only 30 came. Every commander for themselves, the computer runs the other nations.')}
-              accent="#5ECF9A"
-              badge={tr('أونلاين', 'Online')}
-              onPress={() => {
-                setMode('royale');
-                setError('');
+            <CommanderBar
+              name={displayName}
+              onName={(next) => {
+                setDisplayName(next);
+                if (nameError && next.trim().length >= 2) {
+                  setNameError(false);
+                  setError('');
+                }
               }}
-              footer={
-                mode === 'royale' ? (
-                  <OnlineForm
-                    name={displayName}
-                    setName={setDisplayName}
-                    error={error}
-                    busy={busy}
-                    onStart={() => void enterQueue('royale')}
-                    button={tr('ادخل الساحة', 'Join the lobby')}
-                  />
-                ) : undefined
-              }
+              nameError={nameError}
+              points={wallet.points}
+              account={wallet.account}
+              boardOpen={!!board}
+              onBoard={() => {
+                if (board) {
+                  setBoard(null);
+                  return;
+                }
+                getLeaderboard().then(setBoard).catch(() => setBoard([]));
+              }}
             />
-            <ModeCard
-              icon="person"
-              label={tr('مواجهة مباشرة', 'Head to head')}
-              title={tr('فردي · 1 ضد 1', 'Solo · 1 v 1')}
-              description={tr('أنت وخصم حقيقي على خريطة العالم، والكمبيوتر يدير بقية الدول. العب مع غريب أو مع صديقك برقم غرفة خاصة.', 'You and a real opponent on the world map, the computer runs the rest. Play a stranger, or a friend with a private room code.')}
-              accent="#FFFFFF"
-              badge={tr('أونلاين', 'Online')}
-              onPress={() => {
-                setMode('solo-pvp');
-                setError('');
+            {board ? (
+              <View style={styles.boardBox}>
+                <Text style={styles.boardTitle}>{tr('أفضل القادة في مباريات 1 ضد 1', 'Top commanders in rated 1 v 1')}</Text>
+                {wallet.account ? (
+                  <Text style={styles.friendHint}>
+                    {tr(`تقييمك ${wallet.account.rating} · ${wallet.account.wins} فوز · ${wallet.account.losses} خسارة`, `Your rating ${wallet.account.rating} · ${wallet.account.wins}W ${wallet.account.losses}L`)}
+                  </Text>
+                ) : null}
+                <View style={styles.board}>
+                  {board.length ? board.slice(0, 10).map((row, index) => (
+                    <View key={row.publicId} style={[styles.boardRow, dirRow()]}>
+                      <Text style={[styles.boardName, row.publicId === wallet.account?.publicId && styles.boardMe]} numberOfLines={1}>
+                        {index + 1}. {row.name}
+                      </Text>
+                      <Text style={styles.boardValue}>{row.rating} · {row.wins}/{row.losses}</Text>
+                    </View>
+                  )) : (
+                    <Text style={styles.friendHint}>{tr('لا توجد مباريات مصنّفة بعد. كن الأول!', 'No rated matches yet. Be the first!')}</Text>
+                  )}
+                </View>
+              </View>
+            ) : null}
+            {!!error && <Text style={styles.modeError}>{error}</Text>}
+
+            {rejoinId ? (
+              <View style={[styles.rejoin, dirRow()]}>
+                <Ionicons name="flash" size={18} color="#F1C470" />
+                <View style={[styles.rejoinCopy, dirStart()]}>
+                  <Text style={styles.rejoinTitle}>{tr('مباراتك ما زالت مستمرة', 'Your match is still on')}</Text>
+                  <Text style={styles.rejoinSub}>{tr('الكمبيوتر يدير دولتك أثناء غيابك.', 'The computer runs your nation while you are away.')}</Text>
+                </View>
+                <Button
+                  compact
+                  icon="return-down-forward"
+                  label={tr('عُد للمعركة', 'Rejoin')}
+                  loading={pending === 'rejoin'}
+                  disabled={busy && pending !== 'rejoin'}
+                  onPress={() => {
+                    setBusy(true);
+                    setPending('rejoin');
+                    openMatch(rejoinId)
+                      .catch((rejoinError: unknown) => {
+                        setRejoinId(null);
+                        setError(apiMessage(rejoinError));
+                      })
+                      .finally(() => {
+                        setBusy(false);
+                        setPending(null);
+                      });
+                  }}
+                />
+              </View>
+            ) : null}
+
+            <Text style={styles.modesHeading}>{tr('اختر طريقة اللعب', 'Choose how to play')}</Text>
+
+            <ModeTile
+              kind="royale"
+              kicker={tr('معركة كبرى', 'Battle royale')}
+              title={tr('100 قائد على خريطة واحدة', '100 commanders, one map')}
+              facts={[tr('حتى 100 لاعب', 'Up to 100'), tr('60 دقيقة', '60 min'), tr('الكل ضد الكل', 'Free for all')]}
+              live={!online
+                ? tr('يحتاج اتصالاً بالخادم', 'Needs the game server')
+                : stats!.lobbyPlayers > 0
+                  ? tr(
+                    `${stats!.lobbyPlayers} في الساحة${lobbyLeft !== null && lobbyLeft > 0 ? ` · تبدأ بعد ${clock(lobbyLeft)}` : ''}`,
+                    `${stats!.lobbyPlayers} in the lobby${lobbyLeft !== null && lobbyLeft > 0 ? ` · starts in ${clock(lobbyLeft)}` : ''}`,
+                  )
+                  : tr('الساحة فارغة: أول من يدخل يبدأ عدّاً تنازلياً من 3 دقائق.', 'The lobby is empty: the first to join starts a 3-minute countdown.')}
+              liveOn={online && stats!.lobbyPlayers > 0}
+              primary={{
+                label: tr('ادخل الساحة', 'Join the lobby'),
+                icon: 'people',
+                loading: pending === 'royale',
+                disabled: busy && pending !== 'royale',
+                onPress: () => void enterQueue('royale'),
               }}
-              footer={
-                mode === 'solo-pvp' || mode === 'private' ? (
-                  <OnlineForm
-                    name={displayName}
-                    setName={setDisplayName}
-                    error={error}
-                    busy={busy}
-                    onStart={() => void enterQueue('solo-pvp')}
-                    button={tr('ابحث عن خصم', 'Find an opponent')}
-                  >
-                    <Pressable
+            />
+
+            <ModeTile
+              kind="duel"
+              kicker={tr('مواجهة مباشرة', 'Head to head')}
+              title={tr('أنت ضد قائد حقيقي', 'You against a real commander')}
+              facts={[tr('1 ضد 1', '1 v 1'), tr('45 دقيقة', '45 min'), tr('مصنّفة', 'Rated')]}
+              live={!online
+                ? tr('يحتاج اتصالاً بالخادم', 'Needs the game server')
+                : stats!.waiting > 0
+                  ? tr(`${stats!.waiting} ينتظر خصماً الآن: ادخل وتبدأ المباراة فوراً.`, `${stats!.waiting} waiting for an opponent: join and it starts at once.`)
+                  : tr('لا أحد ينتظر الآن: ادخل وتواجه أول قادم، والعب ضد الكمبيوتر حتى يصل.', 'Nobody is waiting: join to meet the next one in, and play the computer until then.')}
+              liveOn={online && stats!.waiting > 0}
+              primary={{
+                label: tr('ابحث عن خصم', 'Find an opponent'),
+                icon: 'search',
+                loading: pending === 'solo-pvp',
+                disabled: busy && pending !== 'solo-pvp',
+                onPress: () => void enterQueue('solo-pvp'),
+              }}
+              secondary={{
+                label: tr('مع صديق', 'With a friend'),
+                icon: friendOpen ? 'chevron-up' : 'people-circle-outline',
+                onPress: () => setFriendOpen(!friendOpen),
+              }}
+            >
+              {friendOpen ? (
+                <View style={styles.friendPanel}>
+                  <Text style={styles.friendHint}>
+                    {tr('أنشئ غرفة وأرسل رقمها لصديقك، أو اكتب رقم غرفته وادخلا معاً.', 'Create a room and send its code to your friend, or type their code to join them.')}
+                  </Text>
+                  <Button
+                    tone="secondary"
+                    icon="add-circle-outline"
+                    label={tr('إنشاء غرفة خاصة', 'Create a private room')}
+                    loading={pending === 'private' && !roomCode}
+                    disabled={busy}
+                    onPress={() => void enterQueue('private')}
+                  />
+                  <View style={[styles.codeRow, dirRow()]}>
+                    <TextInput
+                      value={roomCode}
+                      onChangeText={(text) => setRoomCode(text.replace(/[^0-9]/g, '').slice(0, 6))}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      placeholder={tr('رقم الغرفة', 'Room code')}
+                      placeholderTextColor="#6E6F77"
+                      style={[styles.nameInput, styles.codeInput]}
+                      textAlign="center"
+                    />
+                    <Button
+                      tone="secondary"
+                      icon="enter-outline"
+                      label={tr('دخول', 'Join')}
+                      loading={pending === 'private' && !!roomCode}
+                      disabled={busy}
                       onPress={() => {
-                        if (board) {
-                          setBoard(null);
+                        if (roomCode.length !== 6) {
+                          setError(tr('رقم الغرفة من 6 أرقام.', 'The room code has 6 digits.'));
                           return;
                         }
-                        getLeaderboard().then(setBoard).catch(() => setBoard([]));
+                        void enterQueue('private', roomCode);
                       }}
-                      style={styles.rankRow}
-                    >
-                      <Ionicons name="trophy-outline" size={14} color="#F1C470" />
-                      <Text style={styles.rankText}>
-                        {wallet.account
-                          ? tr(`تقييمك ${wallet.account.rating} · ${wallet.account.wins} فوز · ${wallet.account.losses} خسارة`, `Rating ${wallet.account.rating} · ${wallet.account.wins}W ${wallet.account.losses}L`)
-                          : tr('ترتيب اللاعبين', 'Leaderboard')}
-                      </Text>
-                      <Text style={styles.rankLink}>{board ? tr('إخفاء', 'Hide') : tr('الترتيب', 'Top players')}</Text>
-                    </Pressable>
-                    {board ? (
-                      <View style={styles.board}>
-                        {board.length ? board.slice(0, 10).map((row, index) => (
-                          <View key={row.publicId} style={styles.boardRow}>
-                            <Text style={[styles.boardName, row.publicId === wallet.account?.publicId && styles.boardMe]} numberOfLines={1}>
-                              {index + 1}. {row.name}
-                            </Text>
-                            <Text style={styles.boardValue}>{row.rating} · {row.wins}/{row.losses}</Text>
-                          </View>
-                        )) : (
-                          <Text style={styles.friendHint}>{tr('لا توجد مباريات مصنّفة بعد. كن الأول!', 'No rated matches yet. Be the first!')}</Text>
-                        )}
-                      </View>
-                    ) : null}
-                    <View style={styles.friendBox}>
-                      <View style={styles.friendHeader}>
-                        <Ionicons name="people-circle-outline" size={16} color="#F1C470" />
-                        <Text style={styles.friendTitle}>{tr('مع صديق خاص', 'With a friend')}</Text>
-                      </View>
-                      <Text style={styles.friendHint}>
-                        {tr('أنشئ غرفة وأرسل رقمها لصديقك، أو اكتب رقم غرفته وادخلا معاً.', 'Create a room and send its code to your friend, or type their code to join them.')}
-                      </Text>
-                      <Pressable
-                        onPress={() => void enterQueue('private')}
-                        disabled={busy}
-                        style={({ pressed }) => [styles.friendButton, (pressed || busy) && styles.pressed]}
-                      >
-                        <Ionicons name="add-circle-outline" size={16} color="#F1C470" />
-                        <Text style={styles.friendButtonText}>{tr('إنشاء غرفة خاصة', 'Create a private room')}</Text>
-                      </Pressable>
-                      <View style={styles.codeRow}>
-                        <TextInput
-                          value={roomCode}
-                          onChangeText={(text) => setRoomCode(text.replace(/[^0-9]/g, '').slice(0, 6))}
-                          keyboardType="number-pad"
-                          maxLength={6}
-                          placeholder={tr('رقم الغرفة', 'Room code')}
-                          placeholderTextColor="#6E6F77"
-                          style={[styles.nameInput, styles.codeInput]}
-                          textAlign="center"
-                        />
-                        <Pressable
-                          onPress={() => {
-                            if (roomCode.length !== 6) {
-                              setError(tr('رقم الغرفة من 6 أرقام.', 'The room code has 6 digits.'));
-                              return;
-                            }
-                            void enterQueue('private', roomCode);
-                          }}
-                          disabled={busy}
-                          style={({ pressed }) => [styles.joinButton, (pressed || busy) && styles.pressed]}
-                        >
-                          <Ionicons name="enter-outline" size={16} color="#111111" />
-                          <Text style={styles.compactButtonText}>{tr('دخول', 'Join')}</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  </OnlineForm>
-                ) : undefined
-              }
-            />
-            {hasCampaign && (
-              <ModeCard
-                icon="return-up-back"
-                label={tr('حملة محفوظة', 'Saved campaign')}
-                title={tr('استكمال الحملة', 'Continue campaign')}
-                description={tr('العودة إلى آخر دور محفوظ', 'Return to your last saved turn')}
-                accent="#FFFFFF"
-                onPress={onContinue}
-              />
-            )}
-            <ModeCard
-              icon="hardware-chip"
-              label={tr('حملة فردية', 'Single player')}
-              title={tr('ضد الكمبيوتر', 'Versus computer')}
-              description={tr('اختبر خططك في حملة محفوظة واختر مستوى ذكاء الخصم.', 'Test your plans in a saved campaign and pick the AI difficulty.')}
-              accent="#7FA8FF"
-              onPress={() => {
-                setPage('ai');
-                setError('');
-              }}
+                    />
+                  </View>
+                </View>
+              ) : null}
+            </ModeTile>
+
+            <ModeTile
+              kind="ai"
+              kicker={tr('حملة فردية', 'Single player')}
+              title={tr('ضد الكمبيوتر', 'Versus the computer')}
+              facts={[tr('بدون إنترنت', 'Offline'), tr('3 مستويات', '3 levels'), tr('حفظ تلقائي', 'Auto-save')]}
+              live={hasCampaign
+                ? tr('لديك حملة محفوظة على هذا الجهاز.', 'You have a saved campaign on this device.')
+                : tr('جاهزة فوراً، بلا انتظار ولا إنترنت.', 'Ready at once: no waiting, no internet.')}
+              liveOn={hasCampaign}
+              primary={hasCampaign
+                ? { label: tr('استكمال الحملة', 'Continue'), icon: 'play', onPress: onContinue }
+                : { label: tr('حملة جديدة', 'New campaign'), icon: 'flag', onPress: () => { setError(''); setPage('ai'); } }}
+              secondary={hasCampaign
+                ? { label: tr('حملة جديدة', 'New'), icon: 'add', onPress: () => { setError(''); setPage('ai'); } }
+                : undefined}
             />
           </View>
         )}
@@ -623,211 +676,40 @@ export function StartExperience({
             <Text style={styles.sectionKicker}>{tr('الحملة الفردية', 'Single player')}</Text>
             <Text style={styles.sectionTitle}>{tr('حدد درجة الصعوبة', 'Choose difficulty')}</Text>
             <Text style={styles.sectionDescription}>
-              {tr('الصعوبة تغيّر عدوانية الخصوم وقوة الهجمات وسرعة توسعهم.', 'Difficulty changes how aggressive rivals are, how hard they hit and how fast they expand.')}
+              {tr('قارن الأرقام واختر. تستطيع بدء حملة أخرى بصعوبة مختلفة متى شئت.', 'Compare the numbers and pick. You can start another campaign at a different level any time.')}
             </Text>
-            <View style={styles.difficultyList}>
-              <DifficultyCard
-                active={difficulty === 'easy'}
-                icon="leaf-outline"
-                title={tr('سهلة', 'Easy')}
-                description={tr('خصم حذر · هجمات أقل · وقت أكبر للتعلم', 'Cautious rivals · fewer attacks · more time to learn')}
-                color="#68D5A2"
-                onPress={() => setDifficulty('easy')}
-              />
-              <DifficultyCard
-                active={difficulty === 'normal'}
-                icon="shield-half-outline"
-                title={tr('متوازنة', 'Balanced')}
-                description={tr('قرارات محسوبة · ضغط عسكري متوسط', 'Measured decisions · moderate military pressure')}
-                color="#FFFFFF"
-                recommended
-                onPress={() => setDifficulty('normal')}
-              />
-              <DifficultyCard
-                active={difficulty === 'hard'}
-                icon="flame-outline"
-                title={tr('صعبة', 'Hard')}
-                description={tr('خصم عدواني · قوات أكبر · أخطاءك مكلفة', 'Aggressive rivals · bigger forces · mistakes cost you')}
-                color="#F17870"
-                onPress={() => setDifficulty('hard')}
-              />
+            <View style={[styles.levels, dirRow()]} accessibilityRole="radiogroup">
+              {LEVELS.map((level) => (
+                <DifficultyOption
+                  key={level.key}
+                  active={difficulty === level.key}
+                  color={level.color}
+                  icon={level.icon}
+                  title={DIFFICULTY_TITLES[level.key]()}
+                  level={level.level}
+                  recommended={level.key === 'normal'}
+                  facts={[
+                    { label: tr('خزينة البداية', 'Starting treasury'), value: `×${STARTING_CHEST[level.key]}` },
+                    { label: tr('يهاجمك إذا تفوّق عليك', 'Edge rivals need to attack'), value: `×${VS_PLAYER[level.key].edge}` },
+                  ]}
+                  onPress={() => setDifficulty(level.key)}
+                />
+              ))}
             </View>
-            <Pressable
+            <Text style={styles.levelSummary}>{DIFFICULTY_SUMMARY[difficulty]()}</Text>
+            <Button
+              large
+              haptic="impact"
+              icon="map"
+              label={tr('اختيار الدولة', 'Choose nation')}
+              style={styles.setupButton}
               onPress={() => onStartAI(difficulty)}
-              style={({ pressed }) => [
-                styles.goldButton,
-                styles.setupButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="map" size={18} color="#111111" />
-              <Text style={styles.goldButtonText}>{tr('اختيار الدولة', 'Choose nation')}</Text>
-            </Pressable>
+            />
           </View>
         )}
       </ScrollView>
       )}
     </LinearGradient>
-  );
-}
-
-function Feature({
-  icon,
-  label,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-}) {
-  return (
-    <View style={styles.feature}>
-      <Ionicons name={icon} size={16} color="#E4E4E7" />
-      <Text style={styles.featureText}>{label}</Text>
-    </View>
-  );
-}
-
-function ModeCard({
-  icon,
-  label,
-  title,
-  description,
-  accent,
-  badge,
-  onPress,
-  footer,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  title: string;
-  description: string;
-  accent: string;
-  badge?: string;
-  onPress: () => void;
-  footer?: React.ReactNode;
-}) {
-  return (
-    <View style={[styles.modeCard, footer ? { borderColor: accent } : undefined]}>
-      <Pressable
-        onPress={onPress}
-        style={({ pressed }) => [
-          styles.modeMain,
-          pressed && styles.pressed,
-        ]}
-      >
-        <View style={[styles.modeIcon, { backgroundColor: `${accent}19` }]}>
-          <Ionicons name={icon} size={25} color={accent} />
-        </View>
-        <View style={styles.modeCopy}>
-          <View style={styles.modeLabelRow}>
-            {!!badge && (
-              <View style={[styles.badge, { borderColor: `${accent}70` }]}>
-                <View style={[styles.badgeDot, { backgroundColor: accent }]} />
-                <Text style={[styles.badgeText, { color: accent }]}>{badge}</Text>
-              </View>
-            )}
-            <Text style={[styles.modeLabel, { color: accent }]}>{label}</Text>
-          </View>
-          <Text style={styles.modeTitle}>{title}</Text>
-          <Text style={styles.modeDescription}>{description}</Text>
-        </View>
-        <Ionicons name="chevron-back" size={18} color="#65676E" />
-      </Pressable>
-      {footer}
-    </View>
-  );
-}
-
-function OnlineForm({
-  name,
-  setName,
-  error,
-  busy,
-  onStart,
-  button,
-  children,
-}: {
-  name: string;
-  setName: (name: string) => void;
-  error: string;
-  busy: boolean;
-  onStart: () => void;
-  button: string;
-  /** Extra ways in, under the main button (the private room). */
-  children?: React.ReactNode;
-}) {
-  return (
-    <View style={styles.onlineForm}>
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        maxLength={24}
-        placeholder={tr('اسم القائد', 'Commander name')}
-        placeholderTextColor="#6E6F77"
-        style={styles.nameInput}
-        textAlign={isArabic() ? 'right' : 'left'}
-        autoCapitalize="none"
-      />
-      {!!error && <Text style={styles.formError}>{error}</Text>}
-      <Pressable
-        onPress={onStart}
-        disabled={busy}
-        style={({ pressed }) => [
-          styles.compactButton,
-          (pressed || busy) && styles.pressed,
-        ]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#111111" size="small" />
-        ) : (
-          <Ionicons name="search" size={17} color="#111111" />
-        )}
-        <Text style={styles.compactButtonText}>{button}</Text>
-      </Pressable>
-      {children}
-    </View>
-  );
-}
-
-function DifficultyCard({
-  active,
-  icon,
-  title,
-  description,
-  color,
-  recommended,
-  onPress,
-}: {
-  active: boolean;
-  icon: keyof typeof Ionicons.glyphMap;
-  title: string;
-  description: string;
-  color: string;
-  recommended?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.difficultyCard,
-        active && { borderColor: color, backgroundColor: `${color}10` },
-        pressed && styles.pressed,
-      ]}
-    >
-      <View style={[styles.radio, active && { borderColor: color }]}>
-        {active && <View style={[styles.radioInner, { backgroundColor: color }]} />}
-      </View>
-      <View style={styles.difficultyCopy}>
-        <View style={styles.difficultyTitleRow}>
-          {recommended && <Text style={styles.recommended}>{tr('موصى بها', 'Recommended')}</Text>}
-          <Text style={styles.difficultyTitle}>{title}</Text>
-        </View>
-        <Text style={styles.difficultyDescription}>{description}</Text>
-      </View>
-      <View style={[styles.difficultyIcon, { backgroundColor: `${color}18` }]}>
-        <Ionicons name={icon} size={22} color={color} />
-      </View>
-    </Pressable>
   );
 }
 
@@ -883,61 +765,31 @@ function OnlineGame({
 
 const styles = StyleSheet.create({
   full: { flex: 1 },
-  content: { flexGrow: 1, paddingHorizontal: 20 },
+  // Capped so the cards keep phone proportions in landscape and on tablets.
+  content: { flexGrow: 1, paddingHorizontal: 20, width: '100%', maxWidth: 640, alignSelf: 'center' },
   topBar: {
     minHeight: 42,
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  onlineBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    borderWidth: 1,
-    borderColor: '#323336',
-    backgroundColor: '#161617',
-    borderRadius: 20,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  onlineDot: { width: 6, height: 6, borderRadius: 4, backgroundColor: '#5ECF9A' },
-  onlineText: { color: '#A3A4AA', fontSize: 10, fontWeight: '600' },
-  seal: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-    backgroundColor: '#1F2022',
-    borderWidth: 1,
-    borderColor: '#37373B',
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1D1D1F',
-  },
   homePage: { flex: 1, paddingHorizontal: 20, alignItems: 'center' },
   playCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   langBar: {
     flexDirection: 'row',
     alignSelf: 'center',
-    gap: 4,
-    padding: 4,
+    gap: 2,
+    padding: 3,
     marginBottom: 18,
-    borderRadius: 14,
-    backgroundColor: 'rgba(29, 29, 31, 0.85)',
+    borderRadius: 9,
+    backgroundColor: 'rgba(18, 18, 20, 0.85)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
-  langOption: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
-  langOptionActive: { backgroundColor: '#FFFFFF' },
-  langText: { color: '#ADAEB4', fontSize: 13, fontWeight: '700' },
-  langTextActive: { color: '#111111' },
+  langOption: { minWidth: 84, alignItems: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 6 },
+  langOptionActive: { backgroundColor: 'rgba(255, 255, 255, 0.14)' },
+  langText: { color: '#8E9096', fontSize: 13, fontWeight: '600' },
+  langTextActive: { color: '#FFFFFF', fontWeight: '700' },
   brandName: {
     color: '#EEEEEF',
     fontSize: 34,
@@ -947,163 +799,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     writingDirection: 'ltr',
   },
-  playButton: {
-    width: '100%',
-    maxWidth: 280,
-    alignSelf: 'center',
-    minHeight: 56,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    shadowColor: '#5AA9FF',
-    shadowOpacity: 0.55,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 10,
-  },
-  playButtonText: { color: '#111111', fontSize: 15, fontWeight: '800' },
-  home: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 14 },
-  heroVisual: {
-    width: 220,
-    height: 220,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 5,
-  },
-  orbitOuter: {
-    position: 'absolute',
-    width: 210,
-    height: 210,
-    borderRadius: 110,
-    borderWidth: 1,
-    borderColor: '#414247',
-  },
-  orbitInner: {
-    position: 'absolute',
-    width: 165,
-    height: 165,
-    borderRadius: 90,
-    borderWidth: 1,
-    borderColor: '#303134',
-  },
-  globe: {
-    width: 142,
-    height: 142,
-    borderRadius: 80,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1D1D1F',
-    shadowColor: '#FFFFFF',
-    shadowOpacity: 0.2,
-    shadowRadius: 35,
-  },
-  marker: {
-    position: 'absolute',
-    width: 8,
-    height: 8,
-    borderRadius: 5,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#0B0B0C',
-  },
-  markerOne: { top: 35, right: 38 },
-  markerTwo: { bottom: 44, left: 30 },
-  markerThree: { top: 89, left: 7, backgroundColor: '#5ECF9A' },
-  kicker: {
-    color: '#E4E4E7',
-    fontSize: 10,
-    letterSpacing: 3.3,
-    fontWeight: '700',
-    marginTop: 6,
-  },
-  logo: {
-    color: '#EEEEEF',
-    fontSize: 39,
-    lineHeight: 52,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  tagline: {
-    color: '#9D9EA4',
-    fontSize: 13,
-    lineHeight: 22,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  goldButton: {
-    width: '100%',
-    minHeight: 55,
-    borderRadius: 16,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    shadowColor: '#FFFFFF',
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-  },
-  goldButtonText: { color: '#111111', fontSize: 15, fontWeight: '800' },
-  continueButton: {
-    width: '100%',
-    minHeight: 61,
-    marginTop: 11,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#35363A',
-    backgroundColor: '#19191B',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  continueCopy: { alignItems: 'flex-start' },
-  continueTitle: { color: '#EAEAEC', fontSize: 13, fontWeight: '700' },
-  continueSub: { color: '#777880', fontSize: 9, marginTop: 3 },
-  featureRow: {
-    flexDirection: 'row',
-    width: '100%',
-    justifyContent: 'space-around',
-    marginTop: 22,
-    paddingTop: 18,
-    borderTopWidth: 1,
-    borderColor: '#26272A',
-  },
-  feature: { alignItems: 'center', gap: 6 },
-  featureText: { color: '#74757D', fontSize: 9 },
   section: { paddingTop: 30 },
   sectionKicker: { color: '#E4E4E7', fontSize: 10, fontWeight: '700', textAlign: 'auto', letterSpacing: 1.2 },
   sectionTitle: { color: '#EDEEEF', fontSize: 28, lineHeight: 39, fontWeight: '800', textAlign: 'auto' },
   sectionDescription: { color: '#95969D', fontSize: 12, lineHeight: 20, textAlign: 'auto', marginBottom: 20 },
-  modeCard: { borderRadius: 19, borderWidth: 1, borderColor: '#2F2F32', backgroundColor: '#18191B', marginBottom: 12, overflow: 'hidden' },
-  modeMain: { minHeight: 116, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  modeIcon: { width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  modeCopy: { flex: 1, alignItems: 'flex-start' },
-  modeLabelRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 7 },
-  modeLabel: { fontSize: 9, fontWeight: '800' },
-  badge: { borderWidth: 1, borderRadius: 9, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row-reverse', gap: 4, alignItems: 'center' },
-  badgeDot: { width: 4, height: 4, borderRadius: 3 },
-  badgeText: { fontSize: 7, fontWeight: '700' },
-  modeTitle: { color: '#EFF0F1', fontSize: 17, fontWeight: '800', marginTop: 4 },
-  modeDescription: { color: '#888991', fontSize: 10, lineHeight: 16, textAlign: 'auto', marginTop: 4 },
-  onlineForm: { borderTopWidth: 1, borderColor: '#333437', padding: 13, gap: 9 },
-  nameInput: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#3B3B3F', backgroundColor: '#0F1011', color: '#EFF0F1', paddingHorizontal: 13, fontSize: 12 },
-  formError: { color: '#F28A83', fontSize: 9, textAlign: 'auto' },
-  compactButton: { minHeight: 43, borderRadius: 12, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  compactButtonText: { color: '#111111', fontSize: 12, fontWeight: '800' },
-  difficultyList: { gap: 11 },
-  difficultyCard: { minHeight: 91, borderRadius: 18, borderWidth: 1, borderColor: '#313235', backgroundColor: '#18191B', padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  radio: { width: 20, height: 20, borderRadius: 11, borderWidth: 1.5, borderColor: '#505157', alignItems: 'center', justifyContent: 'center' },
-  radioInner: { width: 10, height: 10, borderRadius: 6 },
-  difficultyCopy: { flex: 1, alignItems: 'flex-start' },
-  difficultyTitleRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 7 },
-  difficultyTitle: { color: '#EFF0F1', fontSize: 15, fontWeight: '800' },
-  difficultyDescription: { color: '#85878F', fontSize: 10, lineHeight: 16, textAlign: 'auto', marginTop: 5 },
-  difficultyIcon: { width: 43, height: 43, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  recommended: { color: '#FFFFFF', fontSize: 8, fontWeight: '700', backgroundColor: '#27282B', borderRadius: 7, paddingHorizontal: 6, paddingVertical: 3 },
+  nameInput: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: '#3B3B3F', backgroundColor: '#0F1011', color: '#EFF0F1', paddingHorizontal: 13, fontSize: 12 },
   setupButton: { marginTop: 20 },
   queuePage: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
   radar: { width: 210, height: 210, alignItems: 'center', justifyContent: 'center', marginBottom: 30 },
@@ -1119,30 +819,41 @@ const styles = StyleSheet.create({
   searchLine: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 22 },
   searchText: { color: '#A9AAB0', fontSize: 11 },
   error: { color: '#F28A83', fontSize: 10, textAlign: 'center', marginTop: 12 },
-  outlineButton: { minHeight: 48, width: '100%', borderWidth: 1, borderColor: '#434448', borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 28 },
-  outlineButtonText: { color: '#C3C4C8', fontSize: 12, fontWeight: '700' },
+  outlineButton: { width: '100%', marginTop: 28 },
   roomCode: { color: '#F1C470', fontSize: 40, fontWeight: '800', letterSpacing: 8, writingDirection: 'ltr' },
   countdown: { color: '#FFFFFF', fontSize: 48, fontWeight: '800', writingDirection: 'ltr', fontVariant: ['tabular-nums'] },
-  friendBox: { marginTop: 4, paddingTop: 11, borderTopWidth: 1, borderColor: '#2A2A2E', gap: 8 },
-  friendHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  friendTitle: { color: '#F1C470', fontSize: 12, fontWeight: '800', textAlign: 'auto' },
   friendHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'auto' },
-  friendButton: { minHeight: 40, borderRadius: 12, borderWidth: 1, borderColor: '#F1C47066', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  friendButtonText: { color: '#F1C470', fontSize: 12, fontWeight: '800' },
   codeRow: { flexDirection: 'row', gap: 8 },
   codeInput: { flex: 1, letterSpacing: 4, fontSize: 15, fontWeight: '700' },
-  joinButton: { minHeight: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#F1C470', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   onlineNow: { color: '#787981', fontSize: 10, marginTop: 10 },
-  shareButton: { minHeight: 46, width: '100%', borderRadius: 14, backgroundColor: '#F1C470', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 22 },
-  waitButton: { minHeight: 46, width: '100%', borderRadius: 14, borderWidth: 1, borderColor: '#7FA8FF66', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 },
-  waitButtonText: { color: '#7FA8FF', fontSize: 12, fontWeight: '800' },
-  rankRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
-  rankText: { flex: 1, color: '#BCBDC2', fontSize: 10, fontWeight: '700', textAlign: 'auto' },
-  rankLink: { color: '#F1C470', fontSize: 10, fontWeight: '800' },
+  shareButton: { width: '100%', marginTop: 22 },
+  waitButton: { width: '100%', marginTop: 12 },
   board: { gap: 4, paddingBottom: 4 },
   boardRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   boardName: { flex: 1, color: '#A9AAB0', fontSize: 10, textAlign: 'auto' },
   boardMe: { color: '#F1C470', fontWeight: '800' },
   boardValue: { color: '#787981', fontSize: 10, writingDirection: 'ltr' },
-  pressed: { opacity: 0.78, transform: [{ scale: 0.985 }] },
+  homeActions: { width: '100%', maxWidth: 280, alignSelf: 'center', gap: 10 },
+  homeFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
+  modesHeading: { color: '#8C8E96', fontSize: 11, fontWeight: '800', textAlign: 'auto', marginTop: 22, marginBottom: 10 },
+  modeError: { color: '#F28A83', fontSize: 11, lineHeight: 17, textAlign: 'auto', marginTop: 10 },
+  boardBox: { marginTop: 10, padding: 12, gap: 8, borderRadius: 10, borderWidth: 1, borderColor: '#2A2B2F', backgroundColor: '#121315' },
+  boardTitle: { color: '#ECEDEF', fontSize: 12, fontWeight: '800', textAlign: 'auto' },
+  rejoin: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#5C4A26',
+    backgroundColor: '#1E1A11',
+  },
+  rejoinCopy: { flex: 1, alignItems: 'flex-start' },
+  rejoinTitle: { color: '#F1C470', fontSize: 13, fontWeight: '800', textAlign: 'auto' },
+  rejoinSub: { color: '#9A8B6A', fontSize: 10, marginTop: 2, textAlign: 'auto' },
+  friendPanel: { gap: 9, paddingHorizontal: 14, paddingBottom: 14, marginTop: -2 },
+  levels: { flexDirection: 'row', gap: 8 },
+  levelSummary: { color: '#B5B7BD', fontSize: 12, lineHeight: 20, textAlign: 'auto', marginTop: 14, minHeight: 40 },
 });

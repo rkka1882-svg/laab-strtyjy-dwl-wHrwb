@@ -258,6 +258,15 @@ function effectiveStrategy(world: World, attackerId: string, territoryId: string
   return base;
 }
 
+/**
+ * How hard one weapon family hits this territory under this plan: the ground's attack modifier
+ * times the strategy's emphasis (tanks on open plains ×1.2, in mountains ×0.55; guns under siege ×1.4).
+ */
+export function categoryFit(world: World, attackerId: string, territoryId: string, strategy: Strategy, category: UnitCategory): number {
+  const plan = effectiveStrategy(world, attackerId, territoryId, strategy);
+  return attackModifier(terrainOf(territoryId), category) * (plan.attack[category] ?? 1);
+}
+
 const MODE_LAND_MOD: Record<AttackMode, number> = { direct: 1, allied: 0.9, overseas: 0.6 };
 
 function entries(force: Inventory): [UnitId, number][] {

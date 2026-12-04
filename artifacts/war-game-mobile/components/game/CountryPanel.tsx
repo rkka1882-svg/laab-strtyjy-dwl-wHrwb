@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { CATEGORY_ICONS, Glyph, type GlyphName } from '@/components/campaign/ui';
+import { CATEGORY_ICONS, Glyph, SKINS, skinFor, skinStyle, type GlyphName } from '@/components/campaign/ui';
 import { count, money, percent, power, relationLabel } from '@/components/campaign/format';
 import {
   CATEGORY_LABELS,
@@ -122,10 +122,14 @@ function Badge({ icon, text, color }: { icon: GlyphName; text: string; color: st
   );
 }
 
-/** Square action: icon over one short word. */
+/**
+ * Square action: icon over one short word. The main one is a solid key in its colour; the
+ * others are glass keys whose colour sits in the icon and the lip under them.
+ */
 function Action({ icon, label, color, onPress, disabled, strong }: {
   icon: GlyphName; label: string; color: string; onPress: () => void; disabled?: boolean; strong?: boolean;
 }) {
+  const skin = strong ? skinFor(color) : { ...SKINS.secondary, lip: color };
   return (
     <Pressable
       disabled={disabled}
@@ -133,12 +137,19 @@ function Action({ icon, label, color, onPress, disabled, strong }: {
         void Haptics.selectionAsync();
         onPress();
       }}
-      style={[styles.action, { backgroundColor: strong ? color : `${color}26`, borderColor: `${color}66`, opacity: disabled ? 0.45 : 1 }, strong && styles.actionStrong]}
+      style={({ pressed }) => [
+        styles.action,
+        skinStyle(skin, pressed),
+        strong && styles.actionStrong,
+        disabled && styles.actionOff,
+        pressed && !disabled && styles.actionSunk,
+      ]}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
     >
-      <Glyph name={icon} size={strong ? 18 : 16} color={strong ? '#FFFFFF' : color} />
-      <Text style={[styles.actionText, { color: strong ? '#FFFFFF' : INK }]} numberOfLines={1}>{label}</Text>
+      <Glyph name={icon} size={strong ? 18 : 16} color={strong ? skin.text : color} />
+      <Text style={[styles.actionText, { color: strong ? skin.text : INK }]} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 }
@@ -572,7 +583,9 @@ const styles = StyleSheet.create({
   frontPct: { fontSize: 11, fontWeight: '800', minWidth: 30, textAlign: 'center' },
   split: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
   actions: { gap: 6, paddingEnd: 4 },
-  action: { width: 62, height: 50, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  action: { width: 62, height: 50, borderRadius: 8, borderWidth: 1, borderBottomWidth: 3, alignItems: 'center', justifyContent: 'center', gap: 3 },
   actionStrong: { width: 86 },
-  actionText: { fontSize: 10, fontWeight: '800' },
+  actionSunk: { borderBottomWidth: 1, paddingTop: 2 },
+  actionOff: { opacity: 0.4, borderBottomWidth: 1 },
+  actionText: { fontSize: 10, fontWeight: '700' },
 });

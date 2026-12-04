@@ -23,6 +23,7 @@ import type {
   Account,
   AccountSyncInput,
   GetMatchParams,
+  GetOnlineStatsParams,
   HealthStatus,
   LeaderboardRow,
   MatchActionInput,
@@ -139,20 +140,27 @@ export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, 
 
 
 
-export const getGetOnlineStatsUrl = () => {
+export const getGetOnlineStatsUrl = (params?: GetOnlineStatsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/matchmaking/stats`
+  return stringifiedParams.length > 0 ? `/api/matchmaking/stats?${stringifiedParams}` : `/api/matchmaking/stats`
 }
 
 /**
  * @summary Players online now, the 1 v 1 queue and the royale lobby
  */
-export const getOnlineStats = async ( options?: Parameters<typeof customFetch>[1]): Promise<OnlineStats> => {
+export const getOnlineStats = async (params?: GetOnlineStatsParams, options?: Parameters<typeof customFetch>[1]): Promise<OnlineStats> => {
 
-  return customFetch<OnlineStats>(getGetOnlineStatsUrl(),
+  return customFetch<OnlineStats>(getGetOnlineStatsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -165,23 +173,23 @@ export const getOnlineStats = async ( options?: Parameters<typeof customFetch>[1
 
 
 
-export const getGetOnlineStatsQueryKey = () => {
+export const getGetOnlineStatsQueryKey = (params?: GetOnlineStatsParams,) => {
     return [
-    `/api/matchmaking/stats`
+    `/api/matchmaking/stats`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetOnlineStatsQueryOptions = <TData = Awaited<ReturnType<typeof getOnlineStats>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnlineStats>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetOnlineStatsQueryOptions = <TData = Awaited<ReturnType<typeof getOnlineStats>>, TError = ErrorType<unknown>>(params?: GetOnlineStatsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnlineStats>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetOnlineStatsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetOnlineStatsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOnlineStats>>> = ({ signal }) => getOnlineStats({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOnlineStats>>> = ({ signal }) => getOnlineStats(params, { signal, ...requestOptions });
 
 
 
@@ -199,11 +207,11 @@ export type GetOnlineStatsQueryError = ErrorType<unknown>
  */
 
 export function useGetOnlineStats<TData = Awaited<ReturnType<typeof getOnlineStats>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnlineStats>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params?: GetOnlineStatsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnlineStats>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getGetOnlineStatsQueryOptions(options)
+  const queryOptions = getGetOnlineStatsQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Chip, Glyph, ProgressBar, ui, type GlyphName } from '@/components/campaign/ui';
+import { Chip, Glyph, ProgressBar, SKINS, skinStyle, ui, type GlyphName } from '@/components/campaign/ui';
 import { money, percent } from '@/components/campaign/format';
 import {
   INVESTMENT_LABELS,
@@ -241,13 +241,16 @@ export function EconomyPanel({ campaign, world, focusId }: { campaign: Campaign;
                   <Pressable
                     disabled={disabled}
                     onPress={() => campaign.act('invest', territory.id, kind)}
-                    style={[styles.upgrade, { backgroundColor: disabled ? colors.secondary : colors.primary, opacity: disabled ? 0.55 : 1 }]}
+                    style={({ pressed }) => [
+                      styles.upgrade,
+                      disabled ? styles.upgradeOff : [skinStyle(SKINS.primary, pressed), pressed && styles.upgradeSunk],
+                    ]}
                     accessibilityLabel={blocker ?? tr(`تطوير ${INVESTMENT_LABELS[kind]}`, `Upgrade ${INVESTMENT_LABELS[kind]}`)}
                   >
                     {level >= MAX_LEVEL ? (
                       <Text style={[styles.upgradeText, { color: colors.success }]}>{tr('مكتمل', 'Done')}</Text>
                     ) : (
-                      <Text style={[styles.upgradeText, { color: disabled ? colors.mutedForeground : colors.primaryForeground }]}>
+                      <Text style={[styles.upgradeText, { color: disabled ? colors.mutedForeground : SKINS.primary.text }]}>
                         {tr(`طوّر · ${money(cost)}`, `Upgrade · ${money(cost)}`)}
                       </Text>
                     )}
@@ -284,6 +287,8 @@ const styles = StyleSheet.create({
   kindLabel: { fontSize: 10, fontWeight: '700', textAlign: 'auto', marginBottom: 3 },
   pips: { flexDirection: 'row', gap: 3 },
   pip: { flex: 1, maxWidth: 16, height: 6, borderRadius: 3 },
-  upgrade: { flexDirection: 'row', alignItems: 'center', gap: 3, minWidth: 74, height: 28, borderRadius: 8, paddingHorizontal: 8, justifyContent: 'center' },
-  upgradeText: { fontSize: 10, fontWeight: '800' },
+  upgrade: { flexDirection: 'row', alignItems: 'center', gap: 3, minWidth: 74, height: 28, borderRadius: 6, borderWidth: 1, borderBottomWidth: 2, paddingHorizontal: 8, justifyContent: 'center' },
+  upgradeSunk: { borderBottomWidth: 1, paddingTop: 1 },
+  upgradeOff: { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.07)', borderBottomWidth: 1 },
+  upgradeText: { fontSize: 10, fontWeight: '700' },
 });

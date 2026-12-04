@@ -20,8 +20,18 @@ export const HealthCheckResponse = zod.object({
 /**
  * @summary Players online now, the 1 v 1 queue and the royale lobby
  */
+export const getOnlineStatsQueryPlayerIdMin = 8;
+export const getOnlineStatsQueryPlayerIdMax = 80;
+
+
+
+export const GetOnlineStatsQueryParams = zod.object({
+  "playerId": zod.coerce.string().min(getOnlineStatsQueryPlayerIdMin).max(getOnlineStatsQueryPlayerIdMax).optional().describe('The asking device\'s player, counted as online while it looks at the menus.')
+})
+
 export const GetOnlineStatsResponse = zod.object({
   "online": zod.number().int(),
+  "playing": zod.number().int().optional().describe('Players heard from inside an online match in the last 90 seconds.'),
   "waiting": zod.number().int().describe('Players waiting in the 1 v 1 queue.'),
   "lobbyPlayers": zod.number().int(),
   "lobbyStartsAt": zod.number().int().nullable(),

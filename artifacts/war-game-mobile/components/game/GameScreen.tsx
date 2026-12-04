@@ -9,7 +9,7 @@ import { ForcesTab } from '@/components/campaign/ForcesTab';
 import { MarketTab } from '@/components/campaign/MarketTab';
 import { WorldTab } from '@/components/campaign/WorldTab';
 import { count, money, nationColor, percent, power, proposalTitle } from '@/components/campaign/format';
-import { Button, Chip, Glyph, Line, Pill, Sheet, Slider, WIDE_BORDER, WIDE_FILL, ui, type IconName } from '@/components/campaign/ui';
+import { Button, Chip, Glyph, Line, Pill, SKINS, Sheet, Slider, WIDE_BORDER, WIDE_FILL, skinStyle, ui, type IconName } from '@/components/campaign/ui';
 import { COUNTRIES, getTerrainColor } from '@/constants/game';
 import {
   VICTORY_SHARE,
@@ -96,6 +96,13 @@ const SPEEDS: { key: Speed; icon: IconName }[] = [
 ];
 // Same navy as the menu window and the country card, nearly opaque so text never sits on the map.
 const BACKDROP = 'rgba(14, 39, 71, 0.95)';
+
+/** Square HUD key: raised glass face that sinks a pixel when pressed. */
+const hudButtonStyle = ({ pressed }: { pressed: boolean }) => [
+  styles.hudButton,
+  skinStyle(SKINS.secondary, pressed),
+  pressed && styles.hudButtonSunk,
+];
 
 type MapMode = 'political' | 'resources' | 'terrain';
 const NEXT_MODE: Record<MapMode, MapMode> = { political: 'resources', resources: 'terrain', terrain: 'political' };
@@ -193,7 +200,7 @@ function FloatingPanel({ children, onClose }: { children: ReactNode; onClose: ()
         },
       ]}
     >
-      <Pressable onPress={onClose} style={styles.panelClose} accessibilityLabel={tr('إغلاق', 'Close')}>
+      <Pressable onPress={onClose} style={({ pressed }) => [styles.panelClose, skinStyle(SKINS.secondary, pressed)]} accessibilityLabel={tr('إغلاق', 'Close')}>
         <Ionicons name="close" size={16} color="#C9D6E6" />
       </Pressable>
       <ScrollView contentContainerStyle={styles.panelBody} showsVerticalScrollIndicator={false}>
@@ -366,7 +373,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
               setMenu(item.key);
               void Haptics.selectionAsync();
             }}
-            style={[styles.menuButton, !layout.landscape && ui.flex]}
+            style={({ pressed }) => [styles.menuButton, !layout.landscape && ui.flex, pressed && styles.menuPressed]}
             accessibilityLabel={MENU_TITLES[item.key]}
           >
             <Ionicons name={item.icon} size={16} color={colors.foreground} />
@@ -502,7 +509,7 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       {/* One merged bar at the top: controls, stats and the menus (a second row in portrait). */}
       <View style={[styles.hud, styles.hudMerged, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
         <View style={styles.hudRow}>
-          <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
+          <Pressable onPress={onExit} style={hudButtonStyle} accessibilityLabel={tr('القائمة الرئيسية', 'Main menu')}>
             <Ionicons name="home" size={16} color={colors.foreground} />
           </Pressable>
           {campaign.online ? (
@@ -516,15 +523,19 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
               <Pressable
                 key={item.key}
                 onPress={() => campaign.setSpeed(item.key)}
-                style={[styles.speedButton, campaign.speed === item.key && { backgroundColor: colors.primary }]}
+                style={({ pressed }) => [
+                  styles.speedButton,
+                  campaign.speed === item.key ? [styles.speedOn, skinStyle(SKINS.primary)] : pressed && styles.speedPressed,
+                ]}
                 accessibilityLabel={SPEED_LABELS[item.key]}
+                accessibilityState={{ selected: campaign.speed === item.key }}
               >
-                <Ionicons name={item.icon} size={14} color={campaign.speed === item.key ? colors.primaryForeground : colors.foreground} />
+                <Ionicons name={item.icon} size={14} color={campaign.speed === item.key ? SKINS.primary.text : colors.foreground} />
               </Pressable>
             ))}
           </View>
           )}
-          <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={styles.hudButton} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
+          <Pressable onPress={() => setMapMode(NEXT_MODE[mapMode])} style={hudButtonStyle} accessibilityLabel={tr('طبقة الخريطة', 'Map layer')}>
             <Ionicons name={MODE_ICON[mapMode]} size={16} color={colors.foreground} />
           </Pressable>
           {layout.landscape ? menuButtons : null}
@@ -817,7 +828,7 @@ function Picker({ campaign, wallet, onExit }: { campaign: Campaign; wallet: Wall
     <>
       <GameMap fillFor={fill} selectedId={nationId} onSelect={setSelectedId} labelFor={labels} />
       <View style={[styles.hud, { top: layout.top, left: layout.side, right: layout.side, backgroundColor: BACKDROP, borderColor: colors.border }]}>
-        <Pressable onPress={onExit} style={styles.hudButton} accessibilityLabel={tr('رجوع', 'Back')}>
+        <Pressable onPress={onExit} style={hudButtonStyle} accessibilityLabel={tr('رجوع', 'Back')}>
           <Ionicons name={isArabic() ? 'arrow-forward' : 'arrow-back'} size={16} color={colors.foreground} />
         </Pressable>
         {chosen ? null : (
@@ -1027,21 +1038,25 @@ const styles = StyleSheet.create({
   hudButton: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderBottomWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
   },
+  hudButtonSunk: { borderBottomWidth: 1, paddingTop: 1 },
   // Playback controls read left-to-right in both languages, like any media player.
   speedGroup: {
     flexDirection: 'row',
     ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }),
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.24)',
+    borderRadius: 8,
     padding: 2,
     gap: 2,
   },
-  speedButton: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  speedButton: { width: 30, height: 30, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  speedOn: { borderWidth: 1, borderBottomWidth: 2 },
+  speedPressed: { backgroundColor: 'rgba(255,255,255,0.08)' },
   onlineStatus: { alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 30 },
   onlineDot: { width: 7, height: 7, borderRadius: 4 },
   onlineCount: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -1058,15 +1073,16 @@ const styles = StyleSheet.create({
   hudMerged: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
   hudRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
   hudMenuRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 3 },
-  menuGroup: { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 10, padding: 1, gap: 1 },
+  menuGroup: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.24)', borderRadius: 8, padding: 1, gap: 1 },
   menuGroupFull: { flex: 1, backgroundColor: 'transparent' },
-  menuButton: { minWidth: 46, alignItems: 'center', justifyContent: 'center', paddingVertical: 3, paddingHorizontal: 4, borderRadius: 9, gap: 1 },
+  menuButton: { minWidth: 46, alignItems: 'center', justifyContent: 'center', paddingVertical: 3, paddingHorizontal: 4, borderRadius: 6, gap: 1 },
+  menuPressed: { backgroundColor: 'rgba(255,255,255,0.1)' },
   menuLabel: { fontSize: 9, fontWeight: '700' },
   badge: { position: 'absolute', top: 2, right: 6, width: 8, height: 8, borderRadius: 4 },
   countBadge: { position: 'absolute', top: 0, right: 2, minWidth: 15, height: 15, paddingHorizontal: 3, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   countBadgeText: { color: '#1A1300', fontSize: 9, fontWeight: '800' },
   panel: { position: 'absolute', alignSelf: 'center', borderRadius: 16, borderWidth: 1, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 14, elevation: 12 },
-  panelClose: { position: 'absolute', top: 7, end: 7, zIndex: 2, width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  panelClose: { position: 'absolute', top: 7, end: 7, zIndex: 2, width: 28, height: 28, borderRadius: 7, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   panelBody: { padding: 9, gap: 7 },
   endNote: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 320, paddingRight: 10, paddingLeft: 4, paddingVertical: 4, borderRadius: 16, borderWidth: 1, zIndex: 18 },
   endNoteText: { flexShrink: 1, fontSize: 11, fontWeight: '800', textAlign: 'auto' },

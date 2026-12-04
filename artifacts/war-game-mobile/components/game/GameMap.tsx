@@ -362,19 +362,22 @@ export function GameMap({ fillFor, selectedId, onSelect, labelFor, overlay, focu
         </GestureDetector>
       ) : null}
       <View style={styles.controls}>
-        <Pressable testID="map-zoom-in" style={styles.button} onPress={() => zoomBy(1.6)} accessibilityLabel={tr('تكبير', 'Zoom in')}>
+        <Pressable testID="map-zoom-in" style={mapButtonStyle} onPress={() => zoomBy(1.6)} accessibilityLabel={tr('تكبير', 'Zoom in')}>
           <Ionicons name="add" size={20} color="#FFFFFF" />
         </Pressable>
-        <Pressable testID="map-zoom-out" style={styles.button} onPress={() => zoomBy(1 / 1.6)} accessibilityLabel={tr('تصغير', 'Zoom out')}>
+        <Pressable testID="map-zoom-out" style={mapButtonStyle} onPress={() => zoomBy(1 / 1.6)} accessibilityLabel={tr('تصغير', 'Zoom out')}>
           <Ionicons name="remove" size={20} color="#FFFFFF" />
         </Pressable>
-        {homeIds?.length ? <Pressable testID="map-home" style={styles.button} onPress={() => frame(homeIds)} accessibilityLabel={tr('دولتي', 'My nation')}>
+        {homeIds?.length ? <Pressable testID="map-home" style={mapButtonStyle} onPress={() => frame(homeIds)} accessibilityLabel={tr('دولتي', 'My nation')}>
           <Ionicons name="locate" size={18} color="#FFFFFF" />
         </Pressable> : null}
       </View>
     </View>
   );
 }
+
+/** Map tools: dark keys that stay readable over any land or sea colour. */
+const mapButtonStyle = ({ pressed }: { pressed: boolean }) => [styles.button, pressed && styles.buttonSunk];
 
 const styles = StyleSheet.create({
   fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: SEA },
@@ -387,7 +390,9 @@ const styles = StyleSheet.create({
   },
   controls: { position: 'absolute', left: 12, bottom: 84, gap: 8 },
   button: {
-    width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(12,14,18,0.82)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center',
+    width: 40, height: 40, borderRadius: 8, backgroundColor: 'rgba(12,14,18,0.86)',
+    borderWidth: 1, borderBottomWidth: 3, borderColor: 'rgba(255,255,255,0.12)', borderTopColor: 'rgba(255,255,255,0.2)',
+    borderBottomColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center',
   },
+  buttonSunk: { borderBottomWidth: 1, paddingTop: 2, backgroundColor: 'rgba(28,31,38,0.9)' },
 });

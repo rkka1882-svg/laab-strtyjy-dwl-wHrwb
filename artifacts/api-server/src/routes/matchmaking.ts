@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Response } from "express";
 import {
+  GetOnlineStatsQueryParams,
   CancelMatchQueueParams,
   GetMatchQueryParams,
   GetMatchQueueParams,
@@ -26,9 +27,10 @@ function fail(res: Response, error: unknown): void {
   res.status(500).json({ error: "Match server error" });
 }
 
-router.get("/matchmaking/stats", async (_req, res) => {
+router.get("/matchmaking/stats", async (req, res) => {
   try {
-    res.json(await onlineStats());
+    const parsed = GetOnlineStatsQueryParams.safeParse(req.query);
+    res.json(await onlineStats(parsed.success ? parsed.data.playerId : undefined));
   } catch (error) {
     fail(res, error);
   }
