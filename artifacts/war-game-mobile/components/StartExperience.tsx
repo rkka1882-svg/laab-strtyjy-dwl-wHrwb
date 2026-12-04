@@ -38,7 +38,7 @@ import type { Wallet } from '@/hooks/useWallet';
 import { WarGlobe } from '@/components/WarGlobe';
 import { GameScreen } from '@/components/game/GameScreen';
 import { Button, IconButton } from '@/components/campaign/ui';
-import { CommanderBar, DifficultyOption, LiveCount, ModeTile, dirRow, dirStart } from '@/components/StartParts';
+import { CommanderBar, DifficultyOption, LiveCount, ModeTile, dirRow, dirStart, mirrorLayout } from '@/components/StartParts';
 
 /** After this long without a match, offer a game against the computer in the meantime. */
 const WAIT_OFFER_MS = 45_000;
@@ -50,10 +50,10 @@ const LANGS: { key: Lang; label: string }[] = [
 type Difficulty = 'easy' | 'normal' | 'hard';
 type Page = 'home' | 'modes' | 'ai' | 'queue' | 'match';
 
-const LEVELS: { key: Difficulty; level: 1 | 2 | 3; color: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { key: 'easy', level: 1, color: '#5FC796', icon: 'leaf' },
-  { key: 'normal', level: 2, color: '#DDAE55', icon: 'shield-half' },
-  { key: 'hard', level: 3, color: '#E0604F', icon: 'flame' },
+const LEVELS: { key: Difficulty; level: 1 | 2 | 3 }[] = [
+  { key: 'easy', level: 1 },
+  { key: 'normal', level: 2 },
+  { key: 'hard', level: 3 },
 ];
 const DIFFICULTY_TITLES: Record<Difficulty, () => string> = {
   easy: () => tr('سهلة', 'Easy'),
@@ -468,7 +468,7 @@ export function StartExperience({
         showsVerticalScrollIndicator={false}
       >
         {/* Back sits where reading starts: on the left in English, on the right in Arabic. */}
-        <View style={[styles.topBar, { flexDirection: isArabic() ? 'row' : 'row-reverse' }]}>
+        <View style={[styles.topBar, { flexDirection: mirrorLayout() ? 'row' : 'row-reverse' }]}>
           <LiveCount stats={stats} offline={statsOffline} />
           <IconButton
             icon={isArabic() ? 'arrow-forward' : 'arrow-back'}
@@ -532,7 +532,7 @@ export function StartExperience({
 
             {rejoinId ? (
               <View style={[styles.rejoin, dirRow()]}>
-                <Ionicons name="flash" size={18} color="#F1C470" />
+                <Ionicons name="flash" size={18} color="#DDAE55" />
                 <View style={[styles.rejoinCopy, dirStart()]}>
                   <Text style={styles.rejoinTitle}>{tr('مباراتك ما زالت مستمرة', 'Your match is still on')}</Text>
                   <Text style={styles.rejoinSub}>{tr('الكمبيوتر يدير دولتك أثناء غيابك.', 'The computer runs your nation while you are away.')}</Text>
@@ -683,8 +683,6 @@ export function StartExperience({
                 <DifficultyOption
                   key={level.key}
                   active={difficulty === level.key}
-                  color={level.color}
-                  icon={level.icon}
                   title={DIFFICULTY_TITLES[level.key]()}
                   level={level.level}
                   recommended={level.key === 'normal'}
@@ -820,7 +818,7 @@ const styles = StyleSheet.create({
   searchText: { color: '#A9AAB0', fontSize: 11 },
   error: { color: '#F28A83', fontSize: 10, textAlign: 'center', marginTop: 12 },
   outlineButton: { width: '100%', marginTop: 28 },
-  roomCode: { color: '#F1C470', fontSize: 40, fontWeight: '800', letterSpacing: 8, writingDirection: 'ltr' },
+  roomCode: { color: '#DDAE55', fontSize: 40, fontWeight: '800', letterSpacing: 8, writingDirection: 'ltr' },
   countdown: { color: '#FFFFFF', fontSize: 48, fontWeight: '800', writingDirection: 'ltr', fontVariant: ['tabular-nums'] },
   friendHint: { color: '#888991', fontSize: 9, lineHeight: 15, textAlign: 'auto' },
   codeRow: { flexDirection: 'row', gap: 8 },
@@ -831,7 +829,7 @@ const styles = StyleSheet.create({
   board: { gap: 4, paddingBottom: 4 },
   boardRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   boardName: { flex: 1, color: '#A9AAB0', fontSize: 10, textAlign: 'auto' },
-  boardMe: { color: '#F1C470', fontWeight: '800' },
+  boardMe: { color: '#DDAE55', fontWeight: '800' },
   boardValue: { color: '#787981', fontSize: 10, writingDirection: 'ltr' },
   homeActions: { width: '100%', maxWidth: 280, alignSelf: 'center', gap: 10 },
   homeFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
@@ -847,12 +845,12 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#5C4A26',
-    backgroundColor: '#1E1A11',
+    borderColor: '#4A3D22',
+    backgroundColor: '#17150F',
   },
   rejoinCopy: { flex: 1, alignItems: 'flex-start' },
-  rejoinTitle: { color: '#F1C470', fontSize: 13, fontWeight: '800', textAlign: 'auto' },
-  rejoinSub: { color: '#9A8B6A', fontSize: 10, marginTop: 2, textAlign: 'auto' },
+  rejoinTitle: { color: '#DDAE55', fontSize: 13, fontWeight: '800', textAlign: 'auto' },
+  rejoinSub: { color: '#8C8E96', fontSize: 10, marginTop: 2, textAlign: 'auto' },
   friendPanel: { gap: 9, paddingHorizontal: 14, paddingBottom: 14, marginTop: -2 },
   levels: { flexDirection: 'row', gap: 8 },
   levelSummary: { color: '#B5B7BD', fontSize: 12, lineHeight: 20, textAlign: 'auto', marginTop: 14, minHeight: 40 },

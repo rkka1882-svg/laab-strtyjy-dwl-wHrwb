@@ -613,7 +613,9 @@ function Play({ campaign, wallet, world, onExit }: { campaign: Campaign; wallet:
       ) : null}
 
       <Sheet
-        wide
+        // The arms market is a shop, not a glance at the map: it gets the whole screen.
+        wide={menu !== 'market'}
+        large={menu === 'market'}
         visible={!!menu}
         title={menu ? MENU_TITLES[menu] : ''}
         onClose={() => setMenu(null)}

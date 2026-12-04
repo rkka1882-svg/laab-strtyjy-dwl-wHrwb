@@ -45,7 +45,7 @@ export const CATEGORY_ICONS: Record<UnitCategory, GlyphName> = {
 export function Glyph({ name, size = 16, color }: { name: GlyphName; size?: number; color: string }) {
   return <MaterialCommunityIcons name={name} size={size} color={color} />;
 }
-type Tone = 'primary' | 'danger' | 'secondary' | 'success';
+type Tone = 'primary' | 'danger' | 'secondary' | 'success' | 'brass';
 
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const colors = useColors();
@@ -90,6 +90,8 @@ export const SKINS: Record<Tone, Skin> = {
   primary: { fill: '#DDAE55', pressed: '#CC9C44', top: '#F2D38F', edge: '#B48632', lip: '#76561A', text: '#1D1507' },
   danger: { fill: '#C23B3B', pressed: '#AE3131', top: '#E06967', edge: '#9C2E2E', lip: '#651718', text: '#FFF3F1' },
   success: { fill: '#287A4B', pressed: '#226B41', top: '#47A06B', edge: '#1F6440', lip: '#113B24', text: '#EFFFF5' },
+  /** Dark with a brass edge and brass type: for several equal choices, where solid brass would shout. */
+  brass: { fill: '#211C12', pressed: '#19150D', top: '#6B5630', edge: '#54432A', lip: '#0A0805', text: '#E6BD68' },
   secondary: {
     fill: 'rgba(255,255,255,0.07)',
     pressed: 'rgba(255,255,255,0.03)',
@@ -148,7 +150,6 @@ export function Button({
   large = false,
   loading = false,
   haptic = 'select',
-  skin: face,
   style,
 }: {
   label: string;
@@ -162,11 +163,9 @@ export function Button({
   /** Keeps the button pressed in with a spinner while a request runs. */
   loading?: boolean;
   haptic?: 'select' | 'impact';
-  /** A face of its own (e.g. `skinFor(accent)`), instead of the tone's. */
-  skin?: Skin;
   style?: StyleProp<ViewStyle>;
 }) {
-  const skin = disabled ? OFF_SKIN : face ?? SKINS[tone];
+  const skin = disabled ? OFF_SKIN : SKINS[tone];
   const size = large ? styles.buttonLarge : compact ? styles.buttonCompact : styles.button;
   const text = large ? styles.buttonTextLarge : compact ? styles.buttonTextCompact : styles.buttonText;
   return (
@@ -358,6 +357,20 @@ export function Empty({ icon, title, subtitle }: { icon: IconName; title: string
   );
 }
 
+/**
+ * Inside the navy windows: light glass surfaces, soft blue-grey captions, and brass for whatever
+ * is chosen, the same accent as the main menus.
+ */
+export const NAVY = {
+  brass: '#DDAE55',
+  glass: 'rgba(255,255,255,0.05)',
+  edge: 'rgba(255,255,255,0.09)',
+  tint: 'rgba(221,174,85,0.13)',
+  tintEdge: 'rgba(221,174,85,0.45)',
+  soft: '#9FB0C6',
+  pressed: 'rgba(255,255,255,0.09)',
+} as const;
+
 /** Main-menu window: navy blue, contents drawn a little smaller than elsewhere. */
 export const WIDE_FILL = '#0E2747';
 export const WIDE_BORDER = '#2C5C92';
@@ -371,6 +384,8 @@ export function Sheet({
   footer,
   centered = false,
   wide = false,
+  large = false,
+  bare = false,
   tabs,
 }: {
   visible: boolean;
@@ -383,6 +398,10 @@ export function Sheet({
   centered?: boolean;
   /** Wide window in the middle of the screen with a fixed height, for the main menus. */
   wide?: boolean;
+  /** Big floating window using the whole landscape screen (the war room), fixed height. */
+  large?: boolean;
+  /** Children fill the window as they are, without the shared scroll and padding (own panes). */
+  bare?: boolean;
   /** Fixed row of options under the title (does not scroll with the body). */
   tabs?: ReactNode;
 }) {
@@ -391,7 +410,7 @@ export function Sheet({
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
   // In landscape every sheet floats in the middle instead of a tall strip on the side.
-  const floating = centered || wide || landscape;
+  const floating = centered || wide || large || landscape;
   const usable = height - insets.top - insets.bottom - 24;
   const wideWidth = Math.min(landscape ? 540 : 380, width - (landscape ? 24 : 40));
   const wideHeight = Math.min(usable, height * (landscape ? 0.58 : 0.44));
@@ -405,9 +424,13 @@ export function Sheet({
       {/* No maintainVisibleContentPosition: on native it anchors to the next card below the fold
           and re-scrolls on every weekly re-render, so the list kept jumping under the finger and
           taps landed on the wrong button. Panels grow below the control being used instead. */}
-      <ScrollView style={wide ? styles.flex : styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
-        {children}
-      </ScrollView>
+      {bare ? (
+        <View style={styles.flex}>{children}</View>
+      ) : (
+        <ScrollView style={wide || large ? styles.flex : styles.sheetScroll} contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+          {children}
+        </ScrollView>
+      )}
       {footer ? <View style={[styles.sheetFooter, { borderColor: colors.border }]}>{footer}</View> : null}
     </>
   );
@@ -441,6 +464,14 @@ export function Sheet({
                   width: wideWidth,
                   height: wideHeight,
                   paddingTop: 0,
+                }
+              : large
+              ? {
+                  backgroundColor: WIDE_FILL,
+                  borderColor: WIDE_BORDER,
+                  width: Math.min(900, width - 24 - insets.left - insets.right),
+                  height: usable,
+                  paddingBottom: 0,
                 }
               : floating
               ? {
@@ -487,8 +518,10 @@ export function Sheet({
  * Drag (or tap) slider, 0…1: drag right to send more, left to send less. Snaps to `step`.
  * Activates on horizontal drags only, so it never fights the panel's vertical scroll.
  */
-export function Slider({ value, onChange, color, step = 0.05 }: {
+export function Slider({ value, onChange, color, step = 0.05, slim = false }: {
   value: number; onChange: (value: number) => void; color?: string; step?: number;
+  /** Thin track and a small solid thumb, for many sliders side by side (the war room tiles). */
+  slim?: boolean;
 }) {
   const colors = useColors();
   const width = useRef(0);
@@ -534,15 +567,19 @@ export function Slider({ value, onChange, color, step = 0.05 }: {
           thumb follows the finger from the left, and the bar seems to run against the dot. */}
       <View ref={hit} style={styles.sliderHit} onLayout={(e) => { width.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable"
         accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}>
-        <View style={[styles.sliderTrack, { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
+        <View style={[styles.sliderTrack, slim && styles.sliderTrackSlim, { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
           <View style={[styles.sliderFill, { width: `${value * 100}%`, backgroundColor: tint }]} />
         </View>
         {[0.25, 0.5, 0.75].map((mark) => (
-          <View key={mark} pointerEvents="none" style={[styles.sliderTick, { left: `${mark * 100}%`, backgroundColor: value >= mark ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)' }]} />
+          <View key={mark} pointerEvents="none" style={[styles.sliderTick, slim && styles.sliderTickSlim, { left: `${mark * 100}%`, backgroundColor: value >= mark ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)' }]} />
         ))}
-        <View pointerEvents="none" style={[styles.sliderThumb, { left: `${value * 100}%`, borderColor: tint, shadowColor: tint }]}>
-          <View style={[styles.sliderCore, { backgroundColor: tint }]} />
-        </View>
+        {slim ? (
+          <View pointerEvents="none" style={[styles.sliderThumbSlim, { left: `${value * 100}%`, backgroundColor: tint }]} />
+        ) : (
+          <View pointerEvents="none" style={[styles.sliderThumb, { left: `${value * 100}%`, borderColor: tint, shadowColor: tint }]}>
+            <View style={[styles.sliderCore, { backgroundColor: tint }]} />
+          </View>
+        )}
       </View>
     </GestureDetector>
   );
@@ -675,7 +712,13 @@ const styles = StyleSheet.create({
   // Always left-to-right: drag right to send more, in both languages.
   // react-native-web rejects `direction` (it logs an error toast); native needs it so sliders fill left-to-right in Arabic.
   sliderHit: { height: 30, justifyContent: 'center', ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }) },
-  sliderTrack: { height: 8, borderRadius: 4, overflow: 'hidden', flexDirection: 'row', direction: 'ltr' },
+  sliderTrack: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    ...(Platform.OS === 'web' ? {} : { direction: 'ltr' as const }),
+  },
   sliderFill: { height: '100%', borderRadius: 4 },
   sliderTick: { position: 'absolute', width: 2, height: 8, marginLeft: -1, top: 11, borderRadius: 1 },
   sliderThumb: {
@@ -684,4 +727,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.7, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 4,
   },
   sliderCore: { width: 8, height: 8, borderRadius: 4 },
+  sliderTrackSlim: { height: 4, borderRadius: 2 },
+  sliderTickSlim: { width: 1, height: 4, top: 13 },
+  sliderThumbSlim: {
+    position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, top: 8,
+    borderWidth: 2, borderColor: 'rgba(14,39,71,0.95)',
+    shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 3,
+  },
 });

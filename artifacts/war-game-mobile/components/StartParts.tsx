@@ -2,27 +2,32 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
-import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, Line, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { Account, OnlineStats } from '@workspace/api-client-react';
 import { isArabic, tr } from '@/engine';
-import { Button, skinFor, type IconName } from '@/components/campaign/ui';
+import { Button, type IconName } from '@/components/campaign/ui';
 import { count } from '@/components/campaign/format';
 
-/** One colour per way to play, used by its artwork, its facts and its button. */
-export const MODE_ACCENTS = { royale: '#4FB286', duel: '#D9574A', ai: '#5B8DEF' } as const;
-export type ModeArtKind = keyof typeof MODE_ACCENTS;
-
-const GOLD = '#DDAE55';
+/**
+ * The menus use one accent: brass, for what to press and what is selected. Everything else is
+ * charcoal and ivory; green only ever means "live right now".
+ */
+export const BRASS = '#DDAE55';
+const IVORY = '#E7E1D3';
 const INK = '#ECEDEF';
 const MUTED = '#8C8E96';
-const LINE = '#2A2B2F';
+const FAINT = '#5E6068';
+const LINE = '#26272B';
+const LIVE = '#5BBE8A';
 
 /**
- * The app lays out left to right in both languages (only text runs right to left), so these
- * mirror a row, and a column's alignment, for Arabic readers.
+ * On a phone the app root lays out right to left in Arabic (`direction: 'rtl'` in useLanguage),
+ * so rows and alignment already mirror there. The web build has no such root, so these mirror a
+ * row, and a column's alignment, on the web only; doing it on a phone too would flip twice.
  */
-export const dirRow = (): ViewStyle => ({ flexDirection: isArabic() ? 'row-reverse' : 'row' });
-export const dirStart = (): ViewStyle => ({ alignItems: isArabic() ? 'flex-end' : 'flex-start' });
+export const mirrorLayout = (): boolean => Platform.OS === 'web' && isArabic();
+export const dirRow = (): ViewStyle => ({ flexDirection: mirrorLayout() ? 'row-reverse' : 'row' });
+export const dirStart = (): ViewStyle => ({ alignItems: mirrorLayout() ? 'flex-end' : 'flex-start' });
 
 function usePulse(on: boolean) {
   const value = useRef(new Animated.Value(1)).current;
@@ -30,8 +35,8 @@ function usePulse(on: boolean) {
     if (!on) return;
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(value, { toValue: 0.25, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
-        Animated.timing(value, { toValue: 1, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
+        Animated.timing(value, { toValue: 0.3, duration: 1000, useNativeDriver: Platform.OS !== 'web' }),
+        Animated.timing(value, { toValue: 1, duration: 1000, useNativeDriver: Platform.OS !== 'web' }),
       ]),
     );
     loop.start();
@@ -55,7 +60,7 @@ export function LiveCount({ stats, offline, center = false }: { stats: OnlineSta
         ? tr(`${stats!.online} متصل الآن، ${playing} في مباريات`, `${stats!.online} online now, ${playing} in matches`)
         : undefined}
     >
-      <Animated.View style={[styles.liveDot, { backgroundColor: live ? '#4FD18B' : offline ? '#D9574A' : MUTED, opacity: live ? pulse : 1 }]} />
+      <Animated.View style={[styles.liveDot, { backgroundColor: live ? LIVE : offline ? '#C7584B' : FAINT, opacity: live ? pulse : 1 }]} />
       {live ? (
         <>
           <Text style={styles.liveNumber}>{count(stats!.online)}</Text>
@@ -80,11 +85,11 @@ export function CommanderBar({ name, onName, nameError, points, account, boardOp
   name: string; onName: (name: string) => void; nameError: boolean; points: number; account: Account | null;
   boardOpen: boolean; onBoard: () => void;
 }) {
-  const initial = name.trim().charAt(0).toUpperCase() || '?';
+  const initial = name.trim().charAt(0).toUpperCase();
   return (
     <View style={[styles.commander, dirRow()]}>
-      <View style={styles.avatar}>
-        <Text style={styles.avatarText}>{initial}</Text>
+      <View style={[styles.avatar, !!initial && styles.avatarNamed]}>
+        {initial ? <Text style={styles.avatarText}>{initial}</Text> : <Ionicons name="person" size={18} color={FAINT} />}
       </View>
       <View style={[styles.commanderCopy, dirStart()]}>
         <Text style={styles.commanderLabel}>{tr('اسم القائد', 'Commander')}</Text>
@@ -93,66 +98,60 @@ export function CommanderBar({ name, onName, nameError, points, account, boardOp
           onChangeText={onName}
           maxLength={24}
           placeholder={tr('اكتب اسمك هنا', 'Type your name')}
-          placeholderTextColor="#5E6068"
+          placeholderTextColor={FAINT}
           autoCapitalize="none"
           textAlign={isArabic() ? 'right' : 'left'}
           style={[styles.commanderName, nameError && styles.commanderNameError]}
         />
       </View>
-      <View style={[styles.wallet, dirRow()]} accessibilityLabel={tr(`${points} نقطة`, `${points} points`)}>
-        <MaterialCommunityIcons name="diamond-stone" size={14} color={GOLD} />
-        <Text style={styles.walletText}>{count(points)}</Text>
+      <View style={[styles.stats, dirRow()]}>
+        <View style={[styles.stat, dirRow()]} accessibilityLabel={tr(`${points} نقطة`, `${points} points`)}>
+          <MaterialCommunityIcons name="diamond-stone" size={13} color={BRASS} />
+          <Text style={styles.statText}>{count(points)}</Text>
+        </View>
+        <View style={styles.statSep} />
+        <Pressable
+          onPress={onBoard}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: boardOpen }}
+          accessibilityLabel={tr('ترتيب اللاعبين', 'Leaderboard')}
+          hitSlop={6}
+          style={({ pressed }) => [styles.stat, dirRow(), (pressed || boardOpen) && styles.statOn]}
+        >
+          <Ionicons name="trophy" size={12} color={BRASS} />
+          <Text style={styles.statText}>{account ? count(account.rating) : '—'}</Text>
+        </Pressable>
       </View>
-      <Pressable
-        onPress={onBoard}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: boardOpen }}
-        accessibilityLabel={tr('ترتيب اللاعبين', 'Leaderboard')}
-        style={({ pressed }) => [styles.wallet, dirRow(), boardOpen && styles.walletOn, pressed && styles.walletPressed]}
-      >
-        <Ionicons name="trophy" size={13} color={GOLD} />
-        <Text style={styles.walletText}>{account ? count(account.rating) : '—'}</Text>
-      </Pressable>
     </View>
   );
 }
 
 type Action = { label: string; icon?: IconName; onPress: () => void; loading?: boolean; disabled?: boolean };
+export type ModeArtKind = 'royale' | 'duel' | 'ai';
 
 /**
- * One way to play: its own artwork, what it is in three facts, what is happening in it right now,
- * and the button that starts it. Nothing is hidden behind a tap.
+ * One way to play: its emblem, what it is, what is happening in it right now, and the button
+ * that starts it. All three share one look; the emblem and the words tell them apart.
  */
 export function ModeTile({ kind, kicker, title, facts, live, liveOn, primary, secondary, children }: {
   kind: ModeArtKind; kicker: string; title: string; facts: string[]; live: string; liveOn: boolean;
   primary: Action; secondary?: Action; children?: ReactNode;
 }) {
-  const accent = MODE_ACCENTS[kind];
   return (
     <View style={styles.tile}>
-      <LinearGradient
-        colors={[`${accent}26`, `${accent}05`, 'transparent']}
-        locations={[0, 0.55, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
+      <LinearGradient colors={['#18191C', '#131416']} style={StyleSheet.absoluteFill} pointerEvents="none" />
       <View style={[styles.tileHead, dirRow()]}>
         <ModeArt kind={kind} />
         <View style={[styles.tileCopy, dirStart()]}>
-          <Text style={[styles.kicker, { color: accent }]}>{kicker}</Text>
+          <Text style={styles.kicker}>{kicker}</Text>
           <Text style={styles.tileTitle} numberOfLines={2}>{title}</Text>
-          <View style={[styles.facts, dirRow()]}>
-            {facts.map((fact) => (
-              <Text key={fact} style={styles.fact}>{fact}</Text>
-            ))}
-          </View>
+          <Text style={styles.facts}>{facts.join('  ·  ')}</Text>
         </View>
       </View>
+      <View style={styles.rule} />
       <View style={[styles.tileLive, dirRow()]}>
-        <View style={[styles.tileDot, { backgroundColor: liveOn ? accent : '#4A4C53' }]} />
-        <Text style={[styles.tileLiveText, liveOn && { color: INK }]} numberOfLines={2}>{live}</Text>
+        <View style={[styles.tileDot, { backgroundColor: liveOn ? LIVE : '#45474D' }]} />
+        <Text style={[styles.tileLiveText, liveOn && styles.tileLiveOn]} numberOfLines={2}>{live}</Text>
       </View>
       <View style={[styles.tileActions, dirRow()]}>
         <Button
@@ -160,7 +159,7 @@ export function ModeTile({ kind, kicker, title, facts, live, liveOn, primary, se
           icon={primary.icon}
           loading={primary.loading}
           disabled={primary.disabled}
-          skin={skinFor(accent)}
+          tone="brass"
           haptic="impact"
           onPress={primary.onPress}
           style={styles.tilePrimary}
@@ -180,79 +179,101 @@ export function ModeTile({ kind, kicker, title, facts, live, liveOn, primary, se
   );
 }
 
-/** Small drawn emblem for each mode, instead of a stock icon in a tinted square. */
-export function ModeArt({ kind, size = 76 }: { kind: ModeArtKind; size?: number }) {
-  const accent = MODE_ACCENTS[kind];
+/**
+ * Each mode's emblem, drawn in one hand: fine ivory lines, one brass focal point, on the same
+ * dark plate, so the three read as a set.
+ */
+export function ModeArt({ kind, size = 64 }: { kind: ModeArtKind; size?: number }) {
   return (
-    <View style={[styles.art, { width: size, height: size, borderColor: `${accent}55` }]}>
-      <Svg width={size} height={size} viewBox="0 0 76 76">
-        {kind === 'royale' ? <RoyaleArt accent={accent} /> : kind === 'duel' ? <DuelArt accent={accent} /> : <RadarArt accent={accent} />}
+    <View style={[styles.art, { width: size, height: size }]}>
+      <Svg width={size} height={size} viewBox="0 0 64 64">
+        <Defs>
+          <RadialGradient id="plate" cx="50%" cy="45%" r="60%">
+            <Stop offset="0" stopColor="#1E1F23" />
+            <Stop offset="1" stopColor="#111215" />
+          </RadialGradient>
+        </Defs>
+        <Rect width={64} height={64} fill="url(#plate)" />
+        {kind === 'royale' ? <ZoneArt /> : kind === 'duel' ? <FrontArt /> : <GlobeArt />}
       </Svg>
     </View>
   );
 }
 
-/** A closing zone with commanders scattered inside it. */
-function RoyaleArt({ accent }: { accent: string }) {
-  const colours = [accent, '#D9574A', '#5B8DEF', GOLD, '#C9CCD2'];
-  const dots = Array.from({ length: 22 }, (_, i) => {
-    const angle = i * 2.399963; // golden angle: an even scatter without clumps
-    const radius = 7 + ((i * 11) % 23);
-    return { x: 38 + Math.cos(angle) * radius, y: 38 + Math.sin(angle) * radius, fill: colours[i % colours.length] };
+/** Battle royale: forces from every side converging on a shrinking zone. */
+function ZoneArt() {
+  const arrows = Array.from({ length: 4 }, (_, i) => {
+    const a = (i * Math.PI) / 2 - Math.PI / 2;
+    const point = (r: number, side: number) => {
+      const x = 32 + Math.cos(a) * r - Math.sin(a) * side;
+      const y = 32 + Math.sin(a) * r + Math.cos(a) * side;
+      return `${x.toFixed(2)} ${y.toFixed(2)}`;
+    };
+    return `M${point(23, -3)} L${point(19, 0)} L${point(23, 3)}`;
   });
   return (
-    <G>
-      <Rect width={76} height={76} fill="#0D1613" />
-      <Circle cx={38} cy={38} r={32} stroke={accent} strokeOpacity={0.75} strokeWidth={1.4} strokeDasharray="3 3" fill="none" />
-      <Circle cx={38} cy={38} r={19} stroke={accent} strokeOpacity={0.3} strokeWidth={1} fill={accent} fillOpacity={0.06} />
-      {dots.map((dot, i) => (
-        <Circle key={i} cx={dot.x} cy={dot.y} r={i % 5 === 0 ? 2.4 : 1.8} fill={dot.fill} />
+    <G fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <Circle cx={32} cy={32} r={26} stroke={IVORY} strokeOpacity={0.22} strokeWidth={1} strokeDasharray="1.5 3" />
+      <Circle cx={32} cy={32} r={12} stroke={BRASS} strokeWidth={1.5} fill={BRASS} fillOpacity={0.08} />
+      {arrows.map((d) => (
+        <Path key={d} d={d} stroke={IVORY} strokeOpacity={0.75} strokeWidth={1.6} />
       ))}
-      <Line x1={38} y1={33} x2={38} y2={43} stroke={INK} strokeWidth={1.2} />
-      <Line x1={33} y1={38} x2={43} y2={38} stroke={INK} strokeWidth={1.2} />
+      {[45, 135, 225, 315].map((deg) => {
+        const a = (deg * Math.PI) / 180;
+        return <Circle key={deg} cx={32 + Math.cos(a) * 20} cy={32 + Math.sin(a) * 20} r={1.6} fill={IVORY} fillOpacity={0.45} stroke="none" />;
+      })}
+      <Path d="M32 28.5 L35.5 32 L32 35.5 L28.5 32 Z" fill={BRASS} stroke="none" />
     </G>
   );
 }
 
-/** Two shields under crossed blades: you against one other commander. */
-function DuelArt({ accent }: { accent: string }) {
-  const shield = 'M0 0 L11 -3 L22 0 L22 10 C22 18 16 23 11 26 C6 23 0 18 0 10 Z';
+/** One against one: two forces facing each other across a front line. */
+function FrontArt() {
   return (
-    <G>
-      <Rect width={38} height={76} fill="#0E1424" />
-      <Rect x={38} width={38} height={76} fill="#1A0F10" />
-      <Line x1={38} y1={0} x2={38} y2={76} stroke="#FFFFFF" strokeOpacity={0.08} />
-      <G stroke="#D7DADF" strokeWidth={2.2} strokeLinecap="round">
-        <Line x1={24} y1={12} x2={52} y2={38} />
-        <Line x1={52} y1={12} x2={24} y2={38} />
-      </G>
-      <G stroke={GOLD} strokeWidth={2.6} strokeLinecap="round">
-        <Line x1={44} y1={34} x2={50} y2={28} />
-        <Line x1={32} y1={34} x2={26} y2={28} />
-      </G>
-      <Path d={shield} transform="translate(8 40)" fill="#3E6FD6" stroke="#9DB8F2" strokeWidth={1} />
-      <Path d={shield} transform="translate(46 40)" fill={accent} stroke="#F1A49B" strokeWidth={1} />
+    <G fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <Line x1={32} y1={12} x2={32} y2={52} stroke={IVORY} strokeOpacity={0.28} strokeWidth={1} strokeDasharray="2 3" />
+      <Path d="M12 22 L20 32 L12 42" stroke={BRASS} strokeOpacity={0.35} strokeWidth={2} />
+      <Path d="M19 20 L28 32 L19 44" stroke={BRASS} strokeWidth={2.2} />
+      <Path d="M52 22 L44 32 L52 42" stroke={IVORY} strokeOpacity={0.3} strokeWidth={2} />
+      <Path d="M45 20 L36 32 L45 44" stroke={IVORY} strokeOpacity={0.85} strokeWidth={2.2} />
     </G>
   );
 }
 
-/** A radar sweep with an enemy contact: the computer is watching. */
-function RadarArt({ accent }: { accent: string }) {
+/** The world campaign: a globe with one line of advance, like the arcs on the title screen. */
+function GlobeArt() {
   return (
-    <G>
-      <Rect width={76} height={76} fill="#0C1120" />
-      {[30, 20, 10].map((r) => (
-        <Circle key={r} cx={38} cy={38} r={r} stroke={accent} strokeOpacity={0.45} strokeWidth={1} fill="none" />
-      ))}
-      <Line x1={8} y1={38} x2={68} y2={38} stroke={accent} strokeOpacity={0.2} />
-      <Line x1={38} y1={8} x2={38} y2={68} stroke={accent} strokeOpacity={0.2} />
-      <Path d="M38 38 L38 8 A30 30 0 0 1 64 23 Z" fill={accent} fillOpacity={0.28} />
-      <Line x1={38} y1={38} x2={64} y2={23} stroke={accent} strokeWidth={1.6} />
-      <Circle cx={53} cy={28} r={2.6} fill="#D9574A" />
-      <Circle cx={24} cy={50} r={2} fill={accent} />
-      <Circle cx={46} cy={56} r={1.6} fill={accent} fillOpacity={0.7} />
-      <Circle cx={38} cy={38} r={2.4} fill={INK} />
+    <G fill="none" strokeLinecap="round">
+      <Circle cx={32} cy={32} r={22} stroke={IVORY} strokeOpacity={0.6} strokeWidth={1.2} />
+      <Ellipse cx={32} cy={32} rx={22} ry={8} stroke={IVORY} strokeOpacity={0.22} strokeWidth={1} />
+      <Ellipse cx={32} cy={32} rx={9} ry={22} stroke={IVORY} strokeOpacity={0.22} strokeWidth={1} />
+      <Line x1={32} y1={10} x2={32} y2={54} stroke={IVORY} strokeOpacity={0.14} strokeWidth={1} />
+      <Path d="M21 40 Q24 22 41 24" stroke={BRASS} strokeWidth={1.6} />
+      <Circle cx={21} cy={40} r={2} fill={IVORY} stroke="none" />
+      <Circle cx={41} cy={24} r={4} stroke={BRASS} strokeWidth={1.4} />
+      <Circle cx={41} cy={24} r={1.4} fill={BRASS} stroke="none" />
     </G>
+  );
+}
+
+/** Rank stripes: one, two or three chevrons, the way a uniform shows seniority. */
+function Insignia({ level, on }: { level: 1 | 2 | 3; on: boolean }) {
+  // Stripes 6 apart, centred whatever their number, clear of the edges.
+  const top = (24 - (5 + (level - 1) * 6)) / 2;
+  return (
+    <Svg width={26} height={24} viewBox="0 0 26 24">
+      {Array.from({ length: level }, (_, i) => (
+        <Path
+          key={i}
+          d={`M5 ${top + i * 6 + 5} L13 ${top + i * 6} L21 ${top + i * 6 + 5}`}
+          fill="none"
+          stroke={on ? BRASS : '#5C5E65'}
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
+    </Svg>
   );
 }
 
@@ -260,8 +281,8 @@ function RadarArt({ accent }: { accent: string }) {
  * One difficulty as a column of real numbers from the game rules, so the three can be compared
  * side by side instead of read as three paragraphs.
  */
-export function DifficultyOption({ active, color, icon, title, level, facts, recommended, onPress }: {
-  active: boolean; color: string; icon: IconName; title: string; level: 1 | 2 | 3;
+export function DifficultyOption({ active, title, level, facts, recommended, onPress }: {
+  active: boolean; title: string; level: 1 | 2 | 3;
   facts: { label: string; value: string }[]; recommended?: boolean; onPress: () => void;
 }) {
   return (
@@ -270,27 +291,17 @@ export function DifficultyOption({ active, color, icon, title, level, facts, rec
       accessibilityRole="radio"
       accessibilityState={{ selected: active }}
       accessibilityLabel={title}
-      style={({ pressed }) => [
-        styles.level,
-        active && { borderColor: color, backgroundColor: `${color}14` },
-        pressed && !active && styles.levelPressed,
-      ]}
+      style={({ pressed }) => [styles.level, active && styles.levelOn, pressed && !active && styles.levelPressed]}
     >
       <View style={[styles.levelTop, dirRow()]}>
-        <Ionicons name={icon} size={20} color={active ? color : '#6C6E76'} />
+        <Insignia level={level} on={active} />
         {recommended ? <Text style={styles.levelTag}>{tr('موصى بها', 'Advised')}</Text> : null}
       </View>
-      <Text style={[styles.levelTitle, active && { color }]}>{title}</Text>
-      <View style={[styles.meter, dirRow()]} accessibilityLabel={tr(`عدوانية ${level} من 3`, `Aggression ${level} of 3`)}>
-        {[1, 2, 3].map((n) => (
-          <View key={n} style={[styles.meterBar, { backgroundColor: n <= level ? color : '#2C2E33' }]} />
-        ))}
-      </View>
-      <Text style={styles.meterLabel}>{tr('عدوانية الخصوم', 'Rival aggression')}</Text>
+      <Text style={[styles.levelTitle, !active && styles.levelTitleOff]}>{title}</Text>
       {facts.map((fact) => (
-        <View key={fact.label} style={styles.levelFact}>
-          {/* Figures keep left-to-right order ("×2") and line up with their label's side. */}
-          <Text style={[styles.levelValue, { textAlign: isArabic() ? 'right' : 'left' }]}>{fact.value}</Text>
+        <View key={fact.label} style={[styles.levelFact, dirStart()]}>
+          {/* Figures keep left-to-right order ("×2"); the column puts them on the label's side. */}
+          <Text style={[styles.levelValue, active && styles.levelValueOn]}>{fact.value}</Text>
           <Text style={styles.levelLabel} numberOfLines={2}>{fact.label}</Text>
         </View>
       ))}
@@ -300,100 +311,82 @@ export function DifficultyOption({ active, color, icon, title, level, facts, rec
 
 const styles = StyleSheet.create({
   live: {
-    flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     borderWidth: 1,
     borderColor: LINE,
-    backgroundColor: '#121315',
+    backgroundColor: 'rgba(18, 19, 21, 0.92)',
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   liveCenter: { alignSelf: 'center' },
-  liveDot: { width: 7, height: 7, borderRadius: 4, marginEnd: 2 },
+  liveDot: { width: 6, height: 6, borderRadius: 3, marginHorizontal: 2 },
   liveNumber: { color: INK, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
   liveLabel: { color: MUTED, fontSize: 11, fontWeight: '600' },
-  liveSep: { width: 1, height: 12, backgroundColor: '#3A3B40', marginHorizontal: 4 },
+  liveSep: { width: 1, height: 11, backgroundColor: '#3A3B40', marginHorizontal: 4 },
 
   commander: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 10,
+    gap: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: LINE,
     backgroundColor: '#131416',
   },
   avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 8,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#2A2316',
+    backgroundColor: '#1A1B1E',
     borderWidth: 1,
-    borderColor: '#5C4A26',
+    borderColor: '#303136',
   },
-  avatarText: { color: GOLD, fontSize: 18, fontWeight: '800' },
-  commanderCopy: { flex: 1, gap: 2 },
-  commanderLabel: { color: MUTED, fontSize: 9, fontWeight: '700', textAlign: 'auto' },
+  avatarNamed: { borderColor: BRASS, backgroundColor: '#1C1A15' },
+  avatarText: { color: BRASS, fontSize: 17, fontWeight: '800' },
+  commanderCopy: { flex: 1, gap: 1 },
+  commanderLabel: { color: MUTED, fontSize: 10, fontWeight: '600' },
   commanderName: {
     alignSelf: 'stretch',
     color: INK,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     paddingVertical: 3,
     paddingHorizontal: 0,
     borderBottomWidth: 1,
-    borderColor: '#34353A',
+    borderColor: '#2E2F34',
   },
-  commanderNameError: { borderColor: '#D9574A' },
-  wallet: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    height: 30,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: LINE,
-    backgroundColor: '#18191C',
-  },
-  walletOn: { borderColor: '#5C4A26', backgroundColor: '#211C12' },
-  walletPressed: { backgroundColor: '#202125' },
-  walletText: { color: INK, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  commanderNameError: { borderColor: '#D9645A' },
+  stats: { alignItems: 'center', gap: 2, borderRadius: 8, backgroundColor: '#1A1B1E', paddingHorizontal: 4, height: 32 },
+  stat: { alignItems: 'center', gap: 5, paddingHorizontal: 7, height: 26, borderRadius: 6 },
+  statOn: { backgroundColor: '#25262A' },
+  statSep: { width: 1, height: 14, backgroundColor: '#34353A' },
+  statText: { color: INK, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
 
   tile: {
     borderRadius: 12,
     borderWidth: 1,
     borderColor: LINE,
-    backgroundColor: '#141518',
+    borderTopColor: '#323338',
     overflow: 'hidden',
     marginBottom: 12,
   },
-  tileHead: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingTop: 14 },
-  art: { borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
-  tileCopy: { flex: 1, alignItems: 'flex-start', gap: 3 },
-  kicker: { fontSize: 10, fontWeight: '800', textAlign: 'auto' },
-  tileTitle: { color: INK, fontSize: 17, lineHeight: 23, fontWeight: '800', textAlign: 'auto' },
-  facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 3 },
-  fact: {
-    color: '#B5B7BD',
-    fontSize: 9,
-    fontWeight: '700',
-    borderWidth: 1,
-    borderColor: '#33343A',
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    overflow: 'hidden',
-  },
-  tileLive: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, paddingTop: 12 },
+  tileHead: { alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingTop: 14 },
+  art: { borderRadius: 10, borderWidth: 1, borderColor: '#2C2D32', overflow: 'hidden' },
+  tileCopy: { flex: 1, gap: 2 },
+  kicker: { color: MUTED, fontSize: 11, fontWeight: '700', textAlign: 'auto' },
+  tileTitle: { color: INK, fontSize: 17, lineHeight: 24, fontWeight: '800', textAlign: 'auto' },
+  facts: { color: '#A3A5AC', fontSize: 11, lineHeight: 17, textAlign: 'auto', marginTop: 1 },
+  rule: { height: StyleSheet.hairlineWidth, backgroundColor: '#2C2D32', marginHorizontal: 14, marginTop: 14 },
+  tileLive: { alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 11 },
   tileDot: { width: 6, height: 6, borderRadius: 3 },
-  tileLiveText: { flex: 1, color: MUTED, fontSize: 11, fontWeight: '600', textAlign: 'auto' },
-  tileActions: { flexDirection: 'row', gap: 8, padding: 14, paddingTop: 10 },
+  tileLiveText: { flex: 1, color: MUTED, fontSize: 11, lineHeight: 17, fontWeight: '600', textAlign: 'auto' },
+  tileLiveOn: { color: '#D3D4D8' },
+  tileActions: { gap: 8, padding: 14, paddingTop: 11 },
   tilePrimary: { flex: 1 },
 
   level: {
@@ -402,27 +395,27 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: LINE,
     backgroundColor: '#141518',
-    padding: 10,
+    padding: 11,
     gap: 4,
   },
+  levelOn: { borderColor: BRASS, backgroundColor: '#1A1814' },
   levelPressed: { backgroundColor: '#1A1B1F' },
-  levelTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 22 },
+  levelTop: { alignItems: 'center', justifyContent: 'space-between', minHeight: 26, marginBottom: 2 },
   levelTag: {
-    color: '#B5B7BD',
-    fontSize: 8,
+    color: '#A3A5AC',
+    fontSize: 9,
     fontWeight: '700',
     borderWidth: 1,
-    borderColor: '#3A3B3F',
-    borderRadius: 3,
-    paddingHorizontal: 4,
+    borderColor: '#38393E',
+    borderRadius: 4,
+    paddingHorizontal: 5,
     paddingVertical: 1,
     overflow: 'hidden',
   },
-  levelTitle: { color: INK, fontSize: 15, fontWeight: '800', textAlign: 'auto' },
-  meter: { flexDirection: 'row', gap: 3, marginTop: 4 },
-  meterBar: { flex: 1, height: 5, borderRadius: 2 },
-  meterLabel: { color: MUTED, fontSize: 8, textAlign: 'auto', marginBottom: 4 },
-  levelFact: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#34353A', paddingTop: 5, marginTop: 2 },
-  levelValue: { color: INK, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
+  levelTitle: { color: INK, fontSize: 15, fontWeight: '800', textAlign: 'auto', marginBottom: 2 },
+  levelTitleOff: { color: '#B9BBC1' },
+  levelFact: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#34353A', paddingTop: 6, marginTop: 3 },
+  levelValue: { color: '#B9BBC1', fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
+  levelValueOn: { color: INK },
   levelLabel: { color: MUTED, fontSize: 9, lineHeight: 13, textAlign: 'auto' },
 });
